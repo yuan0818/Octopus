@@ -5,7 +5,7 @@ import {caseLibrary,type CaseDetail,type CaseEntry,type CasePage} from '../../ap
 import type {FlowRevision} from '../../api/businessTesting';
 import {errorText,statusLabel} from './workbenchModel';
 const categories=[['NORMAL','正常'],['NEGATIVE','异常'],['BOUNDARY','边界'],['ENUM','枚举'],['REQUIRED','必填'],['AUTH','权限'],['STATE','状态'],['IDEMPOTENT','幂等']];
-export const categoryLabel=(value:string)=>value==='BASELINE'?'正常':categories.find(c=>c[0]===value)?.[1]||value;
+const categoryLabel=(value:string)=>value==='BASELINE'?'正常':categories.find(c=>c[0]===value)?.[1]||value;
 const value=(x:unknown)=>x===undefined?'—':JSON.stringify(x);
 const checkLabels:Record<string,string>={STATUS_EQUALS:'HTTP 状态码',JSON_EQUALS:'字段值',JSON_EXISTS:'必需字段',SCHEMA_CONFORMS:'响应结构',CALL_COMPARE:'跨调用比较',JSON_NOT_EQUALS:'字段不等于',JSON_CONTAINS:'字段包含',STATE_EQUALS:'业务状态',DATASTORE_VERIFY:'数据校验'};
 const sourceLabels:Record<string,string>={literal:'固定值',environment:'环境变量',context:'前序步骤 / 上下文',secret:'密钥引用'};
