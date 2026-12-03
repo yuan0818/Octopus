@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, App, Button, Checkbox, Input, InputNumber, Select, Space, Spin, Tag } from "antd";
+import { Alert, App, Button, Checkbox, Collapse, Input, InputNumber, Select, Space, Spin, Table, Tag } from "antd";
 import { DatabaseOutlined, DeleteOutlined, PlusOutlined, SaveOutlined } from "@ant-design/icons";
 import { projectContextApi as api, type ContextScope, type ContextDefinition, type ResolvedContext, type CredentialUpdate } from "../../api/projectContext";
 import { environmentLabel, environmentOptions, presetEnvironments } from "./environmentModel";
 import ProjectScopeFields from "./ProjectScopeFields";
 import ProbeEnvironmentPanel from "./ProbeEnvironmentPanel";
+import VariableGroupsPanel from "./VariableGroupsPanel";
 
 import { EmptyState, Field, ValueInput } from "./FormControls";
 import { errorText, typeOptions, defaultValue } from "./workbenchModel";
@@ -12,14 +13,14 @@ import { errorText, typeOptions, defaultValue } from "./workbenchModel";
 const kinds = [{ value: "mysql", label: "MySQL" }, { value: "postgresql", label: "PostgreSQL" }, { value: "mongodb", label: "MongoDB" },
   { value: "redis", label: "Redis" }, { value: "kafka", label: "Kafka" }, { value: "rabbitmq", label: "RabbitMQ" },
   { value: "elasticsearch", label: "Elasticsearch" }, { value: "other", label: "其他" }];
-export default function ProjectContextPanel({ navigationScope, navigationEnvironment, onScopeChange, onEnvironmentChange, active, onGenerate, onAnalyze }: {
+export default function ProjectContextPanel({ navigationScope, navigationEnvironment, onScopeChange, onEnvironmentChange, active }: {
   navigationScope: ContextScope; navigationEnvironment: string; active: boolean;
   onScopeChange: (scope: ContextScope) => void; onEnvironmentChange: (environment: string) => void;
   onGenerate: (scope: ContextScope, environment: string) => void;
   onAnalyze: (scope: ContextScope, environment: string) => void;
 }) {
   const { message, modal } = App.useApp();
-  const [globalMode,setGlobalMode] = useState(false);
+  const [globalMode,setGlobalMode] = useState(!navigationScope.repositoryKey);
   const [scope, setLocalScope] = useState(navigationScope);
   const [environment, setLocalEnvironment] = useState(navigationEnvironment);
   const setScope = (next: ContextScope) => {
@@ -38,6 +39,7 @@ export default function ProjectContextPanel({ navigationScope, navigationEnviron
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  const [groupRevision, setGroupRevision] = useState(0);
   const modulePath = scope.modulePaths?.[0] || "";
   const apply = (result: ResolvedContext) => { setData(result); setDefinition(result.own.definition); setCredentials({}); setDirty(false); };
   useEffect(() => {
@@ -46,11 +48,22 @@ export default function ProjectContextPanel({ navigationScope, navigationEnviron
       setLoading(true);
       void (globalMode ? api.globalContext(environment) : api.get(scope.repositoryKey, modulePath, environment)).then(r => { if (alive) apply(r); })
         .catch(e => { if (alive) setError(errorText(e)); }).finally(() => { if (alive) setLoading(false); });
-      void (globalMode ? Promise.resolve(presetEnvironments) : api.environments(scope.repositoryKey)).then(names => { if (alive) setEnvironments([...new Set([...names, environment])]); })
+      void api.environments(globalMode ? null : scope.repositoryKey).then(names => { if (alive) setEnvironments([...new Set([...names, environment])]); })
         .catch(() => { if (alive) setEnvironments([environment]); });
     }
     return () => { alive = false; };
   }, [scope.repositoryKey, modulePath, environment, reload,globalMode]);
+  useEffect(() => {
+    if (!groupRevision || !globalMode && !scope.repositoryKey) return;
+    let alive = true;
+    void (globalMode ? api.globalContext(environment) : api.get(scope.repositoryKey,modulePath,environment))
+      // Refresh the preview without advancing the version of the environment draft being edited.
+      .then(result => { if (alive) setData(current => current ? {
+        ...current, effective: result.effective, variableOrigins: result.variableOrigins,
+        connectionOrigins: result.connectionOrigins,
+      } : result); }).catch(e => { if (alive) setError(errorText(e)); });
+    return () => { alive = false; };
+  }, [groupRevision, globalMode, scope.repositoryKey, modulePath, environment]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -82,12 +95,10 @@ export default function ProjectContextPanel({ navigationScope, navigationEnviron
   const save = async () => {
     if (!definition || !data) return;
     setSaving(true); setError("");
-    try { apply(await (globalMode ? api.saveGlobalContext({environment,version:data.own.version,definition,credentials}) : api.save({ ...data.own, definition, credentials }))); message.success("环境变量已保存"); }
+    try { apply(await (globalMode ? api.saveGlobalContext({environment,version:data.own.version,definition,credentials}) : api.save({ ...data.own, definition, credentials }))); setGroupRevision(v=>v+1); message.success("环境与变量已保存"); }
     catch (e) { setError(errorText(e)); } finally { setSaving(false); }
   };
   return <section className="bt-panel">
-    <div className="bt-page-actions">
-      <Button onClick={() => change(() => onGenerate(scope, environment))}>编排业务路径</Button></div>
     <Field label="配置层级"><Select aria-label="配置层级" value={globalMode?"global":"project"} disabled={saving}
       options={[{value:"project",label:"项目 / 模块"},{value:"global",label:"工作空间全局"}]}
       onChange={value=>change(()=>setGlobalMode(value==="global"))} /></Field>
@@ -103,9 +114,6 @@ export default function ProjectContextPanel({ navigationScope, navigationEnviron
         change(() => { setEnvironment(newEnvironment.trim()); setNewEnvironment(""); });
       }}>添加环境</Button>
     </div>
-    <ProbeEnvironmentPanel environment={environment} />
-    <div className="bt-analysis-entry"><div><strong>仓库背景知识</strong><p>分析源码、查看 LLM 计划与执行进度，统一归纳跨模块背景。服务地址和连接凭据在本页按环境维护。</p></div>
-      <Button disabled={!scope.repositoryKey} onClick={() => onAnalyze(scope, environment)}>打开背景知识（新标签页）</Button></div>
     {loading && <Spin />}
     {!globalMode && !scope.repositoryKey && <EmptyState icon={<DatabaseOutlined />} title="先选择项目" description="项目分析完成后，即可在这里配置各环境的服务地址、数据库和中间件。" />}
     {error && <Alert type="error" showIcon message={error} action={!definition ? <Button onClick={() => setReload(v => v + 1)}>重试</Button> : undefined} />}
@@ -124,10 +132,10 @@ export default function ProjectContextPanel({ navigationScope, navigationEnviron
       {modulePath && <details className="bt-advanced"><summary>查看当前生效的补充说明</summary>
         <p style={{ whiteSpace: "pre-wrap" }}>{data.effective.description || "暂无环境说明"}</p><p style={{ whiteSpace: "pre-wrap" }}>{data.effective.businessRules || "暂无使用约束"}</p>
         <small>显示最近保存的配置；保存后更新。</small></details>}
-      <div className="bt-section-heading"><div><h3>自定义变量</h3><p>保存可复用的普通测试数据。在流程设置中选择这些 key，再在步骤参数中引用预置上下文；运行前按环境加载实际值。</p></div></div>
-      {!globalMode && (data.effective.variables || []).filter(v => !(definition.variables || []).some(own => own.key === v.key)).map(v =>
-        <div className="bt-context-inherited" key={v.key}><div><strong>{v.key}</strong> <Tag>{v.type}</Tag><Tag color="blue">{data.variableOrigins?.[v.key] || "继承项目"}</Tag></div>
-          <Button disabled={saving} onClick={() => patch({ variables: [...(definition.variables || []), { ...v }] })}>覆盖此变量</Button></div>)}
+      <VariableGroupsPanel key={`${globalMode ? 'global' : scope.repositoryKey}:${modulePath}:${environment}`} repositoryKey={globalMode ? null : scope.repositoryKey}
+        ids={definition.variableGroupIds || []} disabled={saving} encryptionReady={data.encryptionReady} refreshKey={groupRevision}
+        onChange={variableGroupIds => patch({variableGroupIds})} onSaved={() => setGroupRevision(v=>v+1)} />
+      <div className="bt-section-heading"><div><h3>环境专属变量</h3><p>填写当前环境的差异值，同名变量会覆盖当前层级的变量组。已有自定义变量保留在这里。</p></div></div>
       {(definition.variables || []).map((v, i) => <div className="bt-param" key={i}>
         <div className="bt-form-grid">
           <Field label={`变量 ${i + 1} key`}><Input disabled={saving} value={v.key} maxLength={120} placeholder="例如 tenantId、device.model" onChange={e => patch({ variables: definition.variables!.map((item, j) => j === i ? { ...item, key: e.target.value } : item) })} /></Field>
@@ -138,6 +146,14 @@ export default function ProjectContextPanel({ navigationScope, navigationEnviron
       </div>)}
       <Button icon={<PlusOutlined />} disabled={saving || (definition.variables?.length || 0) >= 100} onClick={() => patch({variables:[...(definition.variables || []),{key:"",type:"string",value:""}]})}>添加变量</Button>
       <p className="bt-muted">同环境按模块、项目、工作空间全局顺序解析，同名覆盖须保持类型一致。用户名、密码等连接凭据使用下方独立字段；自定义变量值不会自动发送给模型。</p>
+      <Collapse items={[{key:'effective',label:`已保存的生效变量 · ${data.effective.variables?.length || 0} 个`,children:<>
+        <p className="bt-muted">显示最近保存的配置。修改绑定和环境专属变量后，保存环境即可更新。</p>
+        <Table rowKey="key" size="small" pagination={{pageSize:10}} scroll={{x:650}} dataSource={data.effective.variables || []} columns={[
+          {title:'变量',dataIndex:'key'}, {title:'类型',dataIndex:'type'},
+          {title:'生效值',dataIndex:'value',render:(value:unknown)=><code className="bt-variable-value">{typeof value === 'string' ? value : JSON.stringify(value)}</code>},
+          {title:'来源',dataIndex:'key',render:(key:string)=>data.variableOrigins?.[key]},
+          {title:'操作',render:(_,v)=><Button size="small" disabled={saving || !!definition.variables?.some(own=>own.key===v.key)} onClick={()=>patch({variables:[...(definition.variables || []),{...v}]})}>在此环境覆盖</Button>},
+        ]} /></> }]} />
       <div className="bt-section-heading"><div><h3>数据库与中间件</h3><p>记录部署位置和用途。用户名、密码加密保存，留空保留已有凭据；凭据不会提供给 LLM。</p></div></div>
       {!data.encryptionReady && <Alert type="warning" showIcon message="连接凭据暂不可保存" description="服务尚未配置 OCTOPUS_ENCRYPTION_KEY；环境说明和无凭据连接仍可保存。" />}
       {modulePath && data.effective.connections.filter(c => !definition.connections.some(own => own.id === c.id)).map(c =>
@@ -171,7 +187,8 @@ export default function ProjectContextPanel({ navigationScope, navigationEnviron
       </section>)}
       <Button icon={<PlusOutlined />} disabled={saving || definition.connections.length >= 30} onClick={() => patch({ connections: [...definition.connections,
         { id: `conn_${crypto.randomUUID().replaceAll("-", "")}`, name: "", kind: "mysql", host: "", port: 3306, database: "", notes: "" }] })}>添加数据库或中间件</Button>
-      <div className="bt-context-save"><Space><Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={() => void save()}>保存环境变量</Button>
+      <details className="bt-advanced"><summary>生成探测授权</summary><ProbeEnvironmentPanel environment={environment} /></details>
+      <div className="bt-context-save"><Space><Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={() => void save()}>保存环境与变量</Button>
         <Button disabled={!dirty || saving} onClick={() => change(() => apply(data))}>放弃更改</Button></Space></div>
     </div>}
   </section>;

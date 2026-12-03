@@ -13,12 +13,48 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import io.yuan.octopus.verification.ExecutionEvidence;
 
 /** Supervises JMeter's process lifecycle; it does not execute test operations itself. */
 @Component
 public class JmeterProcessExecutor {
+    /** captureStatus: CAPTURED, UNAVAILABLE, TYPE_EXCLUDED or RUN_BUDGET_EXCEEDED; bodyBytes and sha256 describe the original body. */
+    public record RequestEvidence(String method, String url, String headers, String body, long bodyBytes,
+                                  boolean redacted, boolean truncated, String captureStatus, String contentType, String sha256) {}
+    public record ResponseEvidence(String status, String headers, String body, String bodyEncoding, String contentType,
+                                   long bodyBytes, boolean redacted, boolean truncated, String captureStatus, String sha256) {}
+    /** valueCapture is null when expected/actual are complete, otherwise TRUNCATED or RUN_BUDGET_EXCEEDED. */
+    public record CheckEvidence(String id, String kind, String path, Object expected, Object actual,
+                                boolean actualPresent, String result, String detail, String valueCapture) {}
+    /** Evidence file headroom beyond the body budget for URLs, headers and check metadata. */
+    private static final long EVIDENCE_FILE_OVERHEAD_BYTES = 8L * 1024 * 1024;
+
+    @org.springframework.beans.factory.annotation.Value("${scenario.testing.evidence.max-body-bytes:262144}")
+    private long evidenceMaxBodyBytes = ExecutionEvidence.Policy.DEFAULT_MAX_BODY_BYTES;
+    @org.springframework.beans.factory.annotation.Value("${scenario.testing.evidence.max-run-bytes:16777216}")
+    private long evidenceMaxRunBytes = ExecutionEvidence.Policy.DEFAULT_MAX_RUN_BYTES;
+    @org.springframework.beans.factory.annotation.Value("${scenario.testing.evidence.capture-types:application/json,+json,application/xml,+xml,text/,application/x-www-form-urlencoded}")
+    private String evidenceCaptureTypes = String.join(",", ExecutionEvidence.Policy.DEFAULT_CAPTURE_TYPES);
+
+    /** Validated at startup so a misconfiguration fails fast instead of silently capturing nothing. */
+    @jakarta.annotation.PostConstruct
+    void validateEvidencePolicy() { evidencePolicy(); }
+    public ExecutionEvidence.Policy evidencePolicy() {
+        return new ExecutionEvidence.Policy(evidenceMaxBodyBytes, evidenceMaxRunBytes, ExecutionEvidence.Policy.types(evidenceCaptureTypes));
+    }
+    void evidencePolicy(ExecutionEvidence.Policy policy) {
+        evidenceMaxBodyBytes = policy.maxBodyBytes(); evidenceMaxRunBytes = policy.maxRunBytes();
+        evidenceCaptureTypes = String.join(",", policy.captureTypes());
+    }
+    private record RequestRow(String label, long timestamp, String threadName, RequestEvidence request,
+                              ResponseEvidence response, List<CheckEvidence> checks) {}
     public record Sample(
-            String label, boolean success, String responseCode, long elapsed, String failure) {}
+            String label, boolean success, String responseCode, long elapsed, String failure, RequestEvidence request,
+            ResponseEvidence response, List<CheckEvidence> checks) {
+        public Sample(String label, boolean success, String responseCode, long elapsed, String failure) {
+            this(label, success, responseCode, elapsed, failure, null, null, null);
+        }
+    }
 
     public record CallResult(String callId,String status,boolean cleanup) {}
     public record Result(String state, String verdict, List<Sample> samples, String error, boolean executionComplete, String cleanupStatus, boolean gatePassed,List<CallResult> calls) {
@@ -99,6 +135,9 @@ public class JmeterProcessExecutor {
                                     "-Jjmeter.save.saveservice.output_format=csv",
                                     "-Jjmeter.save.saveservice.print_field_names=true",
                                     "-Jjmeter.save.saveservice.autoflush=true",
+                                    "-Jjmeter.save.saveservice.timestamp_format=ms",
+                                    "-Jsampleresult.timestamp.start=true",
+                                    "-Jjmeter.save.saveservice.thread_name=true",
                                     "-Jjmeter.save.saveservice.assertion_results_failure_message=true",
                                     "-Jjmeter.save.saveservice.response_data=false",
                                     "-Jjmeter.save.saveservice.response_data.on_error=false",
@@ -112,6 +151,8 @@ public class JmeterProcessExecutor {
                                     "-Jhttpclient4.retrycount=0",
                                     "-Jhttpclient4.request_sent_retry_enabled=false"));
             new java.util.TreeMap<>(properties).forEach((key, value) -> command.add("-J" + key + "=" + value));
+            command.add("-Joctopus.requestEvidenceFile=" + directory.resolve("requests.jsonl").toAbsolutePath());
+            new java.util.TreeMap<>(evidencePolicy().properties()).forEach((key, value) -> command.add("-J" + key + "=" + value));
             var builder=new ProcessBuilder(command)
                     .directory(directory.toFile()).redirectErrorStream(true)
                     .redirectOutput(directory.resolve("process.log").toFile());
@@ -123,15 +164,15 @@ public class JmeterProcessExecutor {
             while (!process.waitFor(200, TimeUnit.MILLISECONDS)) {
                 if (cancelled.get() || System.nanoTime() >= deadline) {
                     terminate(process);
-                    var partial=readSamples(directory.resolve("results.jtl"));
+                    var partial=samples(directory.resolve("results.jtl"));
                     return report(cancelled.get() ? "CANCELLED" : "TIMED_OUT",partial,compilation,null);
                 }
             }
             if (cancelled.get()) {
-                var partial=readSamples(directory.resolve("results.jtl"));
+                var partial=samples(directory.resolve("results.jtl"));
                 return report("CANCELLED",partial,compilation,null);
             }
-            List<Sample> samples = readSamples(directory.resolve("results.jtl"));
+            List<Sample> samples = samples(directory.resolve("results.jtl"));
             if (process.exitValue() != 0)
                 return report("FAILED",samples,compilation,"JMeter process exit: "+process.exitValue());
             return report("COMPLETED",samples,compilation,null);
@@ -139,7 +180,7 @@ public class JmeterProcessExecutor {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             if (process != null && process.isAlive()) terminate(process);
             List<Sample> partial;
-            try { partial=readSamples(directory.resolve("results.jtl")); } catch(Exception unreadable) {partial=List.of();}
+            try { partial=samples(directory.resolve("results.jtl")); } catch(Exception unreadable) {partial=List.of();}
             return report("FAILED",partial,compilation,"JMeter execution failed: " + e.getClass().getSimpleName());
         } finally {
             try {
@@ -232,11 +273,13 @@ public class JmeterProcessExecutor {
 
     public void verifyCapabilities(Path home, Compilation compilation) {
         boolean preparation=compilation.capabilities().stream().anyMatch(c -> c.id().equals("request.prepare"));
-        if (!preparation && compilation.capabilities().stream().noneMatch(c -> c.id().startsWith("verify."))) return;
         require(home != null && Files.isRegularFile(home.resolve("lib/ext/octopus-jmeter-ext-1.jar")), "缺少 JMeter 验证扩展，请安装 octopus-jmeter-ext 的 distribution");
         try (var jar = new java.util.jar.JarFile(home.resolve("lib/ext/octopus-jmeter-ext-1.jar").toFile())) {
             require("1".equals(jar.getManifest().getMainAttributes().getValue("Implementation-Version"))
                     && jar.getEntry("io/yuan/octopus/verification/VerificationRuntime.class") != null, "JMeter 验证扩展版本或内容不匹配");
+            require(jar.getEntry("io/yuan/octopus/verification/ExecutionEvidence.class") != null
+                    && EVIDENCE_VERSION.equals(jar.getManifest().getMainAttributes().getValue("Octopus-Evidence-Version")),
+                    "JMeter 扩展版本过旧：需要 Octopus-Evidence-Version " + EVIDENCE_VERSION + "（请求、响应与检查点的受限采集），请更新 octopus-jmeter-ext 的 distribution");
             if(preparation) require("1".equals(jar.getManifest().getMainAttributes().getValue("Octopus-Preparation-Version")) && jar.getEntry("io/yuan/octopus/preparation/PreparationRuntime.class")!=null,"JMeter 请求预处理扩展尚未安装，请更新 distribution");
             if(compilation.capabilities().stream().anyMatch(c -> c.id().equals(ResponseSchemaChecks.CAPABILITY)))
                 require(jar.getEntry(ResponseSchemaChecks.RUNTIME_CLASS_ENTRY)!=null,"JMeter 扩展版本过旧，缺少回应契约校验，请更新 octopus-jmeter-ext 的 distribution");
@@ -271,8 +314,20 @@ public class JmeterProcessExecutor {
         if (process.isAlive()) process.destroyForcibly();
     }
 
+    /** Minimum evidence capability of octopus-jmeter-ext (manifest Octopus-Evidence-Version). */
+    public static final String EVIDENCE_VERSION = "2";
+
     static List<Sample> readSamples(Path file) throws IOException {
+        return readSamples(file, ExecutionEvidence.Policy.DEFAULT_MAX_RUN_BYTES);
+    }
+
+    private List<Sample> samples(Path file) throws IOException {
+        return readSamples(file, evidencePolicy().maxRunBytes());
+    }
+
+    static List<Sample> readSamples(Path file, long maxEvidenceBytes) throws IOException {
         if (!Files.exists(file)) return List.of();
+        var requests = readRequests(file.resolveSibling("requests.jsonl"), maxEvidenceBytes + EVIDENCE_FILE_OVERHEAD_BYTES);
         List<Sample> samples = new ArrayList<>();
         try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             String header = reader.readLine();
@@ -286,6 +341,7 @@ public class JmeterProcessExecutor {
                 for (int i = 0; i < columns.size(); i++) values.put(columns.get(i), row.get(i));
                 String label = values.getOrDefault("label", "");
                 if (!label.startsWith("step:") && !label.startsWith("guard:") && !label.startsWith("verify:") && !label.startsWith("observe:") && !label.startsWith("prepare:") && !label.startsWith("complete:") && !label.startsWith("dispatch:")) continue;
+                var evidence = requests.get(requestKey(label, values.get("timeStamp"), values.get("threadName")));
                 samples.add(
                         new Sample(
                                 label,
@@ -295,10 +351,39 @@ public class JmeterProcessExecutor {
                                 values.getOrDefault("responseCode", "").startsWith("PREPARE_") ? preparationFailure(values.get("responseCode"))
                                         : values.getOrDefault("responseCode", "").equals("VERIFY_ERROR") ? "验证连接、权限、结构或观察范围不可用"
                                         : values.getOrDefault("responseCode", "").equals("VERIFY_MISMATCH") ? "等待窗口内未观察到预期业务结果"
-                                        : values.getOrDefault("failureMessage", "")));
+                                        : values.getOrDefault("failureMessage", ""),
+                                evidence == null ? null : evidence.request(),
+                                evidence == null ? null : evidence.response(),
+                                evidence == null ? null : evidence.checks()));
             }
         }
         return samples;
+    }
+
+    /** Reads at most maxChars of evidence; later rows are dropped so their samples report the evidence as unavailable. */
+    private static Map<String, RequestRow> readRequests(Path file, long maxChars) {
+        Map<String, RequestRow> rows = new HashMap<>();
+        if (!Files.exists(file)) return rows;
+        try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            String line;
+            long read = 0;
+            while ((line = reader.readLine()) != null && (read += line.length() + 1) <= maxChars) {
+                try {
+                    var row = GSON.fromJson(line, RequestRow.class);
+                    if (row != null && row.label() != null)
+                        rows.merge(requestKey(row.label(), String.valueOf(row.timestamp()), row.threadName()), row,
+                                (old, next) -> new RequestRow(next.label(), next.timestamp(), next.threadName(),
+                                        next.request() == null ? old.request() : next.request(),
+                                        next.response() == null ? old.response() : next.response(),
+                                        next.checks() == null ? old.checks() : next.checks()));
+                } catch (RuntimeException ignored) { /* Interrupted capture may leave a partial final line. */ }
+            }
+        } catch (IOException ignored) { /* Missing request evidence must not rewrite business verdicts. */ }
+        return rows;
+    }
+
+    private static String requestKey(String label, String timestamp, String threadName) {
+        return label + "\u0000" + timestamp + "\u0000" + threadName;
     }
 
     private static String preparationFailure(String code) {

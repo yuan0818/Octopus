@@ -1,4 +1,5 @@
 import axios from "axios";
+import type { ContextScope } from './projectContext';
 const http = axios.create({
   baseURL: "/business-testing/api/business-testing",
   timeout: 130000,
@@ -94,6 +95,7 @@ export interface TestPoint {
 }
 /** 候选来源与追溯；taskId 起由三角色生成任务填写（TRACE-001）。 */
 export interface CaseGeneration {
+  category?:string|null;caseKey?:string|null;preconditionNotes?:string|null;
   flowHash:string;sourceRule:string;fingerprint:string;sourcePointId:string;
   taskId?:string|null;intentId?:string|null;round?:number|null;
   expectationSources?:Record<string,ExpectationSource>|null;observationIds?:string[]|null;flags?:string[]|null;
@@ -137,6 +139,7 @@ export interface Scenario {
   irJson: string;
 }
 export interface Run {
+  createdAt: string;
   id: string;
   scenarioId: string;
   state: string;
@@ -158,7 +161,15 @@ export interface Compilation {
 }
 export interface OrderedPlanCandidate {
   flow: Flow; model: string; searchedOperationRefs: string[]; catalogHash: string;
-  plan: { name: string; steps: { id: string; label: string; mode: string; operationRefs: string[]; reason: string }[]; assumptions: string[]; questions: string[] };
+  operations: Operation[];
+  repository?: { scope: ContextScope; name: string; totalOperations: number; candidateOperations: number; hasAdoptedBackground: boolean; warnings: string[] };
+  plan: { name: string; steps: { id: string; label: string; mode: string; operationRefs: string[]; reason: string }[]; assumptions: string[]; questions: string[]; reply?: string };
+}
+export interface PlanningDocument { name: string; size: number; content: string }
+export interface OrderedPlanRequest {
+  goal: string; operationRefs: string[]; model?: string;
+  history?: { role: 'user' | 'assistant'; content: string }[];
+  documents?: PlanningDocument[]; previousPlan?: OrderedPlanCandidate['plan']; scope?: ContextScope;
 }
 export interface Impact {
   codeImpact: { projectIds: number[]; branch: string; coverage: string; warnings: string[]; evidence: unknown[] };
@@ -183,7 +194,7 @@ export interface CaseGenerationRequest {
 }
 export interface GenerationCandidate {
   intentId:string;title:string;category:string;source:GenerationStrategy;sourceRule:string;targetCallIds:string[];
-  status:"BLOCKED"|"READY_FOR_REVIEW";group:"CONTRADICTED"|"SIDE_EFFECT_UNKNOWN"|"EXPECTATION_MISSING"|"BLOCKED"|"READY"|"NOT_PROBED";
+  status:"BLOCKED"|"READY_FOR_REVIEW"|"REJECTED";group:"CONTRADICTED"|"SIDE_EFFECT_UNKNOWN"|"EXPECTATION_MISSING"|"BLOCKED"|"READY"|"NOT_PROBED"|"REJECTED";
   flags:string[];reasons:string[];conclusion:string|null;round:number;fingerprint:string;probeRunId:string|null;skippedReason:string|null;rationale:string|null;point:TestPoint;
 }
 export interface GenerationEvent {revision:number;at:string;round:number;kind:string;message:string}
@@ -205,6 +216,7 @@ export interface GenerationObservation {
   cleanupStatus:string|null;
 }
 export interface IntentDetail {
+  sources?: {id:string;filePath:string;lineStart:number;lineEnd:number;commitId:string;text:string}[];
   intent:{intentId:string;title:string;category:string;source:GenerationStrategy;rationale:string|null;preconditionNotes:string|null;issues:string[];
     expectations:{callId:string;assertion:Assertion;sourceType:string;sourceRef:string|null;proposed:unknown;note:string|null}[]};
   rounds:{round:number;carried:boolean;skippedReason:string|null;
@@ -217,6 +229,7 @@ export interface ProbeEnvironmentView {environment:string;enabled:boolean;dataPo
 export interface ProbeEnvironmentRequest {enabled:boolean;dataPolicy:"CLEANUP_REQUIRED"|"DISPOSABLE";resetCycleHours:number|null;nonProductionDeclared:boolean;reason:string}
 
 export const caseGeneration = {
+  reject:(id:string,intentIds:string[])=>http.post<GenerationTaskView>(`/case-generation/tasks/${id}/reject`,{intentIds}).then(r=>r.data),
   create: (body: CaseGenerationRequest) => http.post<GenerationTaskView>("/case-generation/tasks", body).then(r=>r.data),
   get: (id: string) => http.get<GenerationTaskView>(`/case-generation/tasks/${encodeURIComponent(id)}`).then(r=>r.data),
   recent: (flowId?: string) => http.get<GenerationTaskSummary[]>("/case-generation/tasks", {params: flowId ? {flowId} : {}}).then(r=>r.data),
@@ -241,7 +254,11 @@ export const businessTesting = {
   negativeSuggestions: (body: {flowId:string;flowRevision:number;testPointId:string;limit:number;goal?:string}) => http.post<{flowHash:string;candidates:CaseCandidate[];rationales:string[];questions:string[];model:string|null}>("/case-candidates/negative-suggestions",body,{timeout:270000}).then(r=>r.data),
   exportDocumentation: (operationRefs:string[],title:string) => http.post<{digest:string;openApi:unknown;warnings:string[]}>("/documentation/export",{operationRefs,title}).then(r=>r.data),
   compareDocumentation: (before:string,after:string) => http.get<{path:string;before:unknown;after:unknown}[]>("/documentation/compare",{params:{before,after}}).then(r=>r.data),
-  planOrdered: (body: { goal: string; operationRefs: string[]; model?: string }) => http.post<OrderedPlanCandidate>("/ordered-flows/plan",body,{timeout:1100000}).then(r=>r.data),
+  planOrdered: (body: OrderedPlanRequest) => http.post<OrderedPlanCandidate>("/ordered-flows/plan",body,{timeout:1100000}).then(r=>r.data),
+  uploadPlanningDocument: (file: File) => {
+    const data = new FormData(); data.append('file', file);
+    return http.post<PlanningDocument>("/ordered-flows/documents",data).then(r=>r.data);
+  },
   migrateOrdered: (flow: Flow, testPointId: string) => http.post<{ flow: Flow; baseHash: string; idMap: Record<string,string>; executionOrder: string[]; warnings: string[] }>("/flows/migrate-ordered", { flow, testPointId }).then(r => r.data),
   preparationTools: () => http.get<PreparationTool[]>("/preparation-tools").then(r => r.data),
   operations: () => http.get<Operation[]>("/operations").then((r) => r.data),
@@ -277,6 +294,7 @@ export const businessTesting = {
       .post<Run>(`/scenarios/${id}/runs`, { profile, timeoutSeconds: 300 },{headers:idempotencyKey?{"Idempotency-Key":idempotencyKey}:undefined})
       .then((r) => r.data),
   runs: () => http.get<Run[]>("/runs").then((r) => r.data),
+  runDetail: (id: string) => http.get<Run>(`/runs/${encodeURIComponent(id)}`).then(r => r.data),
   cancel: (id: string) => http.post(`/runs/${id}/cancel`),
   impact: (body: unknown) =>
     http.post<Impact>("/impact", body).then((r) => r.data),

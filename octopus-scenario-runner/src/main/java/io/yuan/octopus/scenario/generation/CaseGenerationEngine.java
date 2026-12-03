@@ -23,6 +23,7 @@ public class CaseGenerationEngine {
         public int formatVersion = 1;
         public String id, requestHash, createdAt, createdBy, updatedAt;
         public TaskRequest request;
+        public CaseEvidenceService.Evidence sourceEvidence;
         public TaskState state = TaskState.QUEUED;
         public Phase phase;
         public int round;
@@ -37,6 +38,7 @@ public class CaseGenerationEngine {
         public int probesUsed;
         public Map<String, Integer> probesPerIntent = new TreeMap<>();
         public Set<String> observedDigests = new TreeSet<>();
+        public Set<String> rejectedIntents = new TreeSet<>();
         public List<RoundRecord> rounds = new ArrayList<>();
         public List<RoleCall> roleCalls = new ArrayList<>();
         public List<Event> events = new ArrayList<>();
@@ -89,6 +91,7 @@ public class CaseGenerationEngine {
     }
 
     private final BusinessKnowledgeStore store;
+    CaseEvidenceService evidenceService;
     private final ModelIntentSource modelSource;
     private final DataSlotFiller slots;
     private final StaticChecks checks;
@@ -192,11 +195,13 @@ public class CaseGenerationEngine {
     // ------------------------------------------------------------------ Planner
 
     private void plan(Task t, Ctx c, RoundRecord round) {
+        if(t.sourceEvidence==null)t.sourceEvidence=evidenceService==null?CaseEvidenceService.Evidence.empty():evidenceService.load(c.flow());
         var mc = new ModelIntentSource.Context(c.flow(), c.revision().hash(), c.base(), c.operations(), t.request.rejection(),
-                t.request.limit(), t.request.goal(), t.request.model(), c.coverage(), ModelDeadline.at(t.deadlineMillis, clock));
+                t.request.limit(), t.request.goal(), t.request.model(), c.coverage(), ModelDeadline.at(t.deadlineMillis, clock), t.sourceEvidence);
         if (round.round == 1) {
             List<TestIntent> intents = new ArrayList<>();
             List<String> warnings = new ArrayList<>();
+            warnings.addAll(t.sourceEvidence.warnings());
             List<String> questions = new ArrayList<>();
             String promptVersion = null;
             if (t.request.strategies().contains(Strategy.RULE)) {

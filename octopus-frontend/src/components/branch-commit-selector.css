@@ -1,0 +1,7 @@
+.branch-commit-selector { display: flex; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.branch-commit-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
+.branch-commit-field > span { color: var(--oct-text-secondary); font-size: 13px; }
+.branch-commit-selector--stretch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 640px) {
+  .branch-commit-selector--stretch { grid-template-columns: minmax(0, 1fr); }
+}

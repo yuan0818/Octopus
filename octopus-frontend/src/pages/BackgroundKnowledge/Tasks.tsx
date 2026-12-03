@@ -1,6 +1,7 @@
+import DetailPage from "../../components/DetailPage";
 import { useEffect, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
-import { Alert, Button, Drawer, Empty, Input, Select, Space, Table, Tag } from "antd";
+import { Alert, Button, Empty, Input, Select, Space, Table, Tag } from "antd";
 import { HistoryOutlined, ReloadOutlined } from "@ant-design/icons";
 import { queryApi } from "../../api/query";
 import { projectContextApi as api, type RepositoryTaskSummary } from "../../api/projectContext";
@@ -41,7 +42,7 @@ export default function BackgroundTasksPage() {
   }, [filterKey,refresh]);
   const open = (id: string) => { const next = new URLSearchParams(params); if (id) next.set("task",id); else next.delete("task"); setParams(next); };
   return <div className="bk-page">
-    <header className="bk-heading"><div><span className="bk-eyebrow"><HistoryOutlined /> ANALYSIS HISTORY</span><h1>任务历史</h1><p>查看每次分析的目标、进度和结果，从检查点恢复当前失败任务。</p></div><Space><Button icon={<ReloadOutlined />} onClick={() => setRefresh(v=>v+1)}>刷新</Button><Link className="ant-btn" to={backgroundAnalysisPath(params.toString())}>前往背景分析</Link></Space></header>
+    <header className="bk-heading"><div><span className="bk-eyebrow"><HistoryOutlined /> ANALYSIS HISTORY</span><h1>任务历史</h1><p>查看每次分析的目标、进度和结果，从检查点恢复当前失败任务。</p></div><Space wrap><Button icon={<ReloadOutlined />} onClick={() => setRefresh(v=>v+1)}>刷新</Button><Link className="ant-btn" to={backgroundAnalysisPath(params.toString())}>交给 Agent 分析</Link></Space></header>
     <BackgroundNavigation />
     <section className="bk-filters bk-history-filters" aria-label="分析任务筛选">
       <Field label="项目"><Select aria-label="历史项目" showSearch optionFilterProp="label" value={repository} options={[{value:"",label:"全部项目"},...repos.map(r=>({value:r.key,label:r.name}))]} onChange={v=>change("repository",v)} /></Field>
@@ -64,6 +65,6 @@ export default function BackgroundTasksPage() {
         {title:"模型 / 最近更新",key:"time",width:190,render:(_,r)=><><div>{r.model || "默认模型"}</div><small>{new Date(r.updatedAt).toLocaleString()}</small></>},
         {title:"操作",key:"action",width:100,render:(_,r)=><Button onClick={()=>open(r.taskId)}>{r.current && r.state==="FAILED"?"查看并恢复":"查看详情"}</Button>},
       ]} />
-    <Drawer title="分析任务详情" open={!!selected} width="min(1100px, 100vw)" destroyOnClose onClose={()=>open("")}>{selected && <TaskDetail key={selected} id={selected} onUpdated={()=>setRefresh(v=>v+1)} />}</Drawer>
+    <DetailPage title="分析任务详情" open={!!selected} width="min(1100px, 100vw)" destroyOnClose onClose={()=>open("")}>{selected && <TaskDetail key={selected} id={selected} onUpdated={()=>setRefresh(v=>v+1)} />}</DetailPage>
   </div>;
 }

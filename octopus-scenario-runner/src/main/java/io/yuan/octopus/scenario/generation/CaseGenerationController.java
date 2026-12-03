@@ -46,6 +46,12 @@ public class CaseGenerationController {
         return tasks.apply(id, read(body, CaseGenerationService.ApplyRequest.class));
     }
 
+    public record Reject(List<String> intentIds) {}
+    @PostMapping("/tasks/{id}/reject")
+    public CaseGenerationService.TaskView reject(@PathVariable String id,@RequestBody Map<String,Object> body) {
+        return tasks.reject(id,read(body,Reject.class).intentIds());
+    }
+
     public record Access(String user, boolean admin) {}
 
     @GetMapping("/probe-environments")

@@ -23,11 +23,31 @@
 | Redis | GET、HGET、EXISTS、TTL | `$.value` 或 `$.value.status`；GET/HGET 的 JSON 自动解析，EXISTS 为布尔值、TTL 为秒数；明确 key，不执行扫描/写入/脚本 |
 | Kafka | 指定 topic、精确匹配消息 key、验证 JSON 字段 | `$.value.status`；接口调用前记录各分区日志末端，之后读取已提交消息；最多 100 分区、1000 条记录；不创建 topic、不加入消费组、不提交消费位点 |
 
+勾选「只统计匹配数量」时，断言字段必须使用 `$.rows[0].count`。例如恰好匹配一条记录：`$.rows[0].count EQ 1`，预期值类型选择数字。`$.rowCount` 表示查询返回的结果行数；`COUNT(*)` 在匹配 0、1、2 条时都返回一行，因此计数模式下使用 `$.rowCount EQ 1` 会产生误报。此配置现在会被拒绝；已有配置需要改为 `$.rows[0].count`，重新确认测试点并生成场景。普通字段查询仍可使用 `$.rowCount` 检查返回行数。
+
 预期条件支持等于、存在且非 null、大于、大于等于。普通数值按数值比较。SQL/Redis 在 1–30 秒观察窗口内轮询，Kafka 在窗口内等待新消息；每次连接/查询 I/O 另有 5 秒超时，整个运行仍受 JMeter 进程总超时和取消控制。结果大小超过上限会报告无法确定，不截取部分数据当成成功。
 
 SQL 由封闭的结构化查询规则生成，标识符校验并引用，值全部经 PreparedStatement 绑定；JDBC 连接设为只读事务且结束时回滚。建议为测试验证使用只读账号。暂不接受任意 SQL、JOIN、子查询、用户函数、DDL/DML，其他数据库及消息系统仍仅保存背景资产。
 
 TLS 校验证书和主机；Kafka 支持无凭据、TLS、SASL/PLAIN + TLS、SCRAM-SHA-256/512 + TLS。证书使用驱动/JVM 的信任配置，本期没有上传私有 CA、客户端证书或 SSH 隧道界面。MySQL 普通连接不会开启不安全的 RSA 公钥自动获取；使用认证所需的 TLS/信任配置。Redis 暂支持单节点 DB 0–15，不支持 Cluster/Sentinel。
+
+## 最低版本要求
+
+**每次运行都需要加载本扩展**，包括只有 HTTP 调用、没有数据验证的流程：扩展作为调用工具，请求预处理、响应后处理与执行证据采集都依赖它。场景服务在启动 JMeter 前检查 `lib/ext/octopus-jmeter-ext-1.jar` 的清单（manifest）：
+
+| 清单属性 | 最低值 | 对应能力 |
+| --- | --- | --- |
+| `Implementation-Version` | `1` | 数据验证运行时 `VerificationRuntime` |
+| `Octopus-Evidence-Version` | `2` | 受限的请求、响应与检查点证据采集（`ExecutionEvidence`：先脱敏再截断、类型白名单、单次运行总量预算） |
+| `Octopus-Preparation-Version` | `1` | 请求预处理（仅流程使用 `request.prepare` 时检查） |
+
+不满足时运行直接拒绝，并提示更新 distribution。检查方法：
+
+```sh
+unzip -p "$JMETER_HOME/lib/ext/octopus-jmeter-ext-1.jar" META-INF/MANIFEST.MF | grep Octopus-
+```
+
+升级场景服务时须同时重新执行下方的 distribution 安装；只更新服务、不更新 JMeter 扩展会导致所有运行被拒绝。证据采集上限由场景服务的 `scenario.testing.evidence.*` 配置，经 `-Joctopus.evidence.*` 传入 JMeter。
 
 ## 安装与编译
 

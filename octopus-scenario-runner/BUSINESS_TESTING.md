@@ -30,6 +30,8 @@ flowchart LR
 
 ## 启动
 
+确认流程版本需要服务端审阅者身份：有登录认证时使用当前 `Principal`；本地无登录部署需给 scenario-runner 设置 `BUSINESS_REVIEWER=local-console`，并重新创建容器或重启服务。该名称会写入版本的 `confirmedBy`，用于标识本地控制台的人工确认，不代表经过认证的个人账号。默认不配置身份时仍拒绝确认；前端提交的审阅者名称不会被信任。
+
 需要 Java 21、项目现有 MySQL/Neo4j，以及完整的 **Apache JMeter 5.6.3** 发行目录。只有编译/下载 JMX 时不要求安装外部 JMeter；服务内只使用 JMeter 序列化库和随模块携带的 Apache 配置资源。执行前检查外部运行时版本与 HTTP/Groovy JSON 文件。
 
 1. 对指定 Octopus MySQL 数据库执行增量脚本 [`src/main/resources/db/business-testing.sql`](src/main/resources/db/business-testing.sql)。它新增 `business_test_scenario` 和 `business_test_run`，不修改已有表；应用的 `ddl-auto` 保持 `none`。
@@ -190,7 +192,22 @@ Execution profile 的 `services` 按 **system.service** 取值，支持跨服务
 
 ### AI 失败分析（只作建议）
 
-`POST /api/business-testing/runs/{id}/triage`（可选 `{model}`）分析 FAIL / INCONCLUSIVE 运行，`GET` 读取已保存结果；报告抽屉中有「分析失败原因」按钮。模型只收到采样摘要（标签、状态码、耗时、断言 id / Schema 违规路径）、已确认的断言定义、输入的来源类型（不含字面值）与变更证据；不发送请求/响应正文、初始上下文实际值或凭据。输出必须符合固定结构（类别 PRODUCT_DEFECT / TEST_DATA / ENVIRONMENT / ORACLE_OUTDATED / TEST_DEFINITION / FLAKY / UNKNOWN、置信度、引用真实存在的步骤与断言），不合格的输出不保存。结果单独存放在 `business_run_triage`，**从不修改运行判定**；平台规则信号（基础设施错误、非 HTTP 状态码、5xx、Schema 违规、被阻断步骤、清理失败）与模型结论一起展示。
+`POST /api/business-testing/runs/{id}/triage`（可选 `{model}`）分析 FAIL / INCONCLUSIVE 运行，`GET` 读取已保存结果；报告抽屉中有「分析失败原因」按钮。模型收到失败步骤及其输入来源步骤的已脱敏请求、响应与检查值，其余采样的摘要（标签、状态码、耗时、检查结论），已确认的断言定义、输入的来源类型（不含字面值）与变更证据；总量受诊断上下文预算约束（见下节），不发送初始上下文实际值或凭据。输出必须符合固定结构（类别 PRODUCT_DEFECT / TEST_DATA / ENVIRONMENT / ORACLE_OUTDATED / TEST_DEFINITION / FLAKY / UNKNOWN、置信度、引用真实存在的步骤与断言），不合格的输出不保存。结果单独存放在 `business_run_triage`，**从不修改运行判定**；平台规则信号（基础设施错误、非 HTTP 状态码、5xx、Schema 违规、被阻断步骤、清理失败）与模型结论一起展示。
+
+### 执行证据采集与诊断上下文
+
+每次运行都需要 `octopus-jmeter-ext` 满足最低版本（`Octopus-Evidence-Version: 2`），见 [扩展 README 的最低版本要求](../octopus-jmeter-ext/README.md#最低版本要求)；升级场景服务时须同时重新安装 distribution。
+
+请求、响应与检查值按“解析 → 脱敏 → 截断”的顺序写入运行目录的 `requests.jsonl`，并随报告保存。限制可通过环境变量调整：
+
+| 配置 | 环境变量 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `scenario.testing.evidence.max-body-bytes` | `EVIDENCE_MAX_BODY_BYTES` | 262144（256 KiB） | 单个请求/响应体及单个检查值上限，1 KiB–16 MiB；超出截断，`truncated=true` |
+| `scenario.testing.evidence.max-run-bytes` | `EVIDENCE_MAX_RUN_BYTES` | 16777216（16 MiB） | 单次运行证据总量；超出后只保留大小与 sha256，`captureStatus=RUN_BUDGET_EXCEEDED` |
+| `scenario.testing.evidence.capture-types` | `EVIDENCE_CAPTURE_TYPES` | JSON、`+json`、XML、`+xml`、`text/`、表单 | 采集正文的内容类型（精确类型、`+后缀` 或以 `/` 结尾的前缀）；其他类型 `captureStatus=TYPE_EXCLUDED` |
+| `scenario.testing.evidence.triage-context-chars` | `TRIAGE_CONTEXT_CHARS` | 200000 | AI 失败分析的上下文上限，20000–230000 |
+
+无论截断与否，`bodyBytes` 与 `sha256` 都描述原始正文。AI 失败分析发送失败步骤及为其提供输入的前序步骤的完整（已脱敏）证据，其余采样只发摘要；证据被截断或省略时以 `evidenceCompleteness` 和 `EVIDENCE_INCOMPLETE` 信号标明，模型在这种情况下不得给出高置信度。
 
 ### AI 建议度量
 

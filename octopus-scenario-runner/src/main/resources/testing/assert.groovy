@@ -6,6 +6,7 @@ def step = spec.step
 step.assertions = step.assertions.findAll { it.kind != 'DATASTORE_VERIFY' }
 def errors = []
 def schemaDetails = []
+def checks = []
 def typeMatches = { value, type ->
     switch(type) {
         case 'string': return value instanceof String
@@ -17,74 +18,92 @@ def typeMatches = { value, type ->
         default: return false
     }
 }
+def document = null
+boolean decoded = true
+if(step.outputs || step.states || step.assertions.any { it.kind != 'STATUS_EQUALS' }) {
+    try { document = new JsonSlurper().parseText(prev.getResponseDataAsString()) }
+    catch (Exception ignored) { decoded = false }
+}
+def select = { path ->
+    if (!decoded) throw new IllegalStateException('响应体不是有效 JSON')
+    def value = document
+    if(path ==~ /\$\.body(?:[.\[].*)?/ && !(document instanceof Map && document.containsKey('body'))) path = '$' + path.substring('$.body'.length())
+    def matcher = (path.substring(1) =~ /\.([A-Za-z_][A-Za-z0-9_]*)|\[([0-9]+)\]/)
+    while(matcher.find()) {
+        if(matcher.group(1) != null) {
+            def key = matcher.group(1)
+            if(!(value instanceof Map) || !value.containsKey(key)) throw new IllegalStateException('响应字段不存在')
+            value = value[key]
+        } else {
+            int index = Integer.parseInt(matcher.group(2))
+            if(!(value instanceof List) || index >= value.size()) throw new IllegalStateException('响应数组下标不存在')
+            value = value[index]
+        }
+    }
+    value
+}
+step.assertions.each { assertion ->
+    def check = [id: assertion.id, kind: assertion.kind, path: assertion.path,
+                 expected: assertion.kind == 'SCHEMA_CONFORMS' ? spec.responseSchemas[assertion.id] : assertion.kind == 'JSON_EXISTS' ? '字段存在（允许 null）' : assertion.expected,
+                 actual: null, actualPresent: false, result: 'PASS', detail: '']
+    try {
+        check.actual = assertion.kind == 'STATUS_EQUALS' ? prev.getResponseCode() : select(assertion.path)
+        check.actualPresent = true
+        switch(assertion.kind) {
+            case 'STATUS_EQUALS': if(check.actual != String.valueOf(assertion.expected.intValue())) check.result = 'FAIL'; break
+            case 'JSON_EQUALS': if(check.actual != assertion.expected) check.result = 'FAIL'; break
+            case 'JSON_EXISTS': break
+            case 'SCHEMA_CONFORMS':
+                def problems = Class.forName('io.yuan.octopus.verification.JsonSchemaSubset').violations(check.expected, check.actual)
+                if(problems) {
+                    check.result = 'FAIL'; check.detail = problems.join('; ')
+                    schemaDetails.addAll(problems.take(5).collect { assertion.id + ' ' + it })
+                }
+                break
+            default: check.result = 'ERROR'; check.detail = '不支持的检查类型'
+        }
+        if(check.result == 'FAIL' && !check.detail) check.detail = '实际值与预期不一致'
+    } catch(Exception ignored) {
+        check.result = 'FAIL'; check.detail = decoded ? '检查字段不存在或无法完成检查' : '响应体不是有效 JSON'
+    }
+    if(check.result != 'PASS') errors.add(assertion.id)
+    checks.add(check)
+}
+def context = vars.getObject('oct.context')
+if (context == null) { context = [:]; vars.putObject('oct.context', context) }
+def pending = [:]
+step.outputs.each { output ->
+    def check = [id: 'output:' + output.key, kind: 'OUTPUT', path: output.path,
+                 expected: [type: output.type, contextKey: output.key], actual: null, actualPresent: false,
+                 sensitive: output.sensitive, result: 'PASS', detail: '']
+    try {
+        check.actual = select(output.path); check.actualPresent = true
+        if(!typeMatches(check.actual, output.type) || context.containsKey(output.key)) {
+            check.result = 'FAIL'; check.detail = '提取值类型不符或上下文键已存在'
+        } else pending[output.key] = check.actual
+    } catch(Exception ignored) { check.result = 'FAIL'; check.detail = '无法从响应中提取字段' }
+    if(check.result != 'PASS') errors.add(check.id)
+    checks.add(check)
+}
+step.states.each { constraint ->
+    def check = [id: 'state:' + constraint.ruleId, kind: 'STATE', path: constraint.afterPath, expected: null, actual: null, actualPresent: false, result: 'PASS', detail: '']
+    try {
+        def rule = spec.stateModels.find { it.modelId == constraint.modelId }.transitions.find { it.ruleId == constraint.ruleId }
+        def negative = spec.negativeRule == constraint.modelId + '/' + constraint.ruleId
+        check.expected = [entity: context[constraint.entityContext], state: negative ? context[constraint.observedContext] : rule.to]
+        check.actual = [entity: select(constraint.afterEntityPath), state: select(constraint.afterPath)]; check.actualPresent = true
+        if(check.actual != check.expected) { check.result = 'FAIL'; check.detail = '实体或业务状态与预期不一致' }
+    } catch(Exception ignored) { check.result = 'FAIL'; check.detail = '业务状态检查无法完成' }
+    if(check.result != 'PASS') errors.add(check.id)
+    checks.add(check)
+}
+if(!errors) context.putAll(pending)
 try {
-    def document = null
-    if(step.outputs || step.states || step.assertions.any { it.kind != 'STATUS_EQUALS' }) {
-        document = new JsonSlurper().parseText(prev.getResponseDataAsString())
-    }
-    def select = { path ->
-        def value = document
-        // LLM 补全遵循 "回应 JSON 位于 $.body" 的约定（FlowFillValidator），人工编辑使用根路径 $.x。
-        // 两种写法都要能执行：$.body 前缀视为回应体本身；但若回应体根上真的有 body 字段，按字面路径解析（兼容旧流程）。
-        if(path ==~ /\$\.body(?:[.\[].*)?/ && !(document instanceof Map && document.containsKey('body'))) {
-            path = '$' + path.substring('$.body'.length())
-        }
-        def matcher = (path.substring(1) =~ /\.([A-Za-z_][A-Za-z0-9_]*)|\[([0-9]+)\]/)
-        while(matcher.find()) {
-            if(matcher.group(1) != null) {
-                def key = matcher.group(1)
-                if(!(value instanceof Map) || !value.containsKey(key)) throw new IllegalStateException('Missing response field')
-                value = value[key]
-            } else {
-                int index = Integer.parseInt(matcher.group(2))
-                if(!(value instanceof List) || index >= value.size()) throw new IllegalStateException('Missing response index')
-                value = value[index]
-            }
-        }
-        return value
-    }
-    step.assertions.each { assertion ->
-        try {
-            switch(assertion.kind) {
-                case 'STATUS_EQUALS':
-                    if(prev.getResponseCode() != String.valueOf(assertion.expected.intValue())) errors.add(assertion.id)
-                    break
-                case 'JSON_EQUALS':
-                    if(select(assertion.path) != assertion.expected) errors.add(assertion.id)
-                    break
-                case 'JSON_EXISTS': select(assertion.path); break
-                case 'SCHEMA_CONFORMS':
-                    // 校验器位于 octopus-jmeter-ext（执行前已检查扩展版本）；违规描述只含路径与原因，不含回应值
-                    def checker = Class.forName('io.yuan.octopus.verification.JsonSchemaSubset')
-                    def problems = checker.violations(spec.responseSchemas[assertion.id], select(assertion.path))
-                    if(problems) {
-                        errors.add(assertion.id)
-                        schemaDetails.addAll(problems.take(5).collect { assertion.id + ' ' + it })
-                    }
-                    break
-                default: errors.add(assertion.id)
-            }
-        } catch(Exception ignored) { errors.add(assertion.id) }
-    }
-    def context = vars.getObject('oct.context')
-    def pending = [:]
-    step.outputs.each { output ->
-        try {
-            def value = select(output.path)
-            if(!typeMatches(value, output.type) || context.containsKey(output.key)) errors.add('output:' + output.key)
-            else pending[output.key] = value
-        } catch(Exception ignored) { errors.add('output:' + output.key) }
-    }
-    step.states.each { constraint ->
-        try {
-            def rule = spec.stateModels.find { it.modelId == constraint.modelId }.transitions.find { it.ruleId == constraint.ruleId }
-            def negative = spec.negativeRule == constraint.modelId + '/' + constraint.ruleId
-            def expected = negative ? context[constraint.observedContext] : rule.to
-            if(select(constraint.afterEntityPath) != context[constraint.entityContext] || select(constraint.afterPath) != expected) errors.add('state:' + constraint.ruleId)
-        } catch(Exception ignored) { errors.add('state:' + constraint.ruleId) }
-    }
-    if(!errors) context.putAll(pending)
-} catch(Exception ignored) { errors.add('response_decode_or_context') }
+    def recorder = vars.getObject('oct.evidence.recorder')
+    def destination = props.getProperty('octopus.requestEvidenceFile')
+    if(recorder != null) recorder.write(destination, prev.getSampleLabel(), prev.getStartTime(), prev.getThreadName(),
+            [checks: recorder.checks(destination, io.yuan.octopus.verification.ExecutionEvidence.Policy.from(props), checks)])
+} catch(Exception ignored) { }
 
 // Phase 2.1：轮询。未通过且未到最后一轮时，本轮记为 POLL_RETRY（不提交上下文、不触发失败停止），等待下一轮。
 boolean pollRetry = false

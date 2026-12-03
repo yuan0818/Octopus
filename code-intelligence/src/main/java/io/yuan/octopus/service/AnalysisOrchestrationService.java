@@ -2,6 +2,7 @@ package io.yuan.octopus.service;
 
 import io.yuan.octopus.analyzer.AnalysisContext;
 import io.yuan.octopus.analyzer.AnalysisDispatcher;
+import io.yuan.octopus.analyzer.MultiLanguageScan;
 import io.yuan.octopus.analyzer.ProjectAnalyzer;
 import io.yuan.octopus.domain.CallEdge;
 import io.yuan.octopus.domain.CallGraph;
@@ -205,10 +206,9 @@ public class AnalysisOrchestrationService {
             RepoSnapshot snapshot = new RepoSnapshot(resolvedPath,
                     "local://" + resolvedPath, detectedCommitId, null);
 
-            // Detect language via dispatcher; fall back to JVM for directories
-            // without any recognized build/module files (preserves legacy behavior)
-            ProjectAnalyzer analyzer = analysisDispatcher.detectAnalyzer(resolvedPath)
-                    .orElseGet(analysisDispatcher::getJvmAnalyzer);
+            // A local workspace can contain several languages. Selecting a single
+            // adapter silently omitted JVM modules when a Go submodule also existed.
+            List<ProjectAnalyzer> analyzers = MultiLanguageScan.analyzers(analysisDispatcher, resolvedPath);
             AnalysisContext analysisCtx = new AnalysisContext(
                     resolvedPath, branch, detectedCommitId, null, task.getId());
 
@@ -224,11 +224,11 @@ public class AnalysisOrchestrationService {
                     List<String> stepDegraded = List.of();
                     switch (step.getStepName()) {
                         case "SCAN" -> {
-                            List<DiscoveredProject> projects = analyzer.scanProjects(snapshot);
-                            if (projects.isEmpty()) {
-                                projects = List.of(analyzer.scanSingleProject(resolvedPath, projectName));
-                            }
-                            stepDegraded = analyzer.analyzeDeep(analysisCtx, projects, snapshot);
+                            MultiLanguageScan scan = MultiLanguageScan.scan(analyzers, snapshot, resolvedPath, false, projectName, false);
+                            scan.parts().forEach(part -> log.info("Local analysis task {}: {} adapter, {} modules",
+                                    task.getId(), part.analyzer().getLanguage(), part.projects().size()));
+                            stepDegraded = new ArrayList<>(scan.warnings());
+                            stepDegraded.addAll(scan.analyze(part -> part.analyzer().analyzeDeep(analysisCtx, part.projects(), snapshot), false));
                         }
                         case "PARSE_DEEP" -> {
                             // SCAN step already ran the full analysis; skip to avoid double-processing
@@ -238,7 +238,7 @@ public class AnalysisOrchestrationService {
 
                     String stepStatus = stepDegraded.isEmpty() ? "COMPLETED" : "DEGRADED";
                     String stepWarning = stepDegraded.isEmpty() ? null
-                            : "PSI unavailable (JavaParser fallback) for: " + String.join(", ", stepDegraded);
+                            : "Deep analysis degraded for: " + String.join(", ", stepDegraded);
                     analysisTaskService.updateStepStatus(step.getId(), stepStatus, stepWarning);
 
                 } catch (Exception e) {
@@ -420,8 +420,7 @@ public class AnalysisOrchestrationService {
             RepoSnapshot snapshot = new RepoSnapshot(resolvedPath,
                     "change-merge://" + resolvedPath, mergeCommitId, null);
 
-            ProjectAnalyzer analyzer = analysisDispatcher.detectAnalyzer(resolvedPath)
-                    .orElseGet(analysisDispatcher::getJvmAnalyzer);
+            List<ProjectAnalyzer> analyzers = MultiLanguageScan.analyzers(analysisDispatcher, resolvedPath);
             AnalysisContext analysisCtx = new AnalysisContext(
                     resolvedPath, branch, mergeCommitId, task.getRepoConfigId(), task.getId());
 
@@ -438,18 +437,19 @@ public class AnalysisOrchestrationService {
                     List<String> stepDegraded = List.of();
                     switch (step.getStepName()) {
                         case "SCAN" -> {
-                            projects = analyzer.scanProjects(snapshot);
-                            if (projects.isEmpty()) {
-                                projects = List.of(analyzer.scanSingleProject(resolvedPath, projectName));
-                            }
-                            stepDegraded = analyzer.analyzeDeep(analysisCtx, projects, snapshot);
+                            // Impact analysis must be complete: any language failing fails the change analysis.
+                            MultiLanguageScan scan = MultiLanguageScan.scan(analyzers, snapshot, resolvedPath,
+                                    task.getRepoConfigId() != null, projectName, true);
+                            projects = scan.projects();
+                            stepDegraded = new ArrayList<>(scan.warnings());
+                            stepDegraded.addAll(scan.analyze(part -> part.analyzer().analyzeDeep(analysisCtx, part.projects(), snapshot), true));
                         }
                         case "PARSE_DEEP" -> log.debug("PARSE_DEEP step skipped for change analysis (already processed during SCAN)");
                     }
 
                     String stepStatus = stepDegraded.isEmpty() ? "COMPLETED" : "DEGRADED";
                     String stepWarning = stepDegraded.isEmpty() ? null
-                            : "PSI unavailable (JavaParser fallback) for: " + String.join(", ", stepDegraded);
+                            : "Deep analysis degraded for: " + String.join(", ", stepDegraded);
                     analysisTaskService.updateStepStatus(step.getId(), stepStatus, stepWarning);
 
                 } catch (Exception e) {
@@ -486,10 +486,10 @@ public class AnalysisOrchestrationService {
         }
     }
 
-    /** 按检出目录的构建文件选择语言适配器；未识别目录回退 JVM（保持既有行为）。 */
-    private ProjectAnalyzer analyzerOf(Path projectRoot) {
-        return analysisDispatcher.detectAnalyzer(projectRoot)
-                .orElseGet(analysisDispatcher::getJvmAnalyzer);
+    /** 按检出目录的构建文件选择全部语言适配器（混合仓库各语言都分析）；未识别目录回退 JVM（保持既有行为）。 */
+    private MultiLanguageScan scanRepository(RepoSnapshot snapshot) {
+        return MultiLanguageScan.scan(MultiLanguageScan.analyzers(analysisDispatcher, snapshot.repoLocalPath()),
+                snapshot, snapshot.repoLocalPath(), true, null, false);
     }
 
     // -------------------------------------------------------------------------
@@ -501,6 +501,7 @@ public class AnalysisOrchestrationService {
         RepoSnapshot snapshot = null;
         Optional<DiffResult> diffResult = Optional.empty();
         List<DiscoveredProject> projects = null;
+        MultiLanguageScan scan = null;
         String branch = repoConfig.getBranch();
         String branchBaselineTag = null;
 
@@ -512,7 +513,9 @@ public class AnalysisOrchestrationService {
                 continue;
             }
 
-            if (shouldSkip(step.getStepName(), diffResult)) {
+            // The diff covers Java files only: other languages must still be analyzed when no Java file changed.
+            boolean nonJvmDeep = "PARSE_DEEP".equals(step.getStepName()) && scan != null && scan.hasNonJvmProjects();
+            if (shouldSkip(step.getStepName(), diffResult) && !nonJvmDeep) {
                 String reason = "No Java file changes between tags "
                         + branchBaselineTag + " -> " + task.getTag()
                         + " (branch=" + branch + ")";
@@ -556,34 +559,47 @@ public class AnalysisOrchestrationService {
                     }
                     case "SCAN" -> {
                         if (snapshot == null) snapshot = gitService.syncAndCheckout(repoConfig, task.getTag());
-                        projects = analyzerOf(snapshot.repoLocalPath()).scanProjects(snapshot);
+                        scan = scanRepository(snapshot);
+                        projects = scan.projects();
+                        stepDegraded = scan.warnings();
                     }
                     case "PARSE_DEEP" -> {
                         if (snapshot == null) snapshot = gitService.syncAndCheckout(repoConfig, task.getTag());
-                        ProjectAnalyzer stepAnalyzer = analyzerOf(snapshot.repoLocalPath());
-                        if (projects == null) projects = stepAnalyzer.scanProjects(snapshot);
-                        if ("JVM".equals(stepAnalyzer.getLanguage())) {
-                            stepDegraded = processProjectsDeep(task, projects, repoConfig.getId(), branch, snapshot,
-                                    branchBaselineTag, diffResult);
-                        } else {
+                        if (scan == null) { scan = scanRepository(snapshot); projects = scan.projects(); }
+                        final RepoSnapshot deepSnapshot = snapshot;
+                        final String baselineTag = branchBaselineTag;
+                        final Optional<DiffResult> javaDiff = diffResult;
+                        boolean javaUnchanged = javaDiff.isPresent() && javaDiff.get().isEmpty();
+                        // A failing language is reported as DEGRADED; the other languages still complete.
+                        stepDegraded = scan.analyze(part -> {
+                            if ("JVM".equals(part.analyzer().getLanguage())) {
+                                if (javaUnchanged) {
+                                    copyCurrentGraphForUnchangedCommit(part.projects(), repoConfig.getId(), branch, task.getCommitId());
+                                    return List.of();
+                                }
+                                return processProjectsDeep(task, part.projects(), repoConfig.getId(), branch, deepSnapshot,
+                                        baselineTag, javaDiff);
+                            }
                             // 非 JVM（如 Go）：走 ProjectAnalyzer.analyzeDeep 的语言无关管线，
                             // 语义与本地分析一致（清图→存节点→存元数据→存边→标记已分析）
-                            AnalysisContext deepCtx = new AnalysisContext(snapshot.repoLocalPath(), branch,
+                            AnalysisContext deepCtx = new AnalysisContext(deepSnapshot.repoLocalPath(), branch,
                                     task.getCommitId(), repoConfig.getId(), task.getId());
-                            stepDegraded = stepAnalyzer.analyzeDeep(deepCtx, projects, snapshot);
-                        }
+                            return part.analyzer().analyzeDeep(deepCtx, part.projects(), deepSnapshot);
+                        }, false);
                     }
                     case "PARSE", "BUILD", "STORE_GRAPH", "STORE_METADATA" -> {
                         if (snapshot == null) snapshot = gitService.syncAndCheckout(repoConfig, task.getTag());
-                        if (projects == null) projects = analyzerOf(snapshot.repoLocalPath()).scanProjects(snapshot);
-                        processProjects(task, step.getStepName(), projects, repoConfig.getId(), branch, snapshot,
+                        if (scan == null) { scan = scanRepository(snapshot); projects = scan.projects(); }
+                        // Legacy step layout: JVM-only processing.
+                        List<DiscoveredProject> jvmProjects = scan.projects("JVM").isEmpty() ? projects : scan.projects("JVM");
+                        processProjects(task, step.getStepName(), jvmProjects, repoConfig.getId(), branch, snapshot,
                                 branchBaselineTag, diffResult);
                     }
                 }
 
                 String stepStatus = stepDegraded.isEmpty() ? "COMPLETED" : "DEGRADED";
                 String stepWarning = stepDegraded.isEmpty() ? null
-                        : "PSI unavailable (JavaParser fallback) for: " + String.join(", ", stepDegraded);
+                        : "Deep analysis degraded for: " + String.join(", ", stepDegraded);
                 analysisTaskService.updateStepStatus(step.getId(), stepStatus, stepWarning);
 
             } catch (Exception e) {

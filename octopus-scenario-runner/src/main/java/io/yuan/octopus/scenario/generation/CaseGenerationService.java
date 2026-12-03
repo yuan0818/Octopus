@@ -38,6 +38,7 @@ public class CaseGenerationService {
     private final Map<String, String> dispatched = new ConcurrentHashMap<>();
     private final Set<String> cancelled = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
+    @Autowired public void sourceEvidence(CaseEvidenceService service) { engine.evidenceService=service;syncEngine.evidenceService=service; }
 
     @Autowired
     public CaseGenerationService(CaseGenerationStore store, BusinessKnowledgeStore knowledge, FlowModelClient models, StaticChecks checks,
@@ -274,6 +275,16 @@ public class CaseGenerationService {
      * 返回可加入流程草稿的测试点（由前端加入编辑器，保存为新草稿后再确认）。
      * 副作用未知的候选不能应用；矛盾的候选必须标注“缺陷，保留原预期”或“依据错误，不应用”（OBS-002）。
      */
+    public TaskView reject(String id,List<String> intentIds) {
+        require(intentIds!=null && !intentIds.isEmpty() && intentIds.size()<=100,"请选择要拒绝的建议");
+        return view(store.update(id,t->{
+            require(t.state==TaskState.READY || t.state==TaskState.NEEDS_INPUT,"只有已结束的任务可以拒绝建议");
+            for(String intentId:intentIds) require(candidate(t,t.current(),intentId)!=null,"候选不存在");
+            if(t.rejectedIntents==null)t.rejectedIntents=new TreeSet<>();
+            t.rejectedIntents.addAll(intentIds);t.event("REJECTED","已拒绝 "+intentIds.size()+" 个用例建议");
+        }));
+    }
+
     public ApplyResult apply(String id, ApplyRequest request) {
         var t = store.get(id);
         require(t.state == TaskState.READY || t.state == TaskState.NEEDS_INPUT, "只有已结束的任务可以应用候选");
@@ -286,6 +297,7 @@ public class CaseGenerationService {
         for (String intentId : new LinkedHashSet<>(request.intentIds())) {
             var view = candidate(t, round, intentId);
             if (view == null) { skipped.add(new Skipped(intentId, "候选不存在")); continue; }
+            if (view.flags().contains("REJECTED")) { skipped.add(new Skipped(intentId,"该建议已拒绝")); continue; }
             if (view.flags().contains("SIDE_EFFECT_UNKNOWN")) { skipped.add(new Skipped(intentId, "探测副作用未知，请人工核查残留后再应用")); continue; }
             List<String> flags = new ArrayList<>(view.flags());
             if (view.flags().contains("CONTRADICTED")) {
@@ -307,7 +319,9 @@ public class CaseGenerationService {
             List<String> observations = new ArrayList<>();
             for (var r : t.rounds) { var o = r.observations.get(intentId); if (o != null) observations.add(observationId(o)); }
             var generation = new CaseGeneration(g.flowHash(), g.sourceRule(), g.fingerprint(), g.sourcePointId(), t.id, intentId, view.round(),
-                    sources.isEmpty() ? null : sources, List.copyOf(new LinkedHashSet<>(observations)), List.copyOf(new LinkedHashSet<>(flags)));
+                    sources.isEmpty() ? null : sources, List.copyOf(new LinkedHashSet<>(observations)), List.copyOf(new LinkedHashSet<>(flags)),
+                    view.category(), IntentMaterializer.caseKey(round.plan.intents().stream().filter(i->i.intentId().equals(intentId)).findFirst().orElseThrow(),t.request.testPointId()),
+                    round.plan.intents().stream().filter(i->i.intentId().equals(intentId)).findFirst().orElseThrow().preconditionNotes());
             points.add(new TestPoint(point.id(), point.title(), point.covers(), point.assertions(), point.inputOverrides(), point.intentionallyViolatedRule(),
                     point.endAtStepRef(), point.suppressedOutputCalls(), generation));
         }
@@ -334,7 +348,7 @@ public class CaseGenerationService {
     public record RoundDetail(int round, CandidateDraft candidate, Observation observation, ProbeRunView probe, String skippedReason, boolean carried) {}
     public record ProbeRunView(String id, String state, String environment, int environmentRevision, String namespace, String cleanupStatus,
                                boolean requestsMayHaveBeenSent, String error, String createdAt, String finishedAt) {}
-    public record IntentDetail(TestIntent intent, List<RoundDetail> rounds) {}
+    public record IntentDetail(TestIntent intent, List<RoundDetail> rounds, List<RepositoryCatalogClient.SourceEvidence> sources) {}
 
     public IntentDetail intent(String id, String intentId) {
         var t = store.get(id);
@@ -350,7 +364,9 @@ public class CaseGenerationService {
             rounds.add(new RoundDetail(r.round, r.candidates.get(intentId), r.observations.get(intentId), probe, r.skipped.get(intentId), r.carried.contains(intentId)));
         }
         require(intent != null, "意图不存在");
-        return new IntentDetail(intent, rounds);
+        var refs=intent.expectations().stream().filter(e->e.sourceType()==SourceType.CODE && e.sourceRef()!=null)
+                .flatMap(e->Arrays.stream(e.sourceRef().substring(7).split(","))).collect(java.util.stream.Collectors.toSet());
+        return new IntentDetail(intent, rounds,t.sourceEvidence==null?List.of():t.sourceEvidence.sources().stream().filter(s->refs.contains(s.id())).toList());
     }
 
     static ProbeRunView probeView(ProbeRun r) {
@@ -392,6 +408,9 @@ public class CaseGenerationService {
         if (draft == null) return null;
         var observation = round.observations.get(intentId);
         var status = CandidateStatusRule.of(intent, draft, observation);
+        if(t.rejectedIntents!=null && t.rejectedIntents.contains(intentId))
+            return new CandidateView(intentId,intent.title(),intent.category(),intent.source().name(),intent.sourceRule(),intent.targetCallIds(),
+                    "REJECTED","REJECTED",List.of("REJECTED"),List.of("已拒绝该建议"),observation==null?null:observation.conclusion().name(),draft.round(),draft.fingerprint(),null,null,intent.rationale(),draft.point());
         List<String> reasons = new ArrayList<>(status.reasons());
         String skippedReason = round.skipped.get(intentId);
         if (skippedReason != null && !reasons.contains("未探测：" + skippedReason)) reasons.add("未探测：" + skippedReason);

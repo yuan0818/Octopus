@@ -1,0 +1,11 @@
+.agent-admin { min-width: 0; }
+.agent-admin-heading { margin-bottom: 24px; }
+.agent-admin-heading h1 { margin: 0 0 8px; font-size: 28px; color: var(--oct-text-primary); }
+.agent-admin-heading p { margin: 0; color: var(--oct-text-secondary); }
+.agent-admin > .ant-card > .ant-card-body { padding-top: 8px; }
+.integration-description { margin: 0 0 20px; color: var(--oct-text-secondary); }
+.integration-form { max-width: 560px; }
+@media (max-width:640px) {
+  .agent-admin > .ant-card > .ant-card-body { padding: 12px; }
+  .agent-admin-heading h1 { font-size: 24px; }
+}

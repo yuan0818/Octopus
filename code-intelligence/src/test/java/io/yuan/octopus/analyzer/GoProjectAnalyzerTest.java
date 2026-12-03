@@ -98,6 +98,18 @@ class GoProjectAnalyzerTest {
 
     // ── analyzeDeep() ───────────────────────────────────────────────────────
 
+    @Test
+    void shouldExcludeModulesNestedInsideFixtureAndDependencyDirectories() throws IOException {
+        Path production = Files.createDirectories(tempDir.resolve("service"));
+        Files.writeString(production.resolve("go.mod"), "module service\n");
+        for (String excluded : List.of("testdata", "vendor", ".git", "node_modules")) {
+            Path nested = Files.createDirectories(tempDir.resolve(excluded).resolve("nested"));
+            Files.writeString(nested.resolve("go.mod"), "module fixture\n");
+        }
+        List<DiscoveredProject> modules = analyzer.scanProjects(new RepoSnapshot(tempDir, "local", null, null));
+        assertEquals(List.of(production), modules.stream().map(DiscoveredProject::projectPath).toList());
+    }
+
     private GoAnalysisOutput output(Path moduleDir) {
         String sig = "demo.example.com/demo/api.HandleRequest(context.Context,string):error";
         GoMethodNode handler = new GoMethodNode(

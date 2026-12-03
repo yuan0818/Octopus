@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Table, Tag, Button, App, Space, Card, Typography, Input, Modal, Form } from 'antd';
+import { Table, Tag, Button, App, Space, Card, Typography, Input, Modal, Form, Empty } from 'antd';
 import { ReloadOutlined, RetweetOutlined, SearchOutlined, RightOutlined, FolderOpenOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { analysisApi } from '../../api/analysis';
@@ -111,10 +111,18 @@ export default function AnalysisList() {
   ];
 
   return (
-    <div className="page-container">
+    <div className="page-container workspace-list-page">
+      <header className="workspace-page-heading">
+        <div><h1>分析任务</h1><p>跟踪代码分析的进度、执行步骤与结果。</p></div>
+        <Space wrap>
+          <Button type="primary" icon={<FolderOpenOutlined />} onClick={() => setLocalModalOpen(true)}>分析本地项目</Button>
+          <Button icon={<ReloadOutlined />} onClick={loadTasks}>刷新</Button>
+        </Space>
+      </header>
       <Card>
-        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div className="workspace-list-toolbar">
           <Input.Search
+            aria-label="搜索分析任务"
             placeholder="搜索 ID / Tag / 分支 / 状态"
             allowClear
             style={{ maxWidth: 320 }}
@@ -122,16 +130,11 @@ export default function AnalysisList() {
             onChange={(e) => setSearch(e.target.value)}
             prefix={<SearchOutlined />}
           />
-          <Space>
-            <Button icon={<FolderOpenOutlined />} onClick={() => setLocalModalOpen(true)}>
-              分析本地项目
-            </Button>
-            <Button icon={<ReloadOutlined />} onClick={loadTasks}>
-              刷新
-            </Button>
-          </Space>
+          <Text type="secondary">{loading ? '正在加载任务…' : `共 ${filteredTasks.length} 个任务`}</Text>
         </div>
         <Table
+          scroll={{ x: 1020 }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={search ? '没有找到匹配的任务' : '暂无分析任务，可从本地项目或仓库开始分析'} /> }}
           rowKey="id"
           dataSource={filteredTasks}
           columns={columns}

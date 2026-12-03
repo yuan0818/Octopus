@@ -26,7 +26,7 @@ public class ReviewAgentApplication {
     }
 
     @Bean
-    @org.springframework.context.annotation.DependsOn("skillContentSchema")
+    @org.springframework.context.annotation.DependsOn({"skillContentSchema", "reviewFindingSchema"})
     public LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource dataSource) {
         LocalContainerEntityManagerFactoryBean em = new LocalContainerEntityManagerFactoryBean();
         em.setDataSource(dataSource);

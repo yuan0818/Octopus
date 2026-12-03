@@ -1,3 +1,4 @@
+import DetailPage from "../../components/DetailPage";
 import { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import {
   ReactFlow, Background, BackgroundVariant, Controls, MiniMap,
@@ -6,7 +7,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
-  Button, Card, Drawer, Form, Input, Select, Space, Tag, Typography, Empty, Badge,
+  Button, Card, Form, Input, Select, Space, Tag, Typography, Empty, Badge,
 } from 'antd';
 import {
   PlusOutlined, DeleteOutlined, ApiOutlined, BranchesOutlined,
@@ -211,7 +212,7 @@ function StepPropertyDrawer({ step, open, onClose, onSave, onDelete }: {
     onSave({ ...step, label: values.label, calls: values.calls });
   };
   return (
-    <Drawer
+    <DetailPage
       title={
         <Space>
           <Tag color={step.calls.length > 1 ? 'purple' : 'blue'}>
@@ -236,7 +237,7 @@ function StepPropertyDrawer({ step, open, onClose, onSave, onDelete }: {
           <CallListEditor />
         </Form.Item>
       </Form>
-    </Drawer>
+    </DetailPage>
   );
 }
 

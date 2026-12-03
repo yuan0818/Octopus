@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Card, Col, Row, Table, Tag, Button, Space, Typography, Empty } from 'antd';
+import { Card, Table, Tag, Button, Space, Typography, Empty } from 'antd';
 import {
   DatabaseOutlined,
   ExperimentOutlined,
@@ -12,12 +12,15 @@ import {
   RocketOutlined,
   CommentOutlined,
   PlusOutlined,
+  ArrowRightOutlined,
+  FolderOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { repoApi } from '../../api/repos';
 import { analysisApi } from '../../api/analysis';
 import type { RepoConfig, AnalysisTask } from '../../types';
 import { palette } from '../../theme';
+import './dashboard.css';
 
 const { Text } = Typography;
 
@@ -52,10 +55,10 @@ export default function Dashboard() {
   const failed = tasks.filter((t) => t.status === 'FAILED').length;
 
   const statCards = [
-    { title: '仓库总数', value: repos.length, icon: <DatabaseOutlined />, color: palette.primary, bg: palette.primaryBg },
-    { title: '运行中', value: running, icon: <ExperimentOutlined />, color: palette.primary, bg: palette.primaryBg },
-    { title: '已完成', value: completed, icon: <CheckCircleOutlined />, color: palette.success, bg: palette.successBg },
-    { title: '失败', value: failed, icon: <CloseCircleOutlined />, color: palette.error, bg: palette.errorBg },
+    { title: '仓库总数', value: repos.length, icon: <DatabaseOutlined />, color: palette.primary },
+    { title: '运行中', value: running, icon: <ExperimentOutlined />, color: palette.primary },
+    { title: '已完成', value: completed, icon: <CheckCircleOutlined />, color: palette.success },
+    { title: '失败', value: failed, icon: <CloseCircleOutlined />, color: palette.error },
   ];
 
   const taskColumns = [
@@ -69,7 +72,7 @@ export default function Dashboard() {
       title: '标签/路径',
       key: 'tag',
       ellipsis: true,
-      render: (_: unknown, r: AnalysisTask) => r.repoConfigId ? r.tag : '📁 ' + r.tag,
+      render: (_: unknown, r: AnalysisTask) => r.repoConfigId ? r.tag : <Space><FolderOutlined />{r.tag}</Space>,
     },
     {
       title: '分支',
@@ -102,72 +105,59 @@ export default function Dashboard() {
   ];
 
   const quickActions = [
-    { label: '管理仓库', desc: '添加 Git 仓库与凭证', icon: <DatabaseOutlined />, path: '/repos', color: palette.primary, bg: palette.primaryBg },
-    { label: '分析任务', desc: '按 Tag 触发代码分析', icon: <RocketOutlined />, path: '/analysis', color: palette.purple, bg: palette.purpleBg },
-    { label: '调用图查询', desc: '方法级调用链与影响面', icon: <CodeOutlined />, path: '/query/callgraph', color: palette.cyan, bg: palette.cyanBg },
-    { label: 'Code Review', desc: '入口链路智能审查', icon: <CommentOutlined />, path: '/review', color: palette.orange, bg: palette.warningBg },
+    { label: '业务测试', desc: '编排接口与业务验证', icon: <BranchesOutlined />, path: '/business-testing/flows' },
+    { label: '分析任务', desc: '按 Tag 触发代码分析', icon: <RocketOutlined />, path: '/analysis' },
+    { label: '调用图查询', desc: '方法级调用链与影响面', icon: <CodeOutlined />, path: '/query/callgraph' },
+    { label: '审查结果', desc: '查看报告与处理审查建议', icon: <CommentOutlined />, path: '/review' },
   ];
 
   const isFirstTime = !loading && repos.length === 0;
 
   return (
-    <div className="page-container">
-      {/* Stats */}
-      <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
+    <div className="page-container dashboard">
+      <header className="dashboard-heading">
+        <div><span className="dashboard-eyebrow">CONSOLE OVERVIEW</span><h1>控制台概览</h1><p>从理解代码，到验证每一条业务链路。</p></div>
+        <Space><Button icon={<PlusOutlined />} onClick={() => navigate('/repos')}>添加仓库</Button><Button type="primary" icon={<CommentOutlined />} onClick={() => navigate('/agent')}>返回 Agent 工作区</Button></Space>
+      </header>
+
+      <section className="dashboard-metrics" aria-label="控制台统计">
         {statCards.map((s) => (
-          <Col xs={12} sm={12} md={6} key={s.title}>
-            <Card className="stat-card" styles={{ body: { padding: '18px 20px' } }}>
-              <div className="stat-card-inner">
-                <div className="stat-card-icon" style={{ color: s.color, background: s.bg }}>
-                  {s.icon}
-                </div>
-                <div>
-                  <div className="stat-card-value" style={{ color: s.color }}>{s.value}</div>
-                  <div className="stat-card-title">{s.title}</div>
-                </div>
-              </div>
-            </Card>
-          </Col>
+          <div className="dashboard-metric" key={s.title}>
+            <div className="dashboard-metric-label"><span>{s.title}</span><span style={{ color: s.color }}>{s.icon}</span></div>
+            <strong>{loading ? '—' : s.value}</strong>
+            <small>{s.title === '仓库总数' ? '已接入的代码仓库' : '代码分析任务'}</small>
+          </div>
         ))}
-      </Row>
+      </section>
 
-      {/* Quick Actions */}
-      <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
-        {quickActions.map((a) => (
-          <Col xs={12} md={6} key={a.path}>
-            <div className="quick-action" onClick={() => navigate(a.path)}>
-              <div className="quick-action-icon" style={{ color: a.color, background: a.bg }}>
-                {a.icon}
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <div className="quick-action-label">{a.label}</div>
-                <div className="quick-action-desc">{a.desc}</div>
-              </div>
-            </div>
-          </Col>
-        ))}
-      </Row>
-
-      {/* 首次使用引导：还没有仓库时给出明确的上手路径 */}
       {isFirstTime && (
-        <Card style={{ marginBottom: 20 }} styles={{ body: { padding: '32px 24px' } }}>
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={
-              <span>
-                还没有配置仓库<br />
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  添加仓库 → 触发 Tag 分析 → 查询调用图 / 发起 Code Review
-                </Text>
-              </span>
-            }
-          >
-            <Button type="primary" size="large" icon={<PlusOutlined />} onClick={() => navigate('/repos')}>
-              添加第一个仓库
-            </Button>
-          </Empty>
-        </Card>
+        <section className="dashboard-onboarding">
+          <div className="dashboard-onboarding-copy">
+            <span className="dashboard-eyebrow">开始使用 OCTOPUS</span>
+            <h2>让代码成为测试的起点</h2>
+            <p>接入第一个仓库，建立代码上下文，让分析、审查和业务验证连在一起。</p>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/repos')}>添加第一个仓库</Button>
+          </div>
+          <ol className="dashboard-start-steps">
+            <li><span>01</span><div><strong>连接代码仓库</strong><p>配置 Git 地址、分支与访问凭证</p></div></li>
+            <li><span>02</span><div><strong>建立代码上下文</strong><p>分析代码结构、接口与调用关系</p></div></li>
+            <li><span>03</span><div><strong>开展业务验证</strong><p>编排业务流程，执行测试与回归</p></div></li>
+          </ol>
+        </section>
       )}
+
+      <section className="dashboard-shortcuts" aria-labelledby="dashboard-shortcuts-title">
+        <div className="dashboard-section-title"><h2 id="dashboard-shortcuts-title">常用工作</h2><span>选择一个入口，继续你的工作</span></div>
+        <div className="dashboard-shortcut-grid">
+          {quickActions.map((a) => (
+            <button type="button" className="dashboard-shortcut" key={a.path} onClick={() => navigate(a.path)}>
+              <span className="dashboard-shortcut-icon">{a.icon}</span>
+              <span className="dashboard-shortcut-copy"><strong>{a.label}</strong><small>{a.desc}</small></span>
+              <ArrowRightOutlined className="dashboard-shortcut-arrow" />
+            </button>
+          ))}
+        </div>
+      </section>
 
       {/* Recent Tasks */}
       <Card
@@ -182,9 +172,12 @@ export default function Dashboard() {
             查看全部 <RightOutlined />
           </Button>
         }
-        style={{ marginBottom: 20 }}
+        className="dashboard-table-card"
       >
-        <Table
+        {!loading && tasks.length === 0 ? (
+          <div className="dashboard-empty-row"><span className="dashboard-empty-icon"><ClockCircleOutlined /></span><div><strong>还没有分析任务</strong><p>仓库就绪后，发起第一次分析，进度和结果会显示在这里。</p></div><Button onClick={() => navigate('/analysis')}>前往分析 <ArrowRightOutlined /></Button></div>
+        ) : <Table
+          scroll={{ x: 640 }}
           dataSource={tasks.slice(0, 8)}
           rowKey="id"
           size="small"
@@ -192,11 +185,12 @@ export default function Dashboard() {
           columns={taskColumns}
           loading={loading}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无分析任务" /> }}
-        />
+        />}
       </Card>
 
       {/* Repo Table */}
-      <Card
+      {(loading || repos.length > 0) && <Card
+        className="dashboard-table-card"
         title={
           <Space>
             <DatabaseOutlined />
@@ -210,6 +204,7 @@ export default function Dashboard() {
         }
       >
         <Table
+          scroll={{ x: 640 }}
           dataSource={repos}
           rowKey="id"
           size="small"
@@ -236,7 +231,7 @@ export default function Dashboard() {
             },
           ]}
         />
-      </Card>
+      </Card>}
     </div>
   );
 }

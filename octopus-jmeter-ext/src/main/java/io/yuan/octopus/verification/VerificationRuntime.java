@@ -19,7 +19,10 @@ public final class VerificationRuntime {
                                      String username, String password) {
         @Override public String toString() { return "ConnectionSettings[redacted]"; }
     }
-    public record Outcome(boolean success, String code, String message) {}
+    public record Observation(String path, String operator, Object expected, Object actual, boolean actualPresent) {}
+    public record Outcome(boolean success, String code, String message, Observation observation) {
+        public Outcome(boolean success, String code, String message) { this(success, code, message, null); }
+    }
     private VerificationRuntime() {}
     public static VerificationPlan plan(String json) { var p = JSON.fromJson(json, VerificationPlan.class); validate(p); return p; }
     private static ConnectionSettings settings(String file, String key) throws Exception {
@@ -67,8 +70,8 @@ public final class VerificationRuntime {
             long deadline = System.nanoTime() + Duration.ofMillis(p.timeoutMillis()).toNanos();
             do {
                 Object document = "SQL".equals(p.kind()) ? sql(p, c, context) : redis(p, c, context);
-                if (matches(p.expect(), document, context)) return pass();
-                if (System.nanoTime() >= deadline) return mismatch();
+                if (matches(p.expect(), document, context)) return observed(true, p, document, context);
+                if (System.nanoTime() >= deadline) return observed(false, p, document, context);
                 Thread.sleep(Math.min(250, Math.max(1, (deadline - System.nanoTime()) / 1_000_000)));
             } while (!Thread.currentThread().isInterrupted());
             return error();
@@ -173,6 +176,7 @@ public final class VerificationRuntime {
         consumer.assign(offsets.keySet()); offsets.forEach(consumer::seek);
         long deadline = System.nanoTime() + Duration.ofMillis(p.timeoutMillis()).toNanos();
         int scanned = 0;
+        Object lastDocument = null;
         String key = String.valueOf(resolve(p.kafka().key(), context));
         require(!key.isBlank(), "Kafka 验证必须关联明确的消息 key");
         while (System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
@@ -182,10 +186,30 @@ public final class VerificationRuntime {
                 if (record.offset() < offsets.getOrDefault(new TopicPartition(record.topic(), record.partition()), Long.MAX_VALUE)
                         || !key.equals(record.key())) continue;
                 var document = new HashMap<String,Object>(); document.put("value", decode(record.value()));
-                if (matches(p.expect(), document, context)) return pass();
+                lastDocument = document;
+                if (matches(p.expect(), document, context)) return observed(true, p, document, context);
             }
         }
-        return mismatch();
+        return observed(false, p, lastDocument, context);
+    }
+    static Outcome observed(boolean pass, VerificationPlan plan, Object document, Map<String, ?> context) {
+        var expectation = plan.expect();
+        Object actual = document;
+        boolean present = document != null;
+        var matcher = java.util.regex.Pattern.compile("\\.([A-Za-z_][A-Za-z0-9_]*)|\\[([0-9]+)\\]").matcher(expectation.path().substring(1));
+        while (present && matcher.find()) {
+            if (matcher.group(1) != null) {
+                present = actual instanceof Map<?, ?> map && map.containsKey(matcher.group(1));
+                actual = present ? ((Map<?, ?>) actual).get(matcher.group(1)) : null;
+            } else {
+                int index = Integer.parseInt(matcher.group(2));
+                present = actual instanceof List<?> list && index < list.size();
+                actual = present ? ((List<?>) actual).get(index) : null;
+            }
+        }
+        var observation = new Observation(expectation.path(), expectation.operator(),
+                "EXISTS".equals(expectation.operator()) ? "字段存在且不为 null" : resolve(expectation.value(), context), actual, present);
+        return new Outcome(pass, pass ? "200" : "VERIFY_MISMATCH", pass ? "Business datastore verification passed" : "Expected business state was not observed within the wait window", observation);
     }
     private static Object decode(String value) {
         if (value == null) return null;

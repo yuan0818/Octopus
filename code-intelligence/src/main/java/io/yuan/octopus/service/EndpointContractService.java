@@ -239,13 +239,18 @@ public class EndpointContractService {
                     for (var variable : field.getVariables()) {
                         fields++; String name = jsonName(field, variable.getNameAsString());
                         var property = schema(qualified(variable.getType(), decl, variables), decl, stack, depth + 1, input);
+                        responseNullability(property, variable.getType(), field, input, false);
                         description(field, property); properties.put(name, property);
                         if (annotation(field, "NotNull", "NotBlank", "NotEmpty") != null) required.add(name);
                     }
                 }
                 if (decl instanceof RecordDeclaration record) for (var p : record.getParameters()) {
                     if (ignored(p, input)) continue; fields++;
-                    properties.put(jsonName(p, p.getNameAsString()), schema(qualified(p.getType(), decl, variables), decl, stack, depth + 1, input));
+                    var property = schema(qualified(p.getType(), decl, variables), decl, stack, depth + 1, input);
+                    responseNullability(property, p.getType(), p, input, rejectsNull(record,p.getNameAsString()));
+                    properties.put(jsonName(p, p.getNameAsString()), property);
+                    if(input && (annotation(p,"NotNull","NotBlank","NotEmpty")!=null || rejectsNull(record,p.getNameAsString())))
+                        required.add(jsonName(p,p.getNameAsString()));
                 }
                 Map<String, Object> result = new LinkedHashMap<>(); result.put("type", "object"); result.put("properties", properties);
                 if (!required.isEmpty()) result.put("required", required.stream().distinct().toList());
@@ -338,6 +343,45 @@ public class EndpointContractService {
         if (description != null) schema.put("description", description);
     }
     private static boolean required(Map<String, Object> schema, String key) { return schema.get("required") instanceof List<?> list && list.contains(key); }
+
+    /** Java reference fields can serialize as null unless the source establishes a non-null contract.
+     * Presence (required) is independent of nullability; request validation keeps its existing rules. */
+    private static void responseNullability(Map<String,Object> schema, Type type, NodeWithAnnotations<?> node,
+                                            boolean input, boolean rejectsNull) {
+        if (input || type.isPrimitiveType() || rejectsNull
+                || annotation(node,"NotNull","NotBlank","NotEmpty","NonNull","Nonnull") != null
+                || "false".equals(value(annotation(node,"Schema"),"nullable"))) return;
+        schema.put("nullable",true);
+        // Enum membership still applies to nullable values in the supported JSON Schema subset.
+        if (schema.get("enum") instanceof List<?> choices && choices.stream().noneMatch(Objects::isNull)) {
+            var nullableChoices = new ArrayList<Object>(choices); nullableChoices.add(null); schema.put("enum",nullableChoices);
+        }
+    }
+    /** Only unconditional top-level null-rejecting guards, before any normalization of this component. */
+    private static boolean rejectsNull(RecordDeclaration record,String name) {
+        for(var member:record.getMembers())if(member instanceof CompactConstructorDeclaration constructor) {
+            for(var statement:constructor.getBody().getStatements()) {
+                if(statement.findAll(AssignExpr.class).stream().anyMatch(a->a.getTarget().isNameExpr() && a.getTarget().asNameExpr().getNameAsString().equals(name)))break;
+                if(!statement.isIfStmt())continue;
+                var guard=statement.asIfStmt();var then=guard.getThenStmt();
+                boolean throwsDirectly=then.isThrowStmt() || then.isBlockStmt() && then.asBlockStmt().getStatements().size()==1 && then.asBlockStmt().getStatement(0).isThrowStmt();
+                if(throwsDirectly && trueWhenNull(guard.getCondition(),name))return true;
+            }
+        }
+        return false;
+    }
+    private static boolean trueWhenNull(Expression expression,String name) {
+        if(expression.isEnclosedExpr())return trueWhenNull(expression.asEnclosedExpr().getInner(),name);
+        if(!expression.isBinaryExpr())return false;
+        var binary=expression.asBinaryExpr();var left=binary.getLeft();var right=binary.getRight();
+        return switch(binary.getOperator()) {
+            case EQUALS -> left.isNameExpr() && left.asNameExpr().getNameAsString().equals(name) && right.isNullLiteralExpr()
+                    || right.isNameExpr() && right.asNameExpr().getNameAsString().equals(name) && left.isNullLiteralExpr();
+            case OR -> trueWhenNull(left,name) || trueWhenNull(right,name);
+            case AND -> trueWhenNull(left,name) && trueWhenNull(right,name);
+            default -> false;
+        };
+    }
     private static String portKey(String location, String name) { return location + "." + name.replaceAll("[^A-Za-z0-9_.-]", "_"); }
     private static String statusCode(String value) {
         if (value == null) return null;

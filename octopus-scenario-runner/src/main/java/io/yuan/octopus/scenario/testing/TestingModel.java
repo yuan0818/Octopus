@@ -105,7 +105,12 @@ public final class TestingModel {
      */
     public record CaseGeneration(String flowHash,String sourceRule,String fingerprint,String sourcePointId,
                                  String taskId,String intentId,Integer round,
-                                 Map<String,ExpectationSource> expectationSources,List<String> observationIds,List<String> flags) {
+                                 Map<String,ExpectationSource> expectationSources,List<String> observationIds,List<String> flags,
+                                 String category,String caseKey,String preconditionNotes) {
+        public CaseGeneration(String flowHash,String sourceRule,String fingerprint,String sourcePointId,
+                              String taskId,String intentId,Integer round,Map<String,ExpectationSource> expectationSources,List<String> observationIds,List<String> flags) {
+            this(flowHash,sourceRule,fingerprint,sourcePointId,taskId,intentId,round,expectationSources,observationIds,flags,null,null,null);
+        }
         public CaseGeneration(String flowHash,String sourceRule,String fingerprint,String sourcePointId) {
             this(flowHash,sourceRule,fingerprint,sourcePointId,null,null,null,null,null,null);
         }

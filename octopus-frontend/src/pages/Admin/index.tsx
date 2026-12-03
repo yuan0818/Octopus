@@ -1,37 +1,29 @@
 import { Tabs, Card } from 'antd';
-import { CloudServerOutlined, FileTextOutlined, ThunderboltOutlined, ApiOutlined } from '@ant-design/icons';
+import { CloudServerOutlined, ApiOutlined } from '@ant-design/icons';
 import ModelManager from './ModelManager';
-import PromptManager from './PromptManager';
-import SkillManager from './SkillManager';
+import './admin.css';
 import RequirementSourceManager from './RequirementSourceManager';
 
 export default function AdminPage() {
   return (
-    <div className="page-container">
+    <div className="page-container agent-admin">
+      <header className="agent-admin-heading">
+        <h1>Agent 配置</h1>
+        <p>配置可用模型和外部服务连接。</p>
+      </header>
       <Card>
         <Tabs
           defaultActiveKey="models"
-          tabPosition="left"
-          style={{ minHeight: 'calc(100vh - 160px)' }}
+          tabPosition="top"
           items={[
             {
               key: 'models',
-              label: <span><CloudServerOutlined /> 模型管理</span>,
+              label: <span><CloudServerOutlined /> 模型配置</span>,
               children: <ModelManager />,
             },
             {
-              key: 'prompts',
-              label: <span><FileTextOutlined /> Prompt 管理</span>,
-              children: <PromptManager />,
-            },
-            {
-              key: 'skills',
-              label: <span><ThunderboltOutlined /> Skill 管理</span>,
-              children: <SkillManager />,
-            },
-            {
-              key: 'requirement-sources',
-              label: <span><ApiOutlined /> 需求源</span>,
+              key: 'integrations',
+              label: <span><ApiOutlined /> 第三方集成</span>,
               children: <RequirementSourceManager />,
             },
           ]} />

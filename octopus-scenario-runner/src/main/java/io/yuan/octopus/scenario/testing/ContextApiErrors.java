@@ -5,8 +5,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.dao.OptimisticLockingFailureException;
 import java.util.Map;
 
-@RestControllerAdvice(assignableTypes = {ProjectContextController.class, FlowSuggestionController.class, FlowChainController.class, VerificationController.class, OrderedFlowPlanningController.class, ApiDocumentationController.class, CaseCandidateController.class})
+@RestControllerAdvice(assignableTypes = {AgentWorkspaceController.class, ProjectContextController.class, FlowSuggestionController.class, FlowChainController.class, VerificationController.class, OrderedFlowPlanningController.class, ApiDocumentationController.class, CaseCandidateController.class})
 public class ContextApiErrors {
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ResponseEntity<?> unreadable() { return ResponseEntity.badRequest().body(Map.of("message", "请求格式无效，请检查任务类型和字段格式")); }
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<?> uploadTooLarge() { return ResponseEntity.status(413).body(Map.of("message", "文件过大，规划附件每个最多 5 MB")); }
     @ExceptionHandler(FlowFailure.class) public ResponseEntity<?> detail(FlowFailure e) { return ResponseEntity.status(503).body(e.detail("REQUEST",null)); }
     @ExceptionHandler(org.springframework.dao.DataAccessException.class) public ResponseEntity<?> storage() { return detail(new FlowFailure(FlowFailure.Code.STORAGE_UNAVAILABLE)); }
     @ExceptionHandler(IllegalArgumentException.class) public ResponseEntity<?> invalid(IllegalArgumentException e) { return ResponseEntity.badRequest().body(Map.of("message", e.getMessage())); }

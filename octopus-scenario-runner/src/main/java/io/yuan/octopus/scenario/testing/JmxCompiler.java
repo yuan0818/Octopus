@@ -5,6 +5,7 @@ import static io.yuan.octopus.scenario.testing.TestingJson.*;
 import static io.yuan.octopus.scenario.testing.TestingModel.*;
 
 import org.apache.jmeter.assertions.JSR223Assertion;
+import org.apache.jmeter.extractor.JSR223PostProcessor;
 import org.apache.jmeter.config.Arguments;
 import org.apache.jmeter.control.LoopController;
 import org.apache.jmeter.control.GenericController;
@@ -240,6 +241,18 @@ public class JmxCompiler {
             if(step.preparation()!=null) step.preparation().headers().keySet().forEach(name ->
                     headers.add(new Header(name,"${oct.preparedheader."+step.id()+"."+name+"}")));
             if (headers.size() > 0) sampleTree.add(headers);
+            var capture = new JSR223PostProcessor();
+            capture.setName("request-evidence:" + step.id());
+            var sensitiveContext = new TreeSet<String>();
+            ir.initialContext().forEach((key, value) -> { if (value.sensitive()) sensitiveContext.add(key); });
+            ordered.forEach(call -> call.outputs().forEach(output -> { if (output.sensitive()) sensitiveContext.add(output.key()); }));
+            script(capture, "request.groovy", encode(Map.of(
+                    "hasBody", body,
+                    "sensitiveResponsePaths", step.outputs().stream().filter(Output::sensitive).map(Output::path).toList(),
+                    "sensitiveContextKeys", sensitiveContext,
+                    "secretEnvironmentNames", profile.secretEnvironmentNames() == null ? Map.of() : profile.secretEnvironmentNames())), "octopus-request-v1");
+            tag(capture, "org.apache.jmeter.testbeans.gui.TestBeanGUI");
+            sampleTree.add(capture);
             JSR223Assertion assertion = new JSR223Assertion();
             assertion.setName("oracle:" + step.id());
             script(assertion, "assert.groovy", encoded, "octopus-assert-v1");
@@ -260,7 +273,7 @@ public class JmxCompiler {
                 var commit = new JSR223Sampler();
                 commit.setName("complete:" + step.id());
                 script(commit, "complete.groovy", encode(Map.of("group", callGroups.get(step.id()),
-                        "outputs", step.outputs(),"cleanup",cleanups.containsKey(step.id()))), "octopus-complete-v1");
+                        "outputs", step.outputs(),"cleanup",cleanups.containsKey(step.id()), "sensitiveContextKeys", sensitiveContext)), "octopus-complete-v1");
                 tag(commit, "org.apache.jmeter.testbeans.gui.TestBeanGUI");
                 sequence.add(commit);
                 sourceMap.put(commit.getName(), sourceMap.get(sampler.getName()));
@@ -313,8 +326,11 @@ public class JmxCompiler {
     private static void verification(org.apache.jorphan.collections.HashTree sequence, TestIR ir, Step step,
                                      Assertion assertion, boolean capture, Map<String,String> sourceMap) {
         var check = DatastoreChecks.plan(assertion);
+        var sensitive = new TreeSet<String>();
+        ir.initialContext().forEach((key, value) -> { if (value.sensitive()) sensitive.add(key); });
+        ir.steps().forEach(s -> s.outputs().forEach(o -> { if (o.sensitive()) sensitive.add(o.key()); }));
         var payload = Map.of("plan", check, "connectionKey", DatastoreChecks.key(check.connection()),
-                "markerKey", step.id() + ":" + assertion.id(), "capture", capture);
+                "markerKey", step.id() + ":" + assertion.id(), "capture", capture, "checkId", assertion.id(), "sensitiveContextKeys", sensitive);
         var sampler = new JSR223Sampler();
         sampler.setName((capture ? "observe:" : "verify:") + step.id() + ":" + assertion.id());
         script(sampler, "verify.groovy", Base64.getEncoder().encodeToString(canonical(payload).getBytes(StandardCharsets.UTF_8)), "octopus-verify-v1");

@@ -453,6 +453,6 @@ export function parseFlowDraft(text: string): Flow {
     typeof c.call.operationRef==="string" && bindings(c.call.inputs) && Array.isArray(c.call.outputs) && c.call.outputs.length===0 && Array.isArray(c.call.states) &&
     c.call.waitMillis===0 && Array.isArray(c.assertions) && typeof c.resourceKey==="string" && strings(c.when) && c.when.length>0 && c.when.every(w=>["PASS","FAIL","INCONCLUSIVE"].includes(w)) &&
     typeof c.required==="boolean" && typeof c.timeoutMillis==="number" && c.timeoutMillis>=1 && c.timeoutMillis<=60000)))
-    throw new Error("固定收尾清单不完整：需要资源来源、适用结果和 1–60000 毫秒预算，不能发布输出或添加等待。");
+    throw new Error("数据清理配置不完整：需要资源来源、适用结果和 1–60000 毫秒预算，不能发布输出或添加等待。");
   return f;
 }

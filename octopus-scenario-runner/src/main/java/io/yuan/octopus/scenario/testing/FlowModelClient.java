@@ -11,7 +11,10 @@ import java.util.*;
 @Component
 public class FlowModelClient {
     public record Model(String name, String provider, String modelId) {}
-    public record Response(String content, String model) {}
+    public record Response(String content, String model, String finishReason, Integer completionTokens, Integer maxOutputTokens) {
+        public Response(String content,String model){this(content,model,null,null,null);}
+        public boolean outputTruncated(){return "length".equals(finishReason) || "max_tokens".equals(finishReason);}
+    }
     private final String url;
     private final Duration requestTimeout;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -27,6 +30,15 @@ public class FlowModelClient {
     }
     public Response planOrdered(String model,Map<String,Object> context) {
         return read(send("/plan-ordered",Map.of("model",model==null?"":model,"context",context)),Response.class);
+    }
+    public List<io.yuan.octopus.infra.common.AgentCapability> workspaceSkills() {
+        return Arrays.asList(read(send("/workspace-skills",null),io.yuan.octopus.infra.common.AgentCapability[].class));
+    }
+    public Response workspacePlan(String model,Map<String,Object> context) {
+        return read(send("/workspace-plan",Map.of("model",model==null?"":model,"context",context)),Response.class);
+    }
+    public Response apiTestPlan(String model,Map<String,Object> context,Duration timeout) {
+        return read(send("/api-test-plan",bounded(model,context,timeout),timeout),Response.class);
     }
     public Response step(String model, Map<String, Object> context) { return step(model, context, null); }
     /** timeout 非空时同时约束本次 HTTP 调用与 review-agent 内的模型调用（ModelDeadline）。 */
@@ -91,6 +103,7 @@ public class FlowModelClient {
             case "/step-suggest" -> "STEP";
             case "/verification" -> "VERIFICATION";
             case "/plan-ordered" -> "ORDERED_PLAN";
+            case "/workspace-plan" -> "WORKSPACE_PLAN";
             case "/repository-background" -> "REPOSITORY_BACKGROUND";
             case "/repository-chat" -> "REPOSITORY_CHAT";
             case "/repository-stage" -> "REPOSITORY_STAGE";

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Select, Space } from 'antd';
+import { Select } from 'antd';
+import './branch-commit-selector.css';
 import { BranchesOutlined, TagOutlined } from '@ant-design/icons';
 import { queryApi } from '../api/query';
 import type { BranchInfo, CommitInfo } from '../types';
@@ -23,6 +24,8 @@ export interface BranchCommitInlineSelectorProps {
   fallbackCommitId?: string | null;
   /** Select 宽度，默认 160 */
   width?: number;
+  stretch?: boolean;
+  showLabels?: boolean;
 }
 
 function shortSha(sha: string | null | undefined): string {
@@ -46,6 +49,8 @@ export default function BranchCommitInlineSelector({
   fallbackBranch,
   fallbackCommitId,
   width = 160,
+  stretch = false,
+  showLabels = false,
 }: BranchCommitInlineSelectorProps) {
   const [branches, setBranches] = useState<BranchInfo[]>([]);
   const [commits, setCommits] = useState<CommitInfo[]>([]);
@@ -146,11 +151,13 @@ export default function BranchCommitInlineSelector({
   };
 
   return (
-    <Space size="small" wrap>
+    <div className={`branch-commit-selector${stretch ? ' branch-commit-selector--stretch' : ''}`}>
+      <div className="branch-commit-field" style={stretch ? undefined : { width }}>
+      {showLabels && <span>分支</span>}
       <Select
+        aria-label="代码分支"
         showSearch
-        size="small"
-        style={{ width }}
+        style={{ width: '100%' }}
         placeholder="分支"
         value={branchValue}
         loading={loadingBranches}
@@ -161,10 +168,13 @@ export default function BranchCommitInlineSelector({
         notFoundContent={disabled ? '请先选项目' : '无 Git 分支（本地项目）'}
         options={branches.map((b) => ({ value: b.name, label: b.name }))}
       />
+      </div>
+      <div className="branch-commit-field" style={stretch ? undefined : { width }}>
+      {showLabels && <span>提交</span>}
       <Select
+        aria-label="代码提交"
         showSearch
-        size="small"
-        style={{ width: width + 20 }}
+        style={{ width: '100%' }}
         placeholder="Commit"
         value={commitValue}
         loading={loadingCommits}
@@ -178,6 +188,7 @@ export default function BranchCommitInlineSelector({
           label: `${shortSha(c.commitId)} ${c.shortMessage ?? ''}`,
         }))}
       />
-    </Space>
+      </div>
+    </div>
   );
 }

@@ -6,8 +6,9 @@ import { uid, refOf } from "./workbenchModel";
 export default function CleanupEditor({flow,operations,onChange,onSelect}:{flow:Flow;operations:Operation[];onChange:(f:Flow)=>void;onSelect:(id:string)=>void}) {
   const [ref,setRef]=useState<string>();
   if(!flow.steps) return null;
-  return <section className="bt-param" aria-label="固定收尾清单">
-    <h3>固定收尾清单</h3><p>按列表顺序清理已验证属于本次运行的资源。取消或强制终止后未完成的清理会保留为未知，不自动重放。</p>
+  return <details className="bt-param" aria-label="数据清理" open={(flow.cleanup?.length || 0) > 0 ? true : undefined}>
+    <summary>数据清理（可选）{flow.cleanup?.length ? ` · ${flow.cleanup.length} 个 API 调用` : ""}</summary>
+    <p>仅在测试会留下数据且需要删除时配置。通过清理 API 传入本次调用产生的资源 ID，并检查清理结果；未配置时不执行清理。</p>
     {(flow.cleanup||[]).map((item,i)=><div key={item.call.id} style={{marginBottom:16}}>
       <strong>{i+1}. {item.call.label}</strong>
       <Space wrap>
@@ -19,7 +20,7 @@ export default function CleanupEditor({flow,operations,onChange,onSelect}:{flow:
           onChange={when=>onChange({...flow,cleanup:flow.cleanup!.map(c=>c===item?{...c,when}:c)})} />
         <InputNumber aria-label={`清理 ${i+1} 超时毫秒`} value={item.timeoutMillis} min={1} max={60000} addonAfter="ms"
           onChange={timeoutMillis=>onChange({...flow,cleanup:flow.cleanup!.map(c=>c===item?{...c,timeoutMillis:timeoutMillis||1}:c)})} />
-        <Checkbox checked={item.required} onChange={e=>onChange({...flow,cleanup:flow.cleanup!.map(c=>c===item?{...c,required:e.target.checked}:c)})}>门禁必需</Checkbox>
+        <Checkbox checked={item.required} onChange={e=>onChange({...flow,cleanup:flow.cleanup!.map(c=>c===item?{...c,required:e.target.checked}:c)})}>清理必须成功</Checkbox>
         <Button onClick={()=>onSelect(item.call.id)}>配置参数和预期</Button>
         <Button danger onClick={()=>onChange({...flow,cleanup:flow.cleanup!.filter(c=>c!==item)})}>移除</Button>
       </Space>
@@ -31,6 +32,6 @@ export default function CleanupEditor({flow,operations,onChange,onSelect}:{flow:
         const status=Object.keys(op.responseSchema||{}).find(s=>/^2[0-9]{2}$/.test(s));
         onChange({...flow,cleanup:[...(flow.cleanup||[]),{call:{id,label:`${op.method} ${op.path}`,operationRef:ref!,inputs:{},outputs:[],states:[],waitMillis:0},
           assertions:status?[{id:"status",kind:"STATUS_EQUALS",path:null,expected:Number(status)}]:[],resourceKey:"",when:["PASS","FAIL","INCONCLUSIVE"],required:true,timeoutMillis:30000}]});setRef(undefined);
-      }}>添加收尾调用</Button></Space>
-  </section>;
+      }}>添加清理 API</Button></Space>
+  </details>;
 }

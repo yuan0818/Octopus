@@ -28,12 +28,24 @@ public class ModelIntentSource {
     public record PlanIntent(String intentId, String parentIntentId, String title, String category, String callId,
                              Map<String, Object> overrides, Map<String, Map<String, Object>> data, Map<String, Map<String, SlotSpec>> slots,
                              Integer rejectionStatus, List<ModelAssertion> assertions, String intentionallyViolatedRule,
-                             String rationale, List<String> evidence, String preconditionNotes) {}
+                             String rationale, List<String> evidence, String preconditionNotes, List<String> missingRequirements) {
+        public PlanIntent(String intentId, String parentIntentId, String title, String category, String callId,
+                Map<String,Object> overrides, Map<String,Map<String,Object>> data, Map<String,Map<String,SlotSpec>> slots,
+                Integer rejectionStatus, List<ModelAssertion> assertions, String intentionallyViolatedRule,
+                String rationale, List<String> evidence, String preconditionNotes) {
+            this(intentId,parentIntentId,title,category,callId,overrides,data,slots,rejectionStatus,assertions,
+                    intentionallyViolatedRule,rationale,evidence,preconditionNotes,List.of());
+        }
+    }
     public record PlanOutput(List<PlanIntent> intents, List<Drop> drops, List<Change> changes, List<String> questions) {}
 
     /** deadline：本次规划可用的总时限（异步任务为任务时限，同步接口为交互时限）；为 null 时只受单次调用上限约束。 */
     public record Context(Flow flow, String flowHash, TestPoint base, Map<String, Operation> operations, Rejection rejection,
-                          int limit, String goal, String model, Set<String> coverage, io.yuan.octopus.scenario.testing.ModelDeadline deadline) {
+                          int limit, String goal, String model, Set<String> coverage, io.yuan.octopus.scenario.testing.ModelDeadline deadline,
+                          CaseEvidenceService.Evidence evidence) {
+        public Context(Flow flow,String flowHash,TestPoint base,Map<String,Operation> operations,Rejection rejection,int limit,String goal,String model,Set<String> coverage,io.yuan.octopus.scenario.testing.ModelDeadline deadline) {
+            this(flow,flowHash,base,operations,rejection,limit,goal,model,coverage,deadline,CaseEvidenceService.Evidence.empty());
+        }
         public Context(Flow flow, String flowHash, TestPoint base, Map<String, Operation> operations, Rejection rejection,
                        int limit, String goal, String model, Set<String> coverage) {
             this(flow, flowHash, base, operations, rejection, limit, goal, model, coverage, null);
@@ -55,7 +67,7 @@ public class ModelIntentSource {
                 List<String> warnings = new ArrayList<>();
                 for (var candidate : output.intents() == null ? List.<PlanIntent>of() : output.intents()) {
                     if (intents.size() >= Math.min(c.limit(), MAX_INTENTS_PER_CALL)) break;
-                    var built = toIntent(candidate, c.flow(), c.base(), groups, c.operations(), c.rejection());
+                    var built = toIntent(candidate, c.flow(), c.base(), groups, c.operations(), c.rejection(), c.evidence());
                     if (built == null) { warnings.add("模型引用了范围外或不存在的调用，已丢弃"); continue; }
                     if (!c.coverage().isEmpty() && !c.coverage().contains(built.category())) continue;
                     intents.add(checked(built, c));
@@ -179,36 +191,52 @@ public class ModelIntentSource {
     /** 与原 NegativeCaseSuggestionService 负向规则一致；结构性错误返回 null，校验问题记入 issues。 */
     public static TestIntent toIntent(PlanIntent candidate, Flow flow, TestPoint base, List<FlowStep> groups,
                                       Map<String, Operation> operations, Rejection rejection) {
+        return toIntent(candidate,flow,base,groups,operations,rejection,CaseEvidenceService.Evidence.empty());
+    }
+    static TestIntent toIntent(PlanIntent candidate, Flow flow, TestPoint base, List<FlowStep> groups,
+                                      Map<String, Operation> operations, Rejection rejection, CaseEvidenceService.Evidence evidence) {
         if (candidate == null || candidate.callId() == null) return null;
         FlowStep group = groups.stream().filter(g -> g.calls().stream().anyMatch(c -> c.id().equals(candidate.callId()))).findFirst().orElse(null);
         if (group == null) return null;
         FlowNode call = group.calls().stream().filter(c -> c.id().equals(candidate.callId())).findFirst().orElseThrow();
         Operation operation = operations.get(call.operationRef());
         List<String> issues = new ArrayList<>();
+        if (candidate.missingRequirements() != null) candidate.missingRequirements().stream()
+                .filter(Objects::nonNull).filter(x -> !x.isBlank()).limit(10)
+                .forEach(x -> issues.add("待补充：" + truncate(x, 400)));
+        boolean positive="NORMAL".equals(candidate.category()) || "BOUNDARY".equals(candidate.category())
+                && candidate.rejectionStatus()!=null && candidate.rejectionStatus()<400;
+        String codeRef=candidate.evidence()==null || candidate.evidence().isEmpty()?null:"source/"+String.join(",",candidate.evidence());
 
         Map<String, Binding> focus = new TreeMap<>();
         Map<String, Object> proposed = candidate.overrides() == null ? Map.of() : candidate.overrides();
-        if (proposed.isEmpty()) issues.add("没有给出输入修改");
+        if (proposed.isEmpty() && !positive) issues.add("没有给出输入修改");
         for (var entry : proposed.entrySet()) {
             if (entry.getKey() == null) { issues.add("输入参数名为空"); continue; }
             Port port = operation.inputs().get(entry.getKey());
             if (port == null) { issues.add("未知输入参数: " + entry.getKey()); continue; }
             if (!IrValidator.matches(entry.getValue(), port.type())) { issues.add("输入类型不符: " + entry.getKey()); continue; }
             if (sensitive(entry.getKey()) || sensitive(port.name())) { issues.add("不能以字面量覆盖敏感参数: " + entry.getKey()); continue; }
+            if (entry.getValue() instanceof Number n && "integer".equals(port.type())
+                    && new java.math.BigDecimal(n.toString()).abs().compareTo(new java.math.BigDecimal("9007199254740991")) > 0) {
+                issues.add("输入超出编辑器可精确表示的整数范围: " + entry.getKey()); continue;
+            }
             focus.put(entry.getKey(), new Binding("literal", entry.getValue()));
         }
 
         List<Expectation> expectations = new ArrayList<>();
         Set<String> included = new LinkedHashSet<>();
-        for (var step : flow.steps()) { step.calls().forEach(c -> included.add(c.id())); if (step.id().equals(group.id())) break; }
-        RuleIntentSource.humanExpectations(base, included).stream().filter(e -> !e.callId().equals(call.id())).forEach(expectations::add);
+        for (var step : groups) { step.calls().forEach(c -> included.add(c.id())); if (!positive && step.id().equals(group.id())) break; }
+        RuleIntentSource.humanExpectations(base, included).stream().filter(e -> positive || !e.callId().equals(call.id())).forEach(expectations::add);
 
         Integer status = candidate.rejectionStatus();
         String contract = call.operationRef() + "#response/";
-        if (status == null || status < 400 || status > 599) {
-            issues.add("拒绝状态码需要 4xx/5xx");
-            expectations.add(new Expectation(call.id(), new Assertion("neg_status", "STATUS_EQUALS", null, status), SourceType.MISSING, null, status, "拒绝状态码需要 4xx/5xx"));
+        if (status == null || status < (positive?200:400) || status > (positive?299:599)) {
+            String reason=positive?"正常用例需要明确的 2xx 状态码":"拒绝状态码需要 4xx/5xx";
+            issues.add(reason);
+            expectations.add(new Expectation(call.id(), new Assertion("neg_status", "STATUS_EQUALS", null, status), SourceType.MISSING, null, status, reason));
         } else {
+            expectations.removeIf(e->positive && e.callId().equals(call.id()) && "STATUS_EQUALS".equals(e.assertion().kind()));
             expectations.add(new Expectation(call.id(), new Assertion("neg_status", "STATUS_EQUALS", null, status), SourceType.CONTRACT, contract + status, null, null));
         }
         int index = 0;
@@ -219,11 +247,19 @@ public class ModelIntentSource {
             if (!"JSON_EQUALS".equals(a.kind()) && !"JSON_EXISTS".equals(a.kind())) { issues.add("不支持的断言类型: " + a.kind()); continue; }
             Object expected = "JSON_EXISTS".equals(a.kind()) ? Boolean.TRUE : a.expected();
             if ("JSON_EQUALS".equals(a.kind()) && expected == null) { issues.add("JSON_EQUALS 需要预期值"); continue; }
+            if (positive) expectations.removeIf(e -> e.callId().equals(call.id())
+                    && a.kind().equals(e.assertion().kind()) && path.equals(normalizePath(e.assertion().path())));
             var assertion = new Assertion("neg_" + (++index), a.kind(), path, expected);
             expectations.add(status == null ? new Expectation(call.id(), assertion, SourceType.MISSING, null, expected, "缺少可引用的回应契约")
                     : new Expectation(call.id(), assertion, SourceType.CONTRACT, contract + status + "/" + path, null, null));
         }
-        if (index == 0) issues.add("缺少无副作用 / 业务拒绝断言（状态码不足以证明请求被正确拒绝）");
+        if (index == 0 && !positive) issues.add("缺少无副作用 / 业务拒绝断言（状态码不足以证明请求被正确拒绝）");
+        // Code-derived expectations remain reviewable candidates, with exact snapshot references.
+        if(codeRef!=null)for(int i=0;i<expectations.size();i++) {
+            var e=expectations.get(i);
+            if(e.sourceType()==SourceType.CONTRACT && PlanGuard.problem(e,call,operations,flow,rejection)!=null)
+                expectations.set(i,new Expectation(e.callId(),e.assertion(),SourceType.CODE,codeRef,null,"模型依据固定版本源码提出，需审阅业务预期"));
+        }
 
         final String requestedRule = candidate.intentionallyViolatedRule();
         String violated = requestedRule;
@@ -231,23 +267,23 @@ public class ModelIntentSource {
             issues.add("intentionallyViolatedRule 不是该调用使用的状态规则，已忽略");
             violated = null;
         }
-        if ("SERIAL".equals(group.mode()) && !group.calls().getLast().id().equals(call.id())) issues.add("目标调用不是串行步骤末尾，需要先拆分步骤");
+        if (!positive && "SERIAL".equals(group.mode()) && !group.calls().getLast().id().equals(call.id())) issues.add("目标调用不是串行步骤末尾，需要先拆分步骤");
 
         Map<String, Map<String, Binding>> data = new TreeMap<>();
         base.inputOverrides().forEach((k, v) -> { if (included.contains(k)) data.put(k, new TreeMap<>(v)); });
         if (data.containsKey(call.id())) focus.keySet().forEach(data.get(call.id())::remove);
-        var variation = new Variation(call.id(), focus, "llm", true);
+        var variation = new Variation(call.id(), focus, "llm", !positive);
         dataLiterals(candidate.data(), flow, operations, included, variation, data, issues, "数据");
         // 首轮的数据位同样生效：Operator 依据这些数据位填充取值（OPER-002）
         var slots = candidate.slots() == null ? Map.<String, Map<String, Slot>>of() : slotSpecs(candidate.slots(), flow, operations, included, variation, issues);
         slots.forEach((callId, inputs) -> { var row = data.get(callId); if (row != null) { inputs.keySet().forEach(row::remove); if (row.isEmpty()) data.remove(callId); } });
 
         String category = candidate.category() == null || candidate.category().isBlank() ? "NEGATIVE"
-                : Set.of("NEGATIVE", "AUTH", "STATE", "IDEMPOTENT", "BOUNDARY", "REQUIRED", "ENUM").contains(candidate.category()) ? candidate.category() : "NEGATIVE";
+                : Set.of("NORMAL", "NEGATIVE", "AUTH", "STATE", "IDEMPOTENT", "BOUNDARY", "REQUIRED", "ENUM").contains(candidate.category()) ? candidate.category() : "NEGATIVE";
         String title = candidate.title() == null || candidate.title().isBlank() ? call.label() + " · 负向" : truncate(candidate.title(), 120);
         String sourceRule = truncate("llm/" + call.id() + "/" + String.join(",", proposed.keySet()), 200);
-        var intent = new TestIntent(null, null, Strategy.MODEL, sourceRule, title, category, List.of(call.id()), variation, group.id(),
-                List.of(call.id()), violated, expectations, data, slots,
+        var intent = new TestIntent(null, null, Strategy.MODEL, sourceRule, title, category, positive?base.covers():List.of(call.id()), variation, positive?base.endAtStepRef():group.id(),
+                positive?base.suppressedOutputCalls():List.of(call.id()), violated, expectations, data, slots,
                 candidate.preconditionNotes() == null ? null : truncate(candidate.preconditionNotes(), 600),
                 candidate.rationale() == null ? "" : truncate(candidate.rationale(), 600), issues);
         return intent.withId(PlanGuard.intentId(intent));
@@ -255,7 +291,7 @@ public class ModelIntentSource {
 
     /** 预期来源校验（PLAN-002）：不能支撑的预期改记为 MISSING。 */
     static TestIntent checked(TestIntent intent, Context c) {
-        var checked = PlanGuard.checkSources(intent, c.flow(), c.operations(), c.rejection());
+        var checked = PlanGuard.checkSources(intent, c.flow(), c.operations(), c.rejection(), c.evidence().sources());
         var withChecked = intent.withExpectations(checked, intent.issues());
         return withChecked.withId(PlanGuard.intentId(withChecked));
     }
@@ -318,12 +354,14 @@ public class ModelIntentSource {
         context.put("round", round);
         context.put("goal", c.goal() == null ? "" : c.goal());
         context.put("limit", Math.min(c.limit(), MAX_INTENTS_PER_CALL));
-        context.put("coverage", c.coverage().isEmpty() ? List.of("NEGATIVE", "AUTH", "STATE", "IDEMPOTENT") : new ArrayList<>(c.coverage()));
+        context.put("coverage", c.coverage().isEmpty() ? List.of("NORMAL", "NEGATIVE", "BOUNDARY", "AUTH", "STATE", "IDEMPOTENT") : new ArrayList<>(c.coverage()));
+        context.put("sources", c.evidence().sources());
+        context.put("testDesign", c.evidence().testItems());
+        context.put("allowedEvidenceIds", c.evidence().sources().stream().map(io.yuan.octopus.scenario.testing.RepositoryCatalogClient.SourceEvidence::id).toList());
         context.put("basePoint", Map.of("id", c.base().id(), "title", c.base().title(), "covers", c.base().covers()));
         context.put("calls", calls.stream().map(call -> callView(call, c.operations().get(call.operationRef()))).toList());
         context.put("stateModels", c.flow().stateModels());
-        context.put("existingCases", c.flow().testPoints().stream().filter(p -> p.endAtStepRef() != null)
-                .map(p -> Map.of("title", p.title(), "inputOverrides", p.inputOverrides())).limit(30).toList());
+        context.put("existingCases", c.flow().testPoints().stream().map(p -> Map.of("id",p.id(),"title", p.title(), "inputOverrides", p.inputOverrides(), "assertions",p.assertions())).limit(100).toList());
         if (previous != null) {
             context.put("previousPlan", previous.intents().stream().filter(i -> i.source() == Strategy.MODEL).map(i -> {
                 var view = new LinkedHashMap<String, Object>();

@@ -217,12 +217,14 @@ public class BusinessTestingController {
             @RequestBody Map<String, Object> body,
             Principal principal) {
         var request = read(body, Decision.class);
+        var reviewer = principal == null ? configuredReviewer : principal.getName();
+        IrValidator.require(reviewer != null && !reviewer.isBlank(), BusinessKnowledgeStore.REVIEWER_REQUIRED);
         if (request.accept()) planner.validateFlow(store.flow(id, revision).definition());
         return store.decide(
                 id,
                 revision,
                 request.expectedHash(),
-                principal == null ? configuredReviewer : principal.getName(),
+                reviewer,
                 request.accept());
     }
 

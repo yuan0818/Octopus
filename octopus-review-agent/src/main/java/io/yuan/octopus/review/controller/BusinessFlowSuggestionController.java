@@ -9,11 +9,15 @@ import java.util.*;
 public class BusinessFlowSuggestionController {
     private final BusinessFlowSuggestionService service;
     public BusinessFlowSuggestionController(BusinessFlowSuggestionService service) { this.service = service; }
+    @org.springframework.beans.factory.annotation.Autowired private io.yuan.octopus.review.skill.WorkspaceSkillCatalog skills;
+    @GetMapping("/workspace-skills") public List<io.yuan.octopus.infra.common.AgentCapability> skills() {return skills.list();}
     @GetMapping("/models") public List<BusinessFlowSuggestionService.Model> models() { return service.models(); }
     @PostMapping("/suggest") public BusinessFlowSuggestionService.Suggestion suggest(@RequestBody BusinessFlowSuggestionService.Request request) { return service.suggest(request); }
     @PostMapping("/verification") public BusinessFlowSuggestionService.Suggestion verification(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.verification(request); }
     @PostMapping("/step-suggest") public BusinessFlowSuggestionService.Suggestion step(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.step(request); }
     @PostMapping("/plan-ordered") public BusinessFlowSuggestionService.Suggestion plan(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.planOrdered(request); }
+    @PostMapping("/workspace-plan") public BusinessFlowSuggestionService.Suggestion workspace(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.workspacePlan(request); }
+    @PostMapping("/api-test-plan") public BusinessFlowSuggestionService.Suggestion apiTestPlan(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.apiTestPlan(request); }
     @PostMapping("/repository-background") public BusinessFlowSuggestionService.Suggestion repositoryBackground(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.repositoryBackground(request); }
     @PostMapping("/repository-chat") public BusinessFlowSuggestionService.Suggestion repositoryChat(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.repositoryChat(request); }
     @PostMapping("/negative-cases") public BusinessFlowSuggestionService.Suggestion negativeCases(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.negativeCases(request); }

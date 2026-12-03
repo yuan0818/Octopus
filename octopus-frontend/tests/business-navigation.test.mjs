@@ -53,7 +53,7 @@ test('malformed navigation values have safe defaults and unrelated fields are no
 });
 
 
-test('repository analysis is a separate page and retains version without environment without exposing configuration', () => {
+test('background results retain version without environment or private configuration', () => {
   const params = new URLSearchParams('repository=repo:platform&module=auth&branch=release/1&commit=abc123&environment=qa&password=private');
   const next = new URL(backgroundKnowledgePath(params.toString()), 'https://octopus.example');
   assert.equal(next.pathname, '/background/query');
@@ -70,7 +70,16 @@ test('background child links preserve scope but isolate task details and discard
   assert.equal(tasks.pathname,'/background/tasks');assert.equal(tasks.searchParams.get('task'),'task-new');assert.equal(tasks.searchParams.get('state'),'FAILED');assert.equal(tasks.searchParams.has('password'),false);
   const query=new URL(backgroundKnowledgePath(tasks.search),'https://example.test');assert.equal(query.pathname,'/background/query');assert.equal(query.searchParams.has('task'),false);assert.equal(query.searchParams.has('state'),false);assert.equal(query.searchParams.get('module'),'auth');
   const analysis=new URL(backgroundAnalysisPath(search),'https://example.test');
-  assert.equal(analysis.pathname,'/background/analysis');
+  assert.equal(analysis.pathname,'/agent');
+  assert.equal(analysis.searchParams.get('task'),'ANALYZE_REPOSITORY');
+  analysis.searchParams.delete('task');
   assert.deepEqual([...analysis.searchParams], [...query.searchParams]);
-  assert.equal(backgroundAnalysisPath(),'/background/analysis');
+  assert.equal(backgroundAnalysisPath(),'/agent?task=ANALYZE_REPOSITORY');
+});
+
+
+test('case library filters and a selected immutable case survive sibling-page links', () => {
+  const search=new URLSearchParams({caseSearch:'异常',caseProject:'Octopus',caseApi:'POST /api/analysis/local',caseCategory:'NEGATIVE',caseStatus:'DRAFT',casePage:'2',flowId:'flow',flowRevision:'4',pointId:'invalid_path'});
+  const link=new URL(businessTestingPath('tasks',search.toString()),'https://example.test');
+  for(const [key,value] of search)assert.equal(link.searchParams.get(key),value,key);
 });

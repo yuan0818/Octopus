@@ -18,7 +18,7 @@ class ProjectContextServiceTest {
         repository = mock(ProjectContextRepository.class); catalog = mock(RepositoryCatalogClient.class);
         when(repository.findById(anyString())).thenAnswer(i -> Optional.ofNullable(rows.get(i.getArgument(0))));
         when(repository.saveAndFlush(any())).thenAnswer(i -> { ProjectContext row = i.getArgument(0); row.version = row.version == null ? 0 : row.version + 1; rows.put(row.id, row); return row; });
-        service = new ProjectContextService(repository, catalog, cipher);
+        service = new ProjectContextService(repository, catalog, cipher, new VariableGroupService(mock(EnvironmentVariableGroupRepository.class),repository,catalog,cipher));
     }
     Connection connection(String host) { return new Connection("accounts", "账号数据库", "mysql", host, 3306, "accounts", "验证用户状态"); }
     Definition definition(String url, String host) { return new Definition("用户账号业务", "测试数据独立", url, List.of(connection(host))); }
@@ -120,7 +120,7 @@ class ProjectContextServiceTest {
         assertEquals("db", service.get("repo:1", "", "test").effective().connections().getFirst().host());
     }
     @Test void credentialsFailClosedWithoutEncryptionKey() {
-        service = new ProjectContextService(repository, catalog, new ContextCredentialCipher(""));
+        service = new ProjectContextService(repository, catalog, new ContextCredentialCipher(""), new VariableGroupService(mock(EnvironmentVariableGroupRepository.class),repository,catalog,cipher));
         assertThrows(IllegalStateException.class, () -> save("repo:1", "", "test", null, definition("", "db"), Map.of("accounts", new CredentialUpdate("user", "password", false))));
         verify(repository, never()).saveAndFlush(any());
         assertDoesNotThrow(() -> save("repo:1", "", "test", null, definition("", "db"), Map.of()));

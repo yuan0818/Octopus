@@ -5,7 +5,12 @@ export interface ContextScope { repositoryKey: string; modulePaths?: string[]; b
 export const emptyContextScope = (): ContextScope => ({ repositoryKey: "", branch: "", commitId: "" });
 export interface ConnectionInfo { security?: string | null; id: string; name: string; kind: string; host: string; port: number | null; database: string; notes: string }
 export interface EnvironmentVariable { key: string; type: "string" | "integer" | "number" | "boolean" | "object" | "array"; value: unknown }
-export interface ContextDefinition { description: string; businessRules: string; baseUrl: string; connections: ConnectionInfo[]; variables?: EnvironmentVariable[] }
+export interface ContextDefinition { description: string; businessRules: string; baseUrl: string; connections: ConnectionInfo[]; variables?: EnvironmentVariable[]; variableGroupIds?: string[] }
+export interface VariableGroup {
+  id: string; version: number; repositoryKey: string | null; name: string; variables: EnvironmentVariable[];
+  bindings: { repositoryKey: string | null; modulePath: string; environment: string }[]; updatedAt: string;
+}
+export interface VariableGroupSave { id?: string; version?: number; repositoryKey: string | null; name: string; variables: EnvironmentVariable[] }
 export interface ContextView {
   repositoryKey: string; modulePath: string; environment: string; version: number | null;
   definition: ContextDefinition; credentials: Record<string, { hasUsername: boolean; hasPassword: boolean }>; updatedAt: string | null;
@@ -23,9 +28,9 @@ export interface RepositoryReport { summary: string; modules: { modulePath: stri
   rules: { title: string; kind: string; description: string; modulePaths: string[]; clientPreparation: string[]; evidenceIds: string[]; uncertainties: string[] }[]; questions: string[] }
 export interface RepositoryAnalysis { taskId?: string; id: string; state: "QUEUED" | "COLLECTING" | "PLANNING" | "ANALYZING" | "SYNTHESIZING" | "SUMMARIZING" | "READY" | "FAILED" | "CANCELLED"; request: RepositoryAnalysisRequest;
   model: string | null; createdAt: string; updatedAt: string; report: RepositoryReport | null; sources: SourceEvidence[]; warnings: string[]; failure: ChainFailure | null;
-  progress?: { summary: string; currentTaskId: string | null; summarizedTaskIds: string[]; synthesisAttempts?: number; tasks: {
+  progress?: { summary: string; currentTaskId: string | null; summarizedTaskIds: string[]; synthesisAttempts?: number; synthesisCharacterBudget?: number; synthesisHistory?: { action: string; at: string; attempt: number; issue?: string; finishReason?: string; completionTokens?: number; maxOutputTokens?: number; responseCharacters: number; outputCharacterBudget: number }[]; tasks: {
     task: { id: string; title: string; objective: string; configurationObjective?: string; modulePaths: string[]; dependsOn: string[] };
-    state: string; rounds: number; attempts: number; model: string | null; error: string | null; sourceCount: number; memory: RepositoryReport | null; activity?: string; pendingFiles?: string[]; sourceFiles?: string[]; toolFeedback?: string; toolHistory?: { action: string; rejected?: boolean; issues?: string[]; files?: string[]; prefix?: string; query?: string; offset?: number; total?: number; at?: string }[]
+    state: string; rounds: number; attempts: number; model: string | null; error: string | null; sourceCount: number; memory: RepositoryReport | null; activity?: string; pendingFiles?: string[]; sourceFiles?: string[]; toolFeedback?: string; toolHistory?: { action: string; rejected?: boolean; issues?: string[]; files?: string[]; prefix?: string; query?: string; offset?: number; total?: number; at?: string; responseShape?: unknown; responseCharacters?: number; responseHash?: string; referenceIssues?: { field: string; reference: string; reason: string }[] }[]
   }[] } | null }
 export interface StepMemoryView { id: string; nodeId: string; state: "PENDING" | "CONFIRMED" | "STALE" | "WORKING"; model: string; createdAt: string;
   memory: { summary: string; decisions: string[]; questions: string[]; evidence: Omit<SourceEvidence, "text" | "truncated">[]; inputBindings: string[]; outputs: Flow["nodes"][number]["outputs"]; operationRef: string } }
@@ -45,6 +50,9 @@ export interface FlowChain { id: string; revision: number; state: ChainState; or
 export interface RepositoryTaskSummary { taskId: string; current: boolean; repositoryKey: string; repositoryName: string | null; branch: string; commitId: string; modulePaths: string[]; goal: string | null; model: string | null; state: RepositoryAnalysis["state"]; createdAt: string; updatedAt: string; completed: number; total: number; currentTask: string | null; failure: ChainFailure | null }
 export interface RepositoryTaskDetail { taskId: string; current: boolean; analysis: RepositoryAnalysis; adopted: boolean; adoptedAt: string | null }
 export const projectContextApi = {
+  variableGroups: (repositoryKey?: string | null) => http.get<VariableGroup[]>("/contexts/variable-groups", {params:{repositoryKey:repositoryKey || undefined}}).then(r=>r.data),
+  saveVariableGroup: (body: VariableGroupSave) => http.put<VariableGroup>("/contexts/variable-groups",body).then(r=>r.data),
+  deleteVariableGroup: (group: VariableGroup) => http.delete(`/contexts/variable-groups/${encodeURIComponent(group.id)}`,{params:{version:group.version}}),
   globalContext: (environment: string) => http.get<ResolvedContext>("/contexts/global",{params:{environment}}).then(r=>r.data),
   saveGlobalContext: (body: { environment: string; version: number | null; definition: ContextDefinition; credentials: Record<string,CredentialUpdate> }) => http.put<ResolvedContext>("/contexts/global",body).then(r=>r.data),
   repositoryTasks: (params: Record<string, string | number | undefined>) => http.get<{ items: RepositoryTaskSummary[]; total: number; page: number; pageSize: number }>("/repository-analysis/tasks", { params }).then(r => r.data),
@@ -70,7 +78,7 @@ export const projectContextApi = {
   confirmStep: (body: { memoryId: string; flow: Flow; environment: string }) => http.post<StepMemoryView>("/flow-suggestions/steps/confirm", body).then(r => r.data),
   get: (repositoryKey: string, modulePath: string, environment: string) =>
     http.get<ResolvedContext>("/contexts", { params: { repositoryKey, modulePath, environment } }).then(r => r.data),
-  environments: (repositoryKey: string) => http.get<string[]>("/contexts/environments", { params: { repositoryKey } }).then(r => r.data),
+  environments: (repositoryKey?: string | null) => http.get<string[]>("/contexts/environments", { params: { repositoryKey: repositoryKey || undefined } }).then(r => r.data),
   save: (body: Omit<ContextView, "credentials" | "updatedAt"> & { credentials: Record<string, CredentialUpdate> }) =>
     http.put<ResolvedContext>("/contexts", body).then(r => r.data),
   models: () => http.get<{ name: string; provider: string; modelId: string }[]>("/flow-suggestions/models").then(r => r.data),

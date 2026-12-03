@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Table, Tag, Space, Modal, App, Popconfirm, Card, Typography, Input } from 'antd';
+import { Button, Table, Tag, Space, Modal, App, Popconfirm, Card, Typography, Input, Empty } from 'antd';
 import { PlusOutlined, SyncOutlined, ProjectOutlined, SearchOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import type { RepoConfig, DiscoveredProject } from '../../types';
 import { repoApi } from '../../api/repos';
@@ -107,10 +107,17 @@ export default function RepoList() {
   ];
 
   return (
-    <div className="page-container">
+    <div className="page-container workspace-list-page">
+      <header className="workspace-page-heading">
+        <div><h1>仓库管理</h1><p>连接代码仓库，为分析、审查和业务测试建立上下文。</p></div>
+        <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditRepo(null); setFormOpen(true); }}>
+          新建仓库
+        </Button>
+      </header>
       <Card>
-        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div className="workspace-list-toolbar">
           <Input.Search
+            aria-label="搜索仓库"
             placeholder="搜索仓库 URL 或分支"
             allowClear
             style={{ maxWidth: 320 }}
@@ -118,12 +125,12 @@ export default function RepoList() {
             onChange={(e) => setSearch(e.target.value)}
             prefix={<SearchOutlined />}
           />
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditRepo(null); setFormOpen(true); }}>
-            新建仓库
-          </Button>
+          <Text type="secondary">{loading ? '正在加载仓库…' : `共 ${filteredRepos.length} 个仓库`}</Text>
         </div>
 
         <Table
+          scroll={{ x: 800 }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={search ? '没有找到匹配的仓库' : '还没有仓库，点击「新建仓库」开始接入'} /> }}
           rowKey="id"
           dataSource={filteredRepos}
           columns={columns}

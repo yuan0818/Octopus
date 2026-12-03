@@ -199,7 +199,7 @@ public class ReviewController {
                 return Result.success(Map.of(
                         "sessionId", sessionId,
                         "status", status.getStatus(),
-                        "error", status.getError()
+                        "error", status.getError() == null ? "" : status.getError()
                 ));
             }
             return Result.success(status.getResponse());

@@ -35,6 +35,8 @@ public final class VerificationRules {
                 q.where().forEach(f -> { require(f != null, "查询条件不能为空"); identifier(f.column());
                     require(SQL_OPERATORS.contains(Objects.toString(f.operator(), "")), "不支持的 SQL 比较操作"); value(f.value()); });
                 require(p.expect().path().equals("$.rowCount") || p.expect().path().startsWith("$.rows["), "SQL 结果字段使用 $.rows[0].字段名 或 $.rowCount");
+                require(!q.count() || p.expect().path().equals("$.rows[0].count"),
+                        "只统计匹配数量时，请使用 $.rows[0].count；$.rowCount 表示返回结果行数，COUNT(*) 始终返回一行");
             }
             case "REDIS" -> {
                 require(p.sql() == null && p.kafka() == null && p.redis() != null, "Redis 检查只能包含 Redis 查询");

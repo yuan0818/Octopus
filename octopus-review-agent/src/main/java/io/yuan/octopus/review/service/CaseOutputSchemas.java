@@ -63,7 +63,8 @@ public final class CaseOutputSchemas {
                     "intentionallyViolatedRule", nullable("string"),
                     "rationale", string(),
                     "evidence", array(string()),
-                    "preconditionNotes", nullable("string"))),
+                    "preconditionNotes", nullable("string"),
+                    "missingRequirements", array(string()))),
             "questions", array(string()));
 
     /** 修订轮只能表达可修改的字段（SO-005）：不可变字段不在 schema 中。 */
@@ -141,7 +142,7 @@ public final class CaseOutputSchemas {
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final Set<String> NEW_FIELDS = Set.of("title", "category", "callId", "overrides", "data", "slots", "rejectionStatus",
-            "assertions", "intentionallyViolatedRule", "rationale", "evidence", "preconditionNotes");
+            "assertions", "intentionallyViolatedRule", "rationale", "evidence", "preconditionNotes", "missingRequirements");
     private static final Set<String> REVISE_FIELDS = Set.of("intentId", "parentIntentId", "title", "data", "slots", "preconditionNotes");
 
     /** 还原 Planner 响应；不能还原时返回 null。 */

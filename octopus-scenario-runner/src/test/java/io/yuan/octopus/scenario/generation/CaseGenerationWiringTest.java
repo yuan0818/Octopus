@@ -19,13 +19,15 @@ class CaseGenerationWiringTest {
     @Configuration(proxyBeanMethods = false) @EnableAutoConfiguration
     @EntityScan(basePackageClasses = {CaseGenerationTaskEntity.class, BusinessTestRun.class})
     @EnableJpaRepositories(basePackageClasses = {CaseGenerationTaskRepository.class, BusinessTestRunRepository.class})
-    @Import({StaticChecks.class, CaseGenerationService.class, CaseGenerationStore.class, CaseGenerationController.class, ProbeExecutionService.class,
+    @Import({StaticChecks.class, CaseGenerationService.class, CaseEvidenceService.class, CaseGenerationStore.class, CaseGenerationController.class, ProbeExecutionService.class,
             ProbeLeaseSupervisor.class, ProbeEnvironmentService.class, ContextCredentialCipher.class, CaseCandidateService.class,
             NegativeCaseSuggestionService.class, ScenarioPlanner.class, IrValidator.class, CapabilityRegistry.class, JmxCompiler.class, JmeterProcessExecutor.class})
     static class Config {
         @Bean BusinessKnowledgeStore knowledge() { return GenerationFixtures.store(GenerationFixtures.flow(false)); }
         @Bean FlowModelClient models() { return mock(FlowModelClient.class); }
         @Bean SuggestionMetricsService metrics() { return mock(SuggestionMetricsService.class); }
+        @Bean RepositoryCatalogClient catalog() { return mock(RepositoryCatalogClient.class); }
+        @Bean AgentEvidenceService designs() { return mock(AgentEvidenceService.class); }
     }
 
     @Test
@@ -46,6 +48,8 @@ class CaseGenerationWiringTest {
             assertTrue(view.candidates().stream().allMatch(c -> "NOT_PROBED".equals(c.conclusion()) || "STATIC_INVALID".equals(c.conclusion())));
             assertEquals(0, app.getBean(ProbeRunRepository.class).count(), "probe OFF sends nothing");
             assertNotNull(app.getBean(CaseGenerationController.class));
+            assertNotNull(app.getBean(CaseEvidenceService.class));
+            verifyNoInteractions(app.getBean(RepositoryCatalogClient.class),app.getBean(AgentEvidenceService.class));
             service.close();
         }
     }

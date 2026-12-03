@@ -120,6 +120,20 @@ class JmeterCliIntegrationTest {
         assertEquals(
                 List.of("guard:login", "step:login", "guard:verify", "step:verify"),
                 result.samples().stream().map(JmeterProcessExecutor.Sample::label).toList());
+        var requests = result.samples().stream().filter(s -> s.label().startsWith("step:")).map(JmeterProcessExecutor.Sample::request).toList();
+        assertTrue(requests.stream().allMatch(Objects::nonNull), TestingJson.canonical(result));
+        assertEquals("POST", requests.getFirst().method());
+        assertEquals("http://127.0.0.1:" + server.getAddress().getPort() + "/login", requests.getFirst().url());
+        assertEquals("{\"password\":\"[REDACTED]\"}", requests.getFirst().body());
+        assertTrue(requests.getLast().headers().contains("Authorization: [REDACTED]"));
+        assertTrue(requests.getFirst().headers().contains("Content-Type: application/json"));
+        assertEquals("CAPTURED", requests.getFirst().captureStatus());
+        var httpSamples = result.samples().stream().filter(s -> s.label().startsWith("step:")).toList();
+        assertTrue(httpSamples.stream().allMatch(s -> s.response() != null && "CAPTURED".equals(s.response().captureStatus())));
+        assertTrue(httpSamples.stream().allMatch(s -> s.checks() != null && !s.checks().isEmpty()));
+        assertTrue(httpSamples.stream().flatMap(s -> s.checks().stream()).allMatch(c -> "PASS".equals(c.result())));
+        assertTrue(httpSamples.getFirst().response().body().contains("[REDACTED]"));
+        assertFalse(Files.readString(directory.resolve("requests.jsonl")).contains("fixture-token"));
     }
 
     @Test
@@ -162,9 +176,15 @@ class JmeterCliIntegrationTest {
     @Test
     void httpSuccessWithWrongBusinessResponseFails() throws Exception {
         verifyResponse = "{\"ok\":false}";
-        assertEquals(
-                "FAIL",
-                execute(TestingFixtures.ir(), initial(), 60, new AtomicBoolean()).verdict());
+        var result = execute(TestingFixtures.ir(), initial(), 60, new AtomicBoolean());
+        assertEquals("FAIL", result.verdict());
+        var sample = result.samples().stream().filter(s -> s.label().equals("step:verify")).findFirst().orElseThrow();
+        assertEquals(verifyResponse, sample.response().body());
+        var check = sample.checks().stream().filter(c -> "JSON_EQUALS".equals(c.kind())).findFirst().orElseThrow();
+        assertEquals(Boolean.FALSE, check.actual());
+        assertEquals(Boolean.TRUE, check.expected());
+        assertTrue(check.actualPresent());
+        assertEquals("FAIL", check.result());
     }
 
     @Test

@@ -29,7 +29,8 @@ public class FlowContractService {
             var operation = original;
             boolean focus = nodeId == null || node.id().equals(nodeId);
             if (focus && cache.containsKey(node.operationRef())) operation = cache.get(node.operationRef());
-            else if (focus && Set.of("ANALYZED_CODE", "ENDPOINT").contains(original.source().kind()) && original.implementations().size() == 1) {
+            else if (focus && Set.of("ANALYZED_CODE", "ENDPOINT", "CODE_CONTRACT").contains(original.source().kind()) && original.implementations().size() == 1) {
+                boolean derived="CODE_CONTRACT".equals(original.source().kind());
                 var impl = original.implementations().getFirst();
                 var contract = catalog.contract(impl, original.method(), original.path());
                 require(contract != null && contract.projectId() == impl.projectId() && impl.branch().equals(contract.branch())
@@ -38,10 +39,17 @@ public class FlowContractService {
                 var inputs = new LinkedHashMap<>(contract.inputs());
                 // Existing declared ports and human bindings must remain compatible.
                 original.inputs().forEach((key, port) -> {
-                    require(!inputs.containsKey(key) || inputs.get(key).equals(port), "原输入端口与代码契约冲突，请先检查接口配置"); inputs.putIfAbsent(key, port);
+                    // The API directory creates provisional string ports from route placeholders.
+                    // Refining these from source is not a change to a human-declared contract.
+                    boolean inferredPath = "ANALYZED_CODE".equals(original.source().kind())
+                            && original.requestSchema() == null && "path".equals(port.location())
+                            && "string".equals(port.type()) && original.path().contains("{" + port.name() + "}")
+                            && flow.nodes().stream().filter(n->n.operationRef().equals(original.ref())).noneMatch(n->n.inputs().containsKey(key)
+                                || flow.testPoints().stream().anyMatch(p->p.inputOverrides().getOrDefault(n.id(),Map.of()).containsKey(key)));
+                    require(derived || inferredPath || !inputs.containsKey(key) || inputs.get(key).equals(port), "原输入端口与代码契约冲突，请先检查接口配置"); inputs.putIfAbsent(key, port);
                 });
-                var request = original.requestSchema() == null ? contract.requestSchema() : original.requestSchema();
-                var response = original.responseSchema() == null ? contract.responseSchema() : original.responseSchema();
+                var request = derived || original.requestSchema() == null ? contract.requestSchema() : original.requestSchema();
+                var response = derived || original.responseSchema() == null ? contract.responseSchema() : original.responseSchema();
                 var identity = new LinkedHashMap<String, Object>();
                 identity.put("version", 1); identity.put("original", original);
                 identity.put("inputs", inputs); identity.put("request", request); identity.put("response", response);
@@ -49,6 +57,8 @@ public class FlowContractService {
                 operation = new Operation(original.operationId(), "contract_" + digest.substring(0, 32), original.system(), original.service(),
                         original.method(), original.path(), inputs, request, response, original.implementations(),
                         new Source("CODE_CONTRACT", impl.signature(), digest), original.requiresCapabilities(), original.securityProfile());
+                if(derived && canonical(inputs).equals(canonical(original.inputs())) && canonical(request).equals(canonical(original.requestSchema()))
+                        && canonical(response).equals(canonical(original.responseSchema())))operation=original;
                 validator.validateOperation(operation); operation = store.saveOperation(operation);
                 contract.warnings().forEach(w -> warnings.add(original.method() + " " + original.path() + "：" + w));
             } else if (focus && (original.requestSchema() == null || original.responseSchema() == null)) {

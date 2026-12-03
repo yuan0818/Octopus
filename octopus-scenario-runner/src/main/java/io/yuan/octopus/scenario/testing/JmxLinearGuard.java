@@ -3,6 +3,7 @@ package io.yuan.octopus.scenario.testing;
 import java.util.*;
 import java.util.function.Function;
 import org.apache.jmeter.assertions.JSR223Assertion;
+import org.apache.jmeter.extractor.JSR223PostProcessor;
 import org.apache.jmeter.control.GenericController;
 import org.apache.jmeter.control.LoopController;
 import org.apache.jmeter.control.SwitchController;
@@ -25,9 +26,9 @@ import org.apache.jorphan.collections.HashTree;
  */
 public final class JmxLinearGuard {
     public static final Set<String> TEMPLATES = Set.of("octopus-dispatch-v1", "octopus-guard-v1", "octopus-prepare-v1",
-            "octopus-assert-v1", "octopus-verify-v1", "octopus-complete-v1");
+            "octopus-assert-v1", "octopus-verify-v1", "octopus-complete-v1", "octopus-request-v1");
     private static final Set<Class<?>> ALLOWED = Set.of(TestPlan.class, ThreadGroup.class, JSR223Sampler.class, JSR223Assertion.class,
-            HTTPSamplerProxy.class, HeaderManager.class, ConstantTimer.class, SwitchController.class, GenericController.class, WhileController.class);
+            HTTPSamplerProxy.class, HeaderManager.class, ConstantTimer.class, SwitchController.class, GenericController.class, WhileController.class, JSR223PostProcessor.class);
 
     private JmxLinearGuard() {}
 
@@ -85,7 +86,7 @@ public final class JmxLinearGuard {
             boolean wait = name.startsWith("wait:");
             boolean pollWait = name.startsWith("poll-wait:") && polls.contains(name.substring(10));
             if (!wait && !pollWait) violations.add("不允许的定时器（" + name + "）");
-        } else if (e instanceof JSR223Sampler || e instanceof JSR223Assertion) {
+        } else if (e instanceof JSR223Sampler || e instanceof JSR223Assertion || e instanceof JSR223PostProcessor) {
             String key = e.getPropertyAsString("cacheKey");
             String expected = TEMPLATES.contains(key) ? template.apply(key) : null;
             if (expected == null || !expected.equals(e.getPropertyAsString("script")) || !"groovy".equals(e.getPropertyAsString("scriptLanguage"))

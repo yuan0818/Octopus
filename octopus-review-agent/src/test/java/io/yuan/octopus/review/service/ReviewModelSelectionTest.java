@@ -49,7 +49,7 @@ class ReviewModelSelectionTest {
         selected.setEnabled(true);
         when(registry.get("qa-config")).thenReturn(selected);
         when(code.getChainMetadata(any(), any(), any(), any(), any(), any())).thenReturn(Map.of());
-        when(code.getSourceCode(any(), any(), any(), any(), any(), any())).thenReturn(Map.of());
+        when(code.getSourceCode(any(), any(), any(), any(), any(), any())).thenReturn(Map.of("ExampleController", "class ExampleController { void listAll() {} }"));
         when(requirements.parse(request)).thenReturn(List.of());
     }
 
@@ -162,6 +162,17 @@ class ReviewModelSelectionTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void largeModelCapacityUsesBoundedReviewOutputBudget() {
+        selected.setMaxTokens(1000000);
+        var stop = new IllegalStateException("stop before remote call");
+        when(executor.execute(eq(skill), any())).thenAnswer(inv -> {
+            assertEquals(16000, ((SkillContext) inv.getArgument(1)).getLlmConfig().getMaxTokens());
+            throw stop;
+        });
+        assertSame(stop, assertThrows(IllegalStateException.class, () -> orchestrator.review(request)));
     }
 
     private void assertExecutionConfig() {

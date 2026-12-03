@@ -1,0 +1,72 @@
+.app-shell { min-height: 100vh; }
+.app-shell .app-sidebar {
+  height: 100dvh;
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 100;
+  border-right: 1px solid var(--oct-border-subtle);
+}
+.app-sidebar .ant-layout-sider-children { display: flex; flex-direction: column; overflow: hidden; }
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 88px;
+  padding: 0 22px;
+  flex-shrink: 0;
+  color: var(--oct-text);
+}
+.app-brand:hover { color: var(--oct-primary); }
+.app-brand-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; background: var(--oct-primary); color: var(--oct-text-on-dark); border-radius: 10px; font-size: 21px; }
+.app-brand-copy { display: grid; gap: 3px; white-space: nowrap; }
+.app-brand-copy strong { font-size: 21px; letter-spacing: -.5px; line-height: 1.2; }
+.app-brand-copy small { font-size: 10px; color: var(--oct-text-tertiary); letter-spacing: .5px; }
+.app-sidebar.ant-layout-sider-collapsed .app-brand { padding: 0; justify-content: center; }
+.app-sidebar .app-nav { border: 0; padding: 0 10px 24px; overflow-y: auto; flex: 1; }
+.app-nav .ant-menu-item-group-title { padding: 24px 16px 8px; font-size: 11px; font-weight: 600; color: var(--oct-text-tertiary); letter-spacing: 1px; }
+.app-nav .ant-menu-item, .app-nav .ant-menu-submenu-title { font-size: 13px; }
+.app-nav .ant-menu-sub .ant-menu-item { font-size: 12px; }
+.app-nav .ant-menu-item-selected { font-weight: 600; }
+.app-sidebar.ant-layout-sider-collapsed .app-nav { padding-inline: 0; }
+.app-sidebar.ant-layout-sider-collapsed .ant-menu-item-group-title { height: 16px; padding: 0; visibility: hidden; overflow: hidden; }
+.app-main { min-width: 0; transition: margin-left .2s ease; }
+.app-shell .app-header {
+  height: 64px;
+  line-height: normal;
+  padding: 0 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--oct-border-subtle);
+  position: sticky;
+  top: 0;
+  z-index: 99;
+}
+.app-header-path { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.app-header .ant-breadcrumb { font-size: 12px; }
+.app-header-label { flex-shrink: 0; color: var(--oct-text-tertiary); font-size: 11px; letter-spacing: 1px; }
+.app-content { margin: 28px; min-height: calc(100vh - 120px); }
+.app-nav-backdrop { position: fixed; inset: 0; z-index: 100; border: 0; background: rgb(25 38 62 / 28%); }
+.app-brand:focus-visible { outline: 2px solid var(--oct-primary); outline-offset: -4px; }
+.workspace-list-page { max-width: 1440px; margin-inline: auto; }
+.workspace-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+.workspace-page-heading h1 { color: var(--oct-text); font-size: 25px; font-weight: 650; letter-spacing: -.6px; line-height: 1.4; margin: 0 0 8px; }
+.workspace-page-heading p { color: var(--oct-text-secondary); font-size: 13px; line-height: 1.8; margin: 0; }
+.workspace-list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+.workspace-list-toolbar > .ant-typography { font-size: 12px; }
+.workspace-list-page .ant-empty { padding: 32px 16px; }
+.workspace-list-page .ant-empty-description { font-size: 13px; color: var(--oct-text-secondary); }
+@media (min-width: 1800px) { .app-content { max-width: 1600px; width: calc(100% - 80px); margin: 36px auto; } }
+@media (max-width: 991px) { .app-content { margin: 24px; } .app-shell .app-header { padding-inline: 20px; } }
+@media (max-width: 767px) {
+  .app-content { margin: 20px; min-height: calc(100vh - 104px); }
+  .app-shell .app-header { padding-inline: 16px; }
+  .app-header-path { gap: 8px; }
+  .workspace-list-page > .ant-card > .ant-card-body { padding: 20px 16px; }
+}
+@media (max-width: 480px) { .app-content { margin: 16px 12px; } .app-header-label { display: none; } }
+@media (prefers-reduced-motion: reduce) { .app-main { transition: none; } }
+
+.app-agent-return { display:inline-flex; align-items:center; gap:7px; flex-shrink:0; font-size:12px; color:var(--oct-primary); white-space:nowrap; }
+@media (max-width:480px) { .app-agent-return { font-size:11px; } }

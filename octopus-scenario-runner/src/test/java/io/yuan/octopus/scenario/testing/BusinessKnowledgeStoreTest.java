@@ -1,6 +1,7 @@
 package io.yuan.octopus.scenario.testing;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import org.junit.jupiter.api.*;
 import org.neo4j.driver.*;
@@ -9,6 +10,37 @@ import org.neo4j.harness.*;
 import java.util.*;
 
 class BusinessKnowledgeStoreTest {
+    @Test
+    void agentAppliesNewFlowThroughRepositoryProxyAndRetriesWithoutAnotherRevision() {
+        try (Neo4j neo4j = Neo4jBuilders.newInProcessBuilder().withDisabledServer().build();
+                Driver driver = GraphDatabase.driver(neo4j.boltURI(), AuthTokens.none())) {
+            var target = new BusinessKnowledgeStore(driver);
+            target.saveOperation(TestingFixtures.login());
+            target.saveOperation(TestingFixtures.verify());
+            // Production translates repository exceptions, including IllegalArgumentException.
+            var proxy = new org.springframework.aop.framework.ProxyFactory(target);
+            proxy.addAdvice(new org.springframework.dao.support.PersistenceExceptionTranslationInterceptor(
+                    org.springframework.orm.jpa.EntityManagerFactoryUtils::convertJpaAccessExceptionIfPossible));
+            var store = (BusinessKnowledgeStore) proxy.getProxy();
+            var tools = new AgentWorkspaceTools(store, mock(OrderedFlowPlanningService.class), mock(FlowChainService.class),
+                    new ScenarioPlanner(store, new IrValidator(new CapabilityRegistry())), mock(BusinessTestExecutionService.class),
+                    mock(ExecutionDefaultsService.class), mock(BusinessTestRunRepository.class), mock(RunTriageService.class),
+                    mock(RepositoryAnalysisService.class), mock(RepositoryKnowledgeChat.class), mock(RepositoryCatalogClient.class),
+                    mock(io.yuan.octopus.scenario.generation.CaseGenerationService.class), mock(AgentRegressionWorkflow.class));
+            var workspace = new AgentWorkspaceModel.Session();
+            workspace.draft = new OrderedFlowPlanningService.Candidate(TestingFixtures.flow(), null, "fixture", List.of(), "hash", List.of(), null);
+            var saved = tools.apply(workspace);
+            assertEquals(1, saved.definition().revision());
+            assertEquals(TestingJson.canonical(saved), TestingJson.canonical(tools.apply(workspace)));
+            assertEquals(1, store.flows().size());
+            var original = TestingFixtures.flow();
+            var conflicting = new TestingModel.Flow(original.flowId(), 0, "different draft", original.initialContext(), original.nodes(),
+                    original.dependencies(), original.stateModels(), original.testPoints(), original.steps(), original.cleanup());
+            workspace.draft = new OrderedFlowPlanningService.Candidate(conflicting, null, "fixture", List.of(), "hash", List.of(), null);
+            assertThrows(IllegalArgumentException.class, () -> tools.apply(workspace));
+            assertEquals(TestingJson.canonical(saved), TestingJson.canonical(store.flow(original.flowId(), 1)));
+        }
+    }
     @Test
     void persistsIndependentBusinessGraphWithImmutableReviewAndDeterministicScenario() {
         try (Neo4j neo4j = Neo4jBuilders.newInProcessBuilder().withDisabledServer().build();

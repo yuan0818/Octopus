@@ -25,7 +25,7 @@ test('paused and confirming tasks remain distinct from reviewed results and canc
 test('task deep links preserve filters and detail across workbench pages without copying private context', () => {
   const query = new URLSearchParams('fillTask=task-order&taskStatus=attention&taskEnvironment=qa&taskPage=2&taskSearch=支付&repository=repo1&contextValues=secret');
   const link = new URL(businessTestingPath('tasks',query.toString()),'https://octopus.example');
-  assert.equal(link.pathname,'/business-testing/tasks');assert.equal(link.searchParams.get('fillTask'),'task-order');assert.equal(link.searchParams.has('contextValues'),false);
+  assert.equal(link.pathname,'/business-testing/cases');assert.equal(link.searchParams.get('fillTask'),'task-order');assert.equal(link.searchParams.has('contextValues'),false);
   assert.deepEqual(readTaskFilters(link.searchParams),{group:'attention',environment:'qa',page:2,search:'支付'});
   assert.equal(new URL(businessTestingPath('flows',link.search),'https://octopus.example').searchParams.get('fillTask'),'task-order');
 });

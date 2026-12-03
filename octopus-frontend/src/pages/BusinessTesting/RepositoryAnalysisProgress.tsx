@@ -23,6 +23,16 @@ export function RepositoryAnalysisStatus({ task }: { task: RepositoryAnalysis })
       <div><span>已读取文件</span><strong>{Math.max(task.sources.length, new Set(p?.tasks.flatMap(t => t.sourceFiles || []) || []).size)}</strong></div>
       <div><span>最终总结</span><strong>{task.state === "READY" ? "已完成" : "未完成"}</strong></div>
     </div>
+    {!!p?.synthesisHistory?.length && <details className="bt-analysis-synthesis-history"><summary>查看汇总生成记录</summary>
+      <p>所有分项记忆均保留；汇总重试复用已有结果。{p.synthesisCharacterBudget ? `当前报告目标约 ${p.synthesisCharacterBudget} 字符。` : ""}</p>
+      <Timeline items={p.synthesisHistory.map(event => ({ key: `${event.at}-${event.attempt}`, color: event.action === "COMPLETED" ? "green" : "red", children: <div>
+        <strong>第 {event.attempt} 次汇总 · {event.action === "COMPLETED" ? "完整报告已保存" : "未通过校验，未保存报告"}</strong>
+        <small> · {new Date(event.at).toLocaleTimeString()}</small>
+        <p>{["length", "max_tokens"].includes(event.finishReason || "") ? "达到模型输出上限" : ["stop", "end_turn", "stop_sequence"].includes(event.finishReason || "") ? "模型正常结束输出" : "模型未提供明确的结束原因"} · 返回 {event.responseCharacters} 字符
+          {event.completionTokens != null && ` · 输出 ${event.completionTokens} token`}{event.maxOutputTokens != null && ` / 上限 ${event.maxOutputTokens}`}</p>
+        {event.issue && <p>{event.issue}</p>}
+      </div> }))} />
+    </details>}
   </div>;
 }
 
@@ -50,9 +60,13 @@ export default function RepositoryAnalysisProgress({ task }: { task: RepositoryA
           { key: "activity", label: "执行记录", children: <>
             <p>{taskLabel(entry)} · {entry.rounds} 轮取证与归纳 · {entry.attempts} 次模型调用</p>
             {entry.toolFeedback && entry.state !== "COMPLETED" && <Alert type="info" message={entry.toolFeedback} />}
-            {entry.toolHistory?.length ? <Timeline items={entry.toolHistory.map((event, i) => ({ key: i, color: event.rejected ? "red" : "blue", children: <div>
-              <strong>{event.rejected ? "工具请求校验未通过（未执行）" : event.action === "READ" ? "读取源码文件" : "查询目录"}</strong>{event.at && <small> · {new Date(event.at).toLocaleTimeString()}</small>}
-              {event.rejected ? <ul>{event.issues?.map((issue, j) => <li key={j}>{issue}</li>)}</ul> : event.action === "READ" ? <ul>{event.files?.map(f => <li className="bt-analysis-path" key={f}>{f}</li>)}</ul> : <p className="bt-analysis-path">{event.prefix || "仓库根目录"}{event.query ? ` · 搜索 ${event.query}` : ""} · {event.total ?? 0} 个匹配文件 · 偏移 {event.offset ?? 0}</p>}
+            {entry.toolHistory?.length ? <Timeline items={entry.toolHistory.map((event, i) => ({ key: i, color: event.rejected || ["FORMAT_REPAIR", "VALIDATION_REPAIR"].includes(event.action) ? "red" : "blue", children: <div>
+              <strong>{event.action === "VALIDATION_REPAIR" ? "分项记忆校验未通过（未保存）" : event.action === "FORMAT_REPAIR" ? "模型输出结构校验未通过" : event.rejected ? "工具请求校验未通过（未执行）" : event.action === "READ" ? "读取源码文件" : "查询目录"}</strong>{event.at && <small> · {new Date(event.at).toLocaleTimeString()}</small>}
+              {event.rejected || ["FORMAT_REPAIR", "VALIDATION_REPAIR"].includes(event.action) ? <ul>{event.issues?.map((issue, j) => <li key={j}>{issue}</li>)}</ul> : event.action === "READ" ? <ul>{event.files?.map(f => <li className="bt-analysis-path" key={f}>{f}</li>)}</ul> : <p className="bt-analysis-path">{event.prefix || "仓库根目录"}{event.query ? ` · 搜索 ${event.query}` : ""} · {event.total ?? 0} 个匹配文件 · 偏移 {event.offset ?? 0}</p>}
+              {!!event.referenceIssues?.length && <ul>{event.referenceIssues.map(issue => <li key={issue.field}><code>{issue.field}</code> · {issue.reference} · {issue.reason === "UNSUPPORTED_SOURCE" ? "文件类型不支持，不能作为证据" : issue.reason === "EMPTY_SOURCE" ? "文件无可读内容，不能作为证据" : "编号不在本次证据清单中"}</li>)}</ul>}
+              {["FORMAT_REPAIR", "VALIDATION_REPAIR"].includes(event.action) && <details><summary>查看校验诊断</summary><p>返回 {event.responseCharacters ?? 0} 字符 · 仅保留字段位置和类型</p>
+                <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{event.responseShape ? JSON.stringify(event.responseShape, null, 2) : "JSON 未完整解析，无法生成结构摘要。"}</pre>
+                <small className="bt-analysis-path">响应指纹：{event.responseHash}</small></details>}
             </div> }))} /> : <Empty description="暂无逐次操作记录。旧任务未记录的历史不会补造，可在“读取文件”中查看已有结果。" />}
           </> },
           { key: "memory", label: "分项记忆", children: entry.memory ? <>

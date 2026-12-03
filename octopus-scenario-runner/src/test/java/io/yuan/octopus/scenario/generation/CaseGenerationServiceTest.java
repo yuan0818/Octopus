@@ -121,6 +121,22 @@ class CaseGenerationServiceTest {
     }
 
     @Test
+    void rejectionSurvivesCheckpointAndCannotBeApplied() {
+        var task=finished();var store=mock(CaseGenerationStore.class);
+        when(store.get(task.id)).thenReturn(task);
+        when(store.update(eq(task.id),any())).thenAnswer(call->{
+            java.util.function.Consumer<CaseGenerationEngine.Task> update=call.getArgument(1);
+            update.accept(task);return CaseGenerationEngineTest.checkpoint(task);
+        });
+        var service=new CaseGenerationService(store,knowledge,null,null,mock(ProbeExecutionService.class),CaseGenerationEngine.Budget.DEFAULT);
+        var id=service.view(task).candidates().getFirst().intentId();
+        var rejected=service.reject(task.id,List.of(id));
+        assertEquals("REJECTED",rejected.candidates().stream().filter(c->c.intentId().equals(id)).findFirst().orElseThrow().status());
+        assertTrue(service.apply(task.id,new CaseGenerationService.ApplyRequest(List.of(id),Map.of(),null)).points().isEmpty());
+        assertThrows(IllegalArgumentException.class,()->service.reject(task.id,List.of("missing")));
+    }
+
+    @Test
     void legacyRuleEndpointRunsThroughTheThreeRoles() {
         var legacy = new CaseCandidateService(knowledge);
         var result = legacy.generate(new CaseCandidateService.Request("orders", 1, "happy", 100, 422, "错误码规范"));

@@ -1,11 +1,31 @@
 # 项目背景与 LLM 步骤补全
 
-在「业务 API 测试 → 项目背景」选择已经分析的项目，维护业务职责、业务约束、测试环境 URL，以及 MySQL / PostgreSQL / MongoDB / Redis / Kafka / RabbitMQ / Elasticsearch 等依赖信息。接口资产选中项目或模块后，也可以直接进入相应的背景配置。
+在专业控制台「业务测试 → 环境与变量」配置工作空间全局或已分析项目的环境，绑定变量组，维护环境专属变量、服务 URL，以及 MySQL / PostgreSQL / MongoDB / Redis / Kafka / RabbitMQ / Elasticsearch 等依赖信息。「函数与工具」为独立页面，管理扩展工具和可用函数。
 
 - 背景身份是 `repositoryKey + modulePath + environment`。项目默认配置使用空 modulePath，根目录源码模块使用 `.`。相同模块在不同代码分支/分析批次中复用背景；环境使用独立标识，如 `test`、`staging`。
 - 模块业务背景与项目背景合并；模块 URL 留空时继承项目 URL。连接按稳定 ID 继承，点击「在模块中覆盖」后由模块配置替代整个连接。不同项目不会按名称合并。
 - 运行已确认的测试场景时，点击「使用已保存的测试地址」，按场景中固定 API 实现所属项目/模块填入环境 URL。若同一服务键出现多个地址，会提示人工选择。
 - 保存背景或生成草稿不会建立网络连接。MySQL、PostgreSQL、Redis、Kafka 连接可以在接口步骤中添加自然语言生成的数据验证，确认 Flow 后通过 [JMeter 扩展](../octopus-jmeter-ext/README.md) 执行；其他连接仍作为背景资产保存。
+
+## 环境绑定变量组
+
+每个配置范围下的环境可绑定最多 20 个变量组；每组最多 100 个带类型的变量。变量组是可复用对象，一个组可以绑定多个环境。工作空间组可供各项目使用；项目组只供当前项目的环境和模块使用，不会跨仓库引用。
+
+解析先处理同环境的工作空间全局配置，再处理项目默认和模块配置。每层按绑定顺序合并变量组，后面的组覆盖前面的同名变量，最后应用该层的环境专属变量。覆盖必须保持类型一致；新增绑定和修改组定义时都会验证已有下级配置。不同环境不自动继承，但可以显式绑定同一组。
+
+旧自定义变量原样保留为环境专属变量，无需迁移。绑定、解绑和排序在「保存环境与变量」后生效；创建或编辑变量组单独保存。页面可查看已保存的生效值和来源。组更新会影响已绑定环境的后续解析；已启动的测试使用执行前解析的快照，不随组编辑变化。组仍被环境绑定时禁止删除，更新和删除使用版本检查避免覆盖并发修改。
+
+变量组定义通过现有加密密钥保存于 `business_variable_group.variables_encrypted`，环境定义保存有序的 `variableGroupIds`。组值供普通测试配置使用，读取配置接口会返回其值；连接密码仍使用独立凭据字段。模型只接收变量名称和类型，不接收组内值。
+
+场景服务接口（前缀 `/api/business-testing/contexts`）：
+
+- `GET /variable-groups?repositoryKey=...`：工作空间及当前项目的组和环境绑定；省略仓库只返回全局组。
+- `PUT /variable-groups`：传 `id`（新建省略）、`version`、`repositoryKey`（全局省略）、`name`、`variables`。
+- `DELETE /variable-groups/{id}?version=...`：删除未绑定的组。
+- `GET/PUT /global` 与原上下文根接口 `GET/PUT /`：环境定义增加 `variableGroupIds`，原客户端的空组定义仍有效。
+- `GET /environments`：可省略仓库查询全局环境，包含已保存的自定义环境。
+
+已有数据库执行 `src/main/resources/db/migrations/20261201_environment_variable_groups.sql`。新建数据库的 `business-testing.sql` 已包含此表；迁移只新增表，不改写已有环境变量。
 
 ## 凭据
 

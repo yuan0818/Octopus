@@ -65,6 +65,21 @@ public interface MemoryManager {
 
     List<ReviewFinding> getFindingsBySession(String sessionId);
 
+    ReviewFinding decideFinding(String sessionId, long findingId, String decision, String reason, long expectedVersion);
+
+    /**
+     * Inserts a review session only when its id is new (idempotent asynchronous submission).
+     * Returns false when the session already exists; a concurrent insert of the same id fails with a persistence error.
+     */
+    boolean createSessionIfAbsent(String sessionId, String projectId, String anchorClass, String anchorMethod,
+                                  String strategy, String model, String summary, String status, String commitId, String tag);
+
+    /** Moves a session from one of {@code from} to {@code to}; {@code summary} null keeps the stored summary. */
+    boolean transitionSession(String sessionId, java.util.Collection<String> from, String to, String summary);
+
+    /** Marks PENDING / IN_PROGRESS sessions created before {@code startedAt} as FAILED; returns the number changed. */
+    int failInterruptedSessions(String summary, java.time.LocalDateTime startedAt);
+
     /**
      * 按 change_review_task_id 查关联的 review session（变更触发审查详情用）。
      */

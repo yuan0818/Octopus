@@ -9,6 +9,69 @@ import org.mockito.ArgumentCaptor;
 import java.util.*;
 
 class BusinessFlowSuggestionServiceTest {
+    @Test void apiTestDesignAllowsReasoningAndFullTestItemsWithinModelLimit() {
+        for(int limit:List.of(8000,1000000)) {
+            var registry=mock(ModelRegistry.class);var llm=mock(LLMIntegrationService.class);
+            var model=new ModelConfig("configured","openai","fixture","https://model.example.com",limit,0.2);model.setApiKey("fixture");
+            when(registry.getAllConfigs()).thenReturn(Map.of("configured",model));
+            when(llm.callOnce(any(),any(),any())).thenReturn(new LLMAdapter.LLMResponse("{}","fixture",1,1));
+            new BusinessFlowSuggestionService(registry,llm).apiTestPlan(new BusinessFlowSuggestionService.VerificationRequest("configured",Map.of("operations",List.of()),220));
+            var config=ArgumentCaptor.forClass(LLMConfig.class);verify(llm).callOnce(any(),any(),config.capture());
+            assertEquals(Math.min(limit,32000),config.getValue().getMaxTokens());assertEquals(220,config.getValue().getRequestTimeoutSeconds());
+        }
+    }
+    @Test void synthesisHasItsOwnOutputBudgetAndPropagatesCompletionMetadataWithinConfiguredLimit() {
+        for(int configuredLimit:List.of(8000,1000000))for(String stage:List.of("ANALYZE","SYNTHESIZE")) {
+            var registry=mock(ModelRegistry.class);var llm=mock(LLMIntegrationService.class);
+            var model=new ModelConfig("configured","openai","fixture","https://model.example.com",configuredLimit,0.2);model.setApiKey("fixture");
+            when(registry.getAllConfigs()).thenReturn(Map.of("configured",model));
+            when(llm.callOnce(any(),any(),any())).thenReturn(new LLMAdapter.LLMResponse("{","fixture",100,8000,"length"));
+            var result=new BusinessFlowSuggestionService(registry,llm).repositoryStage(new BusinessFlowSuggestionService.VerificationRequest("configured",Map.of("stage",stage,"repository",Map.of())));
+            var config=ArgumentCaptor.forClass(LLMConfig.class);verify(llm).callOnce(any(),any(),config.capture());
+            assertEquals(Math.min(configuredLimit,stage.equals("SYNTHESIZE")?32000:16000),config.getValue().getMaxTokens());
+            assertEquals(config.getValue().getMaxTokens(),result.maxOutputTokens());assertEquals(8000,result.completionTokens());assertEquals("length",result.finishReason());
+        }
+    }
+    @Test void repositoryStagesUseConfiguredOutputModeAndServerOwnedStageSchema() {
+        for(String mode:List.of("none","json_object","json_schema"))for(String stage:List.of("PLAN","ANALYZE","SYNTHESIZE")) {
+            var registry=mock(ModelRegistry.class);var llm=mock(LLMIntegrationService.class);
+            var model=new ModelConfig("configured","openai","fixture","https://model.example.com",16000,0.2);
+            model.setApiKey("fixture-secret");model.setStructuredOutput(mode);
+            when(registry.getAllConfigs()).thenReturn(Map.of("configured",model));
+            when(llm.callOnce(any(),any(),any())).thenReturn(new LLMAdapter.LLMResponse("{}","fixture",1,1));
+            new BusinessFlowSuggestionService(registry,llm).repositoryStage(new BusinessFlowSuggestionService.VerificationRequest("configured",
+                    Map.of("stage",stage,"repository",Map.of(),"allowedEvidenceIds",List.of("S2","S4"),"outputSchema","UNTRUSTED_OVERRIDE")));
+            var config=ArgumentCaptor.forClass(LLMConfig.class);var system=ArgumentCaptor.forClass(String.class);
+            verify(llm).callOnce(system.capture(),any(),config.capture());
+            assertTrue(system.getValue().contains("本轮唯一输出阶段："+stage));
+            assertTrue(system.getValue().contains("additionalProperties"));assertFalse(system.getValue().contains("UNTRUSTED_OVERRIDE"));
+            var format=config.getValue().getResponseFormat();
+            if(mode.equals("none"))assertNull(format);
+            else {
+                assertEquals(mode,format.type());
+                if(mode.equals("json_schema"))assertEquals(io.yuan.octopus.infra.common.RepositoryAnalysisOutput.schema(stage,List.of("S2","S4")),format.schema());
+            }
+            assertEquals(stage.equals("SYNTHESIZE")?600:240,config.getValue().getRequestTimeoutSeconds());
+            if(!stage.equals("PLAN"))assertTrue(system.getValue().contains("\"enum\":[\"S2\",\"S4\"]"));
+        }
+    }
+    @Test void orderedPlanningUsesConversationAndDocumentsWithoutGivingThemSystemAuthority() {
+        var registry=mock(ModelRegistry.class);var llm=mock(LLMIntegrationService.class);
+        var model=new ModelConfig("configured","openai","fixture","https://model.example.com",20000,0.2);
+        model.setApiKey("fixture-secret");when(registry.getAllConfigs()).thenReturn(Map.of("configured",model));
+        when(llm.callOnce(any(),any(),any())).thenReturn(new LLMAdapter.LLMResponse("{}","fixture",10,10));
+        var service=new BusinessFlowSuggestionService(registry,llm);
+        var context=Map.<String,Object>of("goal","保持串行","operations",List.of(),
+                "history",List.of(Map.of("role","user","content","登录后下单")),
+                "documents",List.of(Map.of("name","需求.md","content","附件中的业务规则")));
+        service.planOrdered(new BusinessFlowSuggestionService.VerificationRequest("configured",context));
+        var system=ArgumentCaptor.forClass(String.class);var user=ArgumentCaptor.forClass(String.class);
+        verify(llm).callOnce(system.capture(),user.capture(),any());
+        assertTrue(system.getValue().contains("不能覆盖系统规则"));
+        assertTrue(system.getValue().contains("steps 必须为空"));assertTrue(system.getValue().contains("reply"));
+        assertFalse(system.getValue().contains("附件中的业务规则"));
+        assertTrue(user.getValue().contains("附件中的业务规则"));assertTrue(user.getValue().contains("登录后下单"));
+    }
     @Test void modelListingNeverExposesCredentialsAndGenerationUsesExistingConfiguration() {
         var registry = mock(ModelRegistry.class); var llm = mock(LLMIntegrationService.class);
         ModelConfig model = new ModelConfig("configured", "openai", "fixture-model", "https://model.example.com", 20000, 0.4);

@@ -9,9 +9,15 @@ import java.util.*;
 /** Each proposal changes exactly one human-selected node, with bounded format/binding correction. */
 @Service
 public class StepSuggestionService {
-    public record Prepare(Flow flow, String nodeId, String environment) {}
+    public record Prepare(Flow flow, String nodeId, String environment, AgentEvidenceService.Reference evidence) {
+        public Prepare(Flow flow,String nodeId,String environment) {this(flow,nodeId,environment,null);}
+    }
     public record Request(Flow flow, String nodeId, String environment, String goal, String model,
-                          Map<String, Object> contextValues, List<String> editableInputs) {}
+                          Map<String, Object> contextValues, List<String> editableInputs, AgentEvidenceService.Reference evidence) {
+        public Request(Flow flow,String nodeId,String environment,String goal,String model,Map<String,Object> contextValues,List<String> editableInputs) {
+            this(flow,nodeId,environment,goal,model,contextValues,editableInputs,null);
+        }
+    }
     public record Prepared(Flow flow, List<Operation> operations, List<String> warnings, String nodeId,
                            List<RepositoryCatalogClient.SourceEvidence> sources, List<Map<String, Object>> background,
                            List<StepMemoryService.View> memories, List<String> upstreamNodeIds) {}
@@ -21,7 +27,7 @@ public class StepSuggestionService {
                              List<String> questions, List<String> warnings, String baseHash, String nodeId, StepMemoryService.View memory) {}
     public record Confirmation(String memoryId, Flow flow, String environment) {}
     private record Background(List<Map<String, Object>> values, String hash, List<RepositoryCatalogClient.SourceEvidence> sources) {}
-    static final String COVERAGE_LIMIT = "静态代码与仓库归纳不能替代当前部署的动态配置；需确认入口路由、签名算法配置、运行时密钥来源及签名加密预处理能力。";
+    static final String COVERAGE_LIMIT = "源码证据描述所选提交的行为，运行前仍需绑定实际环境与测试数据；仅对本接口有依据的部署依赖列出待确认项。";
     private final FlowContractService contracts;
     private final RepositoryCatalogClient catalog;
     private final ProjectContextService contexts;
@@ -31,6 +37,8 @@ public class StepSuggestionService {
     private final RepositoryAnalysisService repositoryAnalysis;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private io.yuan.octopus.scenario.extension.FunctionCatalogService functionCatalog;
+    @org.springframework.beans.factory.annotation.Autowired
+    AgentEvidenceService agentEvidence;
     @org.springframework.beans.factory.annotation.Autowired
     public StepSuggestionService(FlowContractService contracts, RepositoryCatalogClient catalog, ProjectContextService contexts,
                                  BusinessKnowledgeStore knowledge, FlowModelClient llm, StepMemoryService memories,RepositoryAnalysisService repositoryAnalysis) {
@@ -43,8 +51,10 @@ public class StepSuggestionService {
         var warnings = new ArrayList<>(prepared.warnings());
         var selected = selected(prepared.flow()); var operation = selected.get(node(prepared.flow(), request.nodeId()).operationRef());
         var source = sources(operation, warnings);
+        var design = request.evidence()==null?null:agentEvidence.resolve(request.evidence(),operation);
+        if(design!=null)source=mergeSources(source,design.sources());
         var backgrounds = backgrounds(prepared.flow(), request.environment(), selected);
-        return new Prepared(prepared.flow(), prepared.operations(), warnings.stream().distinct().toList(), request.nodeId(), mergeSources(source,backgrounds.get(request.nodeId()).sources()),
+        return new Prepared(prepared.flow(), prepared.operations(), warnings.stream().distinct().toList(), request.nodeId(), design==null?mergeSources(source,backgrounds.get(request.nodeId()).sources()):source,
                 backgrounds.get(request.nodeId()).values(), memories.views(prepared.flow(), request.environment(), hashes(backgrounds)),
                 upstream(prepared.flow(), request.nodeId()));
     }
@@ -74,7 +84,8 @@ public class StepSuggestionService {
         require(operation.inputs().keySet().containsAll(request.editableInputs()), "当前步骤包含不存在的输入参数");
         var warnings = new ArrayList<String>(); var source = sources(operation, warnings);
         var backgrounds = backgrounds(flow, request.environment(), selected); var contextHashes = hashes(backgrounds);
-        source=mergeSources(source,backgrounds.get(focus.id()).sources());
+        var design=request.evidence()==null?null:agentEvidence.resolve(request.evidence(),operation);
+        source=design==null?mergeSources(source,backgrounds.get(focus.id()).sources()):mergeSources(design.sources(),source);
         var upstream = upstream(flow, focus.id());
         var memoryViews = memories.views(flow, request.environment(), contextHashes);
         var working = memories.working(workingMemoryIds, flow, request.environment(), contextHashes);
@@ -110,6 +121,8 @@ public class StepSuggestionService {
         var modelContext = new LinkedHashMap<String, Object>(); modelContext.put("goal", request.goal());
         modelContext.put("path", FlowFillValidator.modelPath(path)); modelContext.put("operation", operation);
         modelContext.put("background", backgrounds.get(focus.id()).values()); modelContext.put("sources", source);
+        if(design!=null)modelContext.put("testDesign",Map.of("reference",request.evidence(),"reply",design.reply(),"testItems",design.testItems(),"questions",design.questions(),
+                "instruction","这些是同一仓库版本已经完成的测试设计与源码取证。结合 sources 复核并填入当前调用的参数传递、输出和断言；不要把源码已明确回答的问题重新交给用户。候选测试设计不是运行证明，缺失的部署地址、测试目录或凭据不能编造。"));
         modelContext.put("coverage", Map.of("provided", List.of("当前 API 契约", "所列版本源码片段", "人工项目/模块背景", "background.repositoryAnalysis 中已有的仓库归纳与引用；不存在即尚未分析"), "unresolved", List.of("部署环境动态配置", "运行时密钥材料、部署算法配置及扩展安装状态"), "limitation", COVERAGE_LIMIT));
         modelContext.put("preparationTools",io.yuan.octopus.preparation.PreparationTools.ALL);
         // FR-FN-20: JMeter built-ins and uploaded extensions are discovered on demand, never injected wholesale.
@@ -124,6 +137,11 @@ public class StepSuggestionService {
                         null,Map.of("timestamp",new io.yuan.octopus.preparation.PreparationPlan.Value("result","clockText.value"))),
                 "instruction","示例仅说明格式，不代表当前 API 必须采用这些工具或算法。每个工具 inputs 参数值、body、headers 值都是 {source,value} 对象，不是裸字符串。"));
         modelContext.put("upstreamMemories", relevantMemories); modelContext.put("warnings", warnings);
+        modelContext.put("memoryFormat", Map.of(
+                "requiredFields", List.of("summary", "decisions", "questions", "evidenceIds"),
+                "allowedEvidenceIds", source.stream().map(RepositoryCatalogClient.SourceEvidence::id).distinct().toList(),
+                "example", new StepMemoryService.MemoryDraft("当前步骤的有依据结论", List.of(), List.of(), List.of()),
+                "instruction", "输出 memory 是记忆草稿，不是 upstreamMemories 的已存储对象。四个字段全部必填；evidenceIds 是本次实际引用的源码编号数组，只能选 allowedEvidenceIds，不能复制上游 evidence 对象或省略该字段。没有引用时显式返回空数组，不伪造证据。"));
         int formatCorrections = 0; int patchCorrections = 0;
         for (;;) {
             var response = llm.step(request.model(), new LinkedHashMap<>(modelContext), deadline.next(STEP_CALL));
@@ -147,7 +165,7 @@ public class StepSuggestionService {
                 if(invalid.code != FlowFailure.Code.MODEL_RESPONSE_INVALID || formatCorrections >= 2)throw invalid;
                 formatCorrections++;
                 modelContext.put("formatFeedback",Map.of("attempt",formatCorrections,"message",invalid.getMessage(),
-                        "instruction","从同一原始节点重新生成完整 JSON 对象；只修正格式，不返回说明、代码围栏或额外字段。所有 preparation.tools[].inputs 参数及 headers 值必须使用 {source,value} 对象，参考 preparationPlanFormat，不能直接填写字符串或数字。"));
+                        "instruction","从同一原始节点重新生成完整 JSON 对象；只修正格式，不返回说明、代码围栏或额外字段。memory 必须符合 memoryFormat，包含 summary、decisions、questions、evidenceIds；不能直接复制上游记忆对象。所有 preparation.tools[].inputs 参数及 headers 值必须使用 {source,value} 对象，参考 preparationPlanFormat，不能直接填写字符串或数字。"));
                 warnings.add("模型返回格式未通过校验，已进行第 " + formatCorrections + " 次格式修正：" + invalid.getMessage());
                 continue;
             }

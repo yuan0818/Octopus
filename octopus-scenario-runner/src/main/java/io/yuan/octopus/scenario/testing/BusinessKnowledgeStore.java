@@ -267,6 +267,11 @@ public class BusinessKnowledgeStore {
     }
 
     public FlowRevision flow(String id, int revision) {
+        return findFlow(id, revision).orElseThrow(() -> new IllegalArgumentException("Unknown flow revision"));
+    }
+
+    /** Absence is expected when checking whether an immutable draft has already been saved. */
+    public Optional<FlowRevision> findFlow(String id, int revision) {
         initialize();
         try (var session = driver.session()) {
             var rows =
@@ -277,8 +282,7 @@ public class BusinessKnowledgeStore {
                                     """,
                                     Map.of("id", id, "rev", revision))
                             .list();
-            require(!rows.isEmpty(), "Unknown flow revision");
-            return flowRecord(rows.getFirst());
+            return rows.stream().findFirst().map(this::flowRecord);
         }
     }
 
@@ -348,11 +352,13 @@ public class BusinessKnowledgeStore {
         return new FlowRevision(flow, hash, "DRAFT", null, null);
     }
 
+    static final String REVIEWER_REQUIRED = "尚未配置审阅者身份。请登录后重试；本地部署请设置服务端 BUSINESS_REVIEWER 并重启测试服务。";
+
     public FlowRevision decide(
             String id, int revision, String expectedHash, String reviewer, boolean accept) {
         require(
                 reviewer != null && !reviewer.isBlank(),
-                "Authenticated reviewer or BUSINESS_REVIEWER configuration required");
+                REVIEWER_REQUIRED);
         initialize();
         try (var session = driver.session()) {
             session.executeWrite(

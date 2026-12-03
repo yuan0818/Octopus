@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import { queryApi } from '../../api/query';
 import { useBranchCommit } from '../../components/branchCommitState';
 import BranchCommitInlineSelector from '../../components/BranchCommitInlineSelector';
+import './query.css';
 import type { ClassDetail as ClassDetailType } from '../../types';
 
 const { Text } = Typography;
@@ -44,26 +45,13 @@ export default function ClassDetail() {
   }, [searchParams, branch, commitId]);
 
   return (
-    <div className="page-container">
+    <div className="page-container query-class-detail">
       {/* Search bar */}
       <Card style={{ marginBottom: 20 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-          <Space.Compact style={{ flex: 1, minWidth: 300, maxWidth: 600 }}>
-            <Input
-              value={qualifiedName}
-              onChange={(e) => setQualifiedName(e.target.value)}
-              placeholder="输入全限定类名，如 com.example.OrderService"
-              onPressEnter={() => search()}
-              prefix={<CodeOutlined />}
-              allowClear
-            />
-            <Button type="primary" icon={<SearchOutlined />} loading={loading} onClick={() => search()}>
-              查询
-            </Button>
-          </Space.Compact>
-          <Select
+        <div className="query-scope-grid">
+          <div className="query-field"><span>项目</span><Select
             showSearch
-            style={{ minWidth: 200 }}
+            aria-label="查询项目"
             placeholder="选择项目"
             value={selectedProjectId ?? undefined}
             onChange={(v) => {
@@ -78,8 +66,8 @@ export default function ClassDetail() {
             optionFilterProp="label"
             allowClear
             options={projectOptions(projects)}
-          />
-          <BranchCommitInlineSelector
+          /></div>
+          <BranchCommitInlineSelector stretch showLabels
             projectId={selectedProjectId}
             branch={branch}
             commitId={commitId}
@@ -89,6 +77,19 @@ export default function ClassDetail() {
             fallbackCommitId={currentProject?.commitId}
           />
         </div>
+          <Space.Compact className="query-class-search">
+            <Input
+              value={qualifiedName}
+              onChange={(e) => setQualifiedName(e.target.value)}
+              placeholder="输入全限定类名，如 com.example.OrderService"
+              onPressEnter={() => search()}
+              prefix={<CodeOutlined />}
+              allowClear
+            />
+            <Button type="primary" icon={<SearchOutlined />} loading={loading} onClick={() => search()}>
+              查询
+            </Button>
+          </Space.Compact>
       </Card>
 
       {data && (
@@ -96,7 +97,7 @@ export default function ClassDetail() {
           {/* Basic info */}
           <Card
             title={
-              <Space>
+              <Space wrap>
                 <CodeOutlined />
                 <span>{data.simpleName}</span>
                 <Tag>{data.classType}</Tag>
@@ -145,16 +146,21 @@ export default function ClassDetail() {
           >
             {data.methods?.length ? (
               <Table
+                className="query-class-table"
                 rowKey="methodSignature"
                 dataSource={data.methods}
                 size="small"
                 pagination={false}
+                tableLayout="fixed"
+                scroll={{ x: 1100 }}
                 columns={[
-                  { title: '方法名', dataIndex: 'methodName', width: 180, render: (v: string) => <Text strong>{v}</Text> },
-                  { title: '返回类型', dataIndex: 'returnType', width: 140, render: (v: string) => <Tag>{v}</Tag> },
-                  { title: '参数', dataIndex: 'parameterTypes', render: (v: string[]) => v?.join(', ') || '-', width: 220 },
-                  { title: '修饰符', dataIndex: 'modifiers', width: 100, render: (v: string) => <Text type="secondary">{v}</Text> },
-                  { title: '签名', dataIndex: 'methodSignature', ellipsis: true, render: (v: string) => <Text code style={{ fontSize: 11 }}>{v}</Text> },
+                  { title: '方法名', dataIndex: 'methodName', width: 200, render: (v: string) => <Text strong>{v}</Text> },
+                  { title: '返回类型', dataIndex: 'returnType', width: 240, render: (v: string) => <code className="query-class-type">{v || '-'}</code> },
+                  { title: '参数', dataIndex: 'parameterTypes', width: 240, render: (v: string[]) => v?.length
+                    ? <div className="query-class-parameters">{v.map((type, index) => <code key={index}>{type}</code>)}</div>
+                    : '-' },
+                  { title: '修饰符', dataIndex: 'modifiers', width: 100, render: (v: string) => <Text type="secondary">{v || '-'}</Text> },
+                  { title: '签名', dataIndex: 'methodSignature', render: (v: string) => <Text className="query-class-signature" copyable={{ text: v }}>{v}</Text> },
                 ]}
               />
             ) : <Empty description="暂无方法" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
@@ -168,14 +174,17 @@ export default function ClassDetail() {
           >
             {data.fields?.length ? (
               <Table
+                className="query-class-table"
                 rowKey="fieldName"
                 dataSource={data.fields}
                 size="small"
                 pagination={false}
+                tableLayout="fixed"
+                scroll={{ x: 640 }}
                 columns={[
                   { title: '字段名', dataIndex: 'fieldName', width: 180, render: (v: string) => <Text strong>{v}</Text> },
-                  { title: '类型', dataIndex: 'fieldType', width: 200, render: (v: string) => <Tag>{v}</Tag> },
-                  { title: '修饰符', dataIndex: 'modifiers', width: 100, render: (v: string) => <Text type="secondary">{v}</Text> },
+                  { title: '类型', dataIndex: 'fieldType', render: (v: string) => <code className="query-class-type">{v || '-'}</code> },
+                  { title: '修饰符', dataIndex: 'modifiers', width: 140, render: (v: string) => <Text type="secondary">{v || '-'}</Text> },
                 ]}
               />
             ) : <Empty description="暂无字段" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
@@ -188,12 +197,14 @@ export default function ClassDetail() {
           >
             {data.dependencies?.length ? (
               <Table
+                className="query-class-table"
                 rowKey="qualifiedName"
                 dataSource={data.dependencies}
                 size="small"
                 pagination={false}
+                tableLayout="fixed"
                 columns={[
-                  { title: '类名', dataIndex: 'qualifiedName', ellipsis: true, render: (v: string) => <Text copyable={{ text: v }}>{v}</Text> },
+                  { title: '类名', dataIndex: 'qualifiedName', render: (v: string) => <Text copyable={{ text: v }}>{v}</Text> },
                   { title: '类型', dataIndex: 'type', width: 120, render: (v: string) => <Tag>{v}</Tag> },
                 ]}
               />

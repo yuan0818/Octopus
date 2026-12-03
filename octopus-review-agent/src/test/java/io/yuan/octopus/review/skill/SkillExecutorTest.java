@@ -125,7 +125,8 @@ class SkillExecutorTest {
 
         SkillResult result = executor.execute(skill, context);
 
-        assertTrue(result.success());
+        assertFalse(result.success());
+        assertTrue(result.errorMessage().contains("格式校验失败"));
         assertNotNull(result.reviewResponse());
         // 兜底响应应包含 category=SYSTEM 的诊断 issue
         ReviewResponse diagResponse = result.reviewResponse();
@@ -145,7 +146,8 @@ class SkillExecutorTest {
 
         SkillResult result = executor.execute(skill, context);
 
-        assertTrue(result.success());
+        assertFalse(result.success());
+        assertTrue(result.errorMessage().contains("LLM service unavailable"));
         assertNotNull(result.reviewResponse());
         assertTrue(result.reviewResponse().getIssues().stream()
                 .anyMatch(i -> "SYSTEM".equals(i.getCategory())));

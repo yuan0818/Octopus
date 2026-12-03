@@ -20,6 +20,11 @@ public interface LLMAdapter {
             String content,
             String model,
             int promptTokens,
-            int completionTokens
-    ) {}
+            int completionTokens,
+            String finishReason
+    ) {
+        public LLMResponse(String content, String model, int promptTokens, int completionTokens) {
+            this(content, model, promptTokens, completionTokens, null);
+        }
+    }
 }

@@ -20,10 +20,15 @@ public class SkillRegistry {
 
     private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
     private final AgentSkillRepository repository;
-    private final Map<String, Skill> cache = new LinkedHashMap<>();
+    private final Map<String, Skill> cache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public SkillRegistry(AgentSkillRepository repository) {
         this.repository = repository;
+    }
+
+    /** All review skills, including disabled ones, in a stable order. */
+    public List<Skill> getAllSkills() {
+        return cache.values().stream().sorted(java.util.Comparator.comparing(Skill::getId)).toList();
     }
 
     @PostConstruct
@@ -38,9 +43,15 @@ public class SkillRegistry {
         log.info("SkillRegistry initialized: {} skills from DB", cache.size());
     }
 
+    /**
+     * Saves a review skill. Workspace tasks are defined in code (BuiltinCapabilities) and are not stored here.
+     * The cache is updated after commit, so a rolled-back save never becomes visible.
+     */
     @Transactional
     public void register(Skill skill) {
-        AgentSkill entity = new AgentSkill();
+        if(skill.getId()==null || !skill.getId().matches("[A-Za-z0-9_.-]{1,100}") || skill.getName()==null || skill.getName().isBlank())throw new IllegalArgumentException("技能 ID 或名称无效");
+        if(skill.getName().length()>200 || (skill.getDescription()!=null && skill.getDescription().length()>2000))throw new IllegalArgumentException("技能名称或说明过长");
+        AgentSkill entity = repository.findById(skill.getId()).orElseGet(AgentSkill::new);
         entity.setId(skill.getId());
         entity.setName(skill.getName());
         entity.setDescription(skill.getDescription());
@@ -52,7 +63,12 @@ public class SkillRegistry {
         entity.setInstructions(skill.getInstructions());
         entity.setReferencesJson(GSON.toJson(skill.getReferences()));
         repository.save(entity);
-        cache.put(skill.getId(), skill);
+        Skill saved=toSkill(entity);
+        if(org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                @Override public void afterCommit() {cache.put(saved.getId(),saved);}
+            });
+        } else cache.put(saved.getId(), saved);
         log.debug("Registered skill: {} ({})", skill.getId(), skill.getName());
     }
 
@@ -70,10 +86,14 @@ public class SkillRegistry {
     }
 
     public Skill resolve(String skillId) {
-        if (skillId != null && cache.containsKey(skillId)) return cache.get(skillId);
-        Skill fallback = cache.get("code-review");
-        if (fallback != null) return fallback;
-        return cache.values().stream().findFirst().orElse(null);
+        if(skillId!=null && cache.containsKey(skillId)) {
+            Skill selected=cache.get(skillId);
+            if(!selected.isEnabled())throw new IllegalArgumentException("技能已停用");
+            return selected;
+        }
+        Skill fallback=cache.get("code-review");
+        if(fallback!=null && fallback.isEnabled())return fallback;
+        return getAllSkills().stream().filter(Skill::isEnabled).findFirst().orElse(null);
     }
 
     @Transactional
@@ -85,18 +105,8 @@ public class SkillRegistry {
 
     @Transactional
     public void toggle(String id) {
-        repository.findById(id).ifPresent(entity -> {
-            entity.setEnabled(!entity.isEnabled());
-            repository.save(entity);
-            Skill skill = cache.get(id);
-            if (skill != null) {
-                // Re-register with toggled enabled state
-                cache.put(id, new Skill(id, skill.getName(), skill.getDescription(),
-                        skill.getPromptTemplateId(), skill.getPreferredProvider(),
-                        skill.getOutputParser(), skill.getMaxTokens(), entity.isEnabled(), skill.getInstructions(), skill.getReferences()));
-            }
-            log.info("Toggled skill {}: enabled={}", id, entity.isEnabled());
-        });
+        Skill current=get(id);
+        register(new Skill(id,current.getName(),current.getDescription(),current.getPromptTemplateId(),current.getPreferredProvider(),current.getOutputParser(),current.getMaxTokens(),!current.isEnabled(),current.getInstructions(),current.getReferences()));
     }
 
     private Skill toSkill(AgentSkill entity) {

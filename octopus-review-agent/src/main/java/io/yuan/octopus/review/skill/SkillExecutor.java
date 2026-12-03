@@ -183,11 +183,15 @@ public class SkillExecutor {
                 "Output parser: " + skill.getOutputParser(),
                 Map.of("outputParser", skill.getOutputParser())));
 
+        boolean complete = parsed != null && parsed.getSummary() != null
+                && !"PARSING_FAILED".equals(parsed.getSummary().getStatus());
+        String failure = complete ? null : parsed != null && parsed.getIssues() != null && !parsed.getIssues().isEmpty()
+                ? parsed.getIssues().getFirst().getDescription() : "审查未生成有效结果";
         return new SkillResult(
                 skillId,
                 skill.getName(),
-                true,
-                null,
+                complete,
+                failure,
                 estimatedTokens,
                 llmResponse != null ? llmResponse.promptTokens() : 0,
                 llmResponse != null ? llmResponse.completionTokens() : 0,

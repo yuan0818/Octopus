@@ -1,6 +1,6 @@
 /* ── Global Reset & Ant Design Enhancement ── */
 :root {
-  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --mono: 'SF Mono', 'Fira Code', ui-monospace, Consolas, monospace;
 }
 
@@ -10,6 +10,8 @@
 
 body {
   margin: 0;
+  color: var(--oct-text);
+  background: var(--oct-bg-subtle);
   font-family: var(--sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -45,52 +47,35 @@ body {
   background: transparent !important;
 }
 
-/* Card enhancements */
-.ant-card {
-  border-radius: 8px !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
-  transition: box-shadow 0.2s !important;
-}
-.ant-card:hover {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08) !important;
-}
-
-/* Table enhancements */
-.ant-table-wrapper .ant-table {
-  border-radius: 6px;
-}
-
-/* Statistic card hover effect */
-.stat-card {
-  transition: all 0.25s ease !important;
-  cursor: default;
-}
-.stat-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1) !important;
-}
+/* Quiet surfaces keep attention on content and actions. */
+.ant-card { border-color: var(--oct-border-subtle); }
+.ant-table-wrapper .ant-table { border-radius: 8px; }
+.ant-table-wrapper .ant-table-thead > tr > th { font-size: 12px; font-weight: 500; }
+.ant-table-wrapper .ant-table-tbody > tr > td { font-size: 13px; }
+.ant-btn { letter-spacing: .1px; }
 
 /* Page header */
 .page-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 20px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #f0f0f0;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
 }
 .page-header h3 {
   margin: 0;
-  font-size: 18px;
+  font-size: 25px;
   font-weight: 600;
-  color: rgba(0, 0, 0, 0.85);
+  letter-spacing: -.6px;
+  color: var(--oct-text);
 }
 
 /* Empty state */
 .empty-state {
   text-align: center;
   padding: 60px 20px;
-  color: #999;
+  color: var(--oct-text-tertiary);
 }
 
 /* ── 表单区统一视觉（Review 等页面的左侧配置面板） ── */
@@ -113,7 +98,7 @@ body {
   color: rgba(0, 0, 0, 0.88);
   margin: 18px 0 10px;
   padding-top: 12px;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid var(--oct-border-subtle);
 }
 .section-title.no-divider {
   margin-top: 0;
@@ -136,24 +121,24 @@ body {
   align-items: center;
   justify-content: center;
   font-size: 15px;
-  color: #fff;
+  color: var(--oct-bg-container);
   margin-top: 2px;
 }
 .chat-bubble {
   flex: 1;
   min-width: 0;
-  background: #fafafa;
-  border: 1px solid #f0f0f0;
+  background: var(--oct-bg-subtle);
+  border: 1px solid var(--oct-border-subtle);
   border-radius: 10px;
   padding: 10px 14px;
 }
 .chat-bubble.user {
-  background: #e6f4ff;
-  border-color: #bae0ff;
+  background: var(--oct-primary-bg);
+  border-color: var(--oct-primary-border);
 }
 .chat-bubble.error {
-  background: #fff2f0;
-  border-color: #ffccc7;
+  background: var(--oct-error-bg);
+  border-color: var(--oct-error-border);
 }
 .chat-meta {
   font-size: 11px;
@@ -168,8 +153,8 @@ body {
 .code-block {
   margin: 8px 0;
   padding: 10px 14px;
-  background: #1e1e1e;
-  color: #d4d4d4;
+  background: var(--oct-code-bg);
+  color: var(--oct-code-text);
   border-radius: 6px;
   font-size: 12px;
   line-height: 1.6;
@@ -177,74 +162,6 @@ body {
   font-family: var(--mono);
   white-space: pre-wrap;
   word-break: break-all;
-}
-
-/* ── 看板快捷入口卡片 ── */
-.quick-action {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 10px;
-  border: 1px solid #f0f0f0;
-  background: #fff;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  text-align: left;
-  width: 100%;
-}
-.quick-action:hover {
-  border-color: #91caff;
-  background: #f5faff;
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(22, 119, 255, 0.1);
-}
-.quick-action-icon {
-  flex-shrink: 0;
-  width: 38px;
-  height: 38px;
-  border-radius: 9px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-}
-.quick-action-label {
-  font-size: 14px;
-  font-weight: 500;
-  color: rgba(0, 0, 0, 0.88);
-}
-.quick-action-desc {
-  font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
-  margin-top: 2px;
-}
-
-/* ── 看板统计卡（图标色块版式） ── */
-.stat-card-inner {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.stat-card-icon {
-  flex-shrink: 0;
-  width: 46px;
-  height: 46px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 22px;
-}
-.stat-card-value {
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 1.15;
-}
-.stat-card-title {
-  font-size: 13px;
-  color: rgba(0, 0, 0, 0.45);
-  margin-top: 2px;
 }
 
 /* Transition for page content */
@@ -264,4 +181,9 @@ body {
 /* Button group compact look */
 .ant-btn-group .ant-btn {
   border-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-container { animation: none; }
+  .ant-layout-sider { transition: none !important; }
 }

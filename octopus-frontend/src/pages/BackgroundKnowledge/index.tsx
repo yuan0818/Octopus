@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Alert, Button, Collapse, Empty, Space, Spin, Tag } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { projectContextApi as api, type ContextScope, type RepositoryAnalysis } from "../../api/projectContext";
-import { backgroundKnowledgePath, backgroundAnalysisPath } from "../BusinessTesting/navigationModel";
+import { backgroundKnowledgePath, backgroundAnalysisPath, backgroundTasksPath } from "../BusinessTesting/navigationModel";
 import { errorText } from "../BusinessTesting/workbenchModel";
 import BackgroundScopePage from "./ScopePage";
 import Evidence from "./Evidence";
+import { repositoryAgentPath } from "../AgentWorkspace/entryModel";
 import "../BusinessTesting/workbench.css";
 import "./background.css";
 
@@ -45,22 +46,22 @@ function KnowledgeWorkspace({ scope }: { scope: ContextScope }) {
     <Evidence task={task} ids={r.evidenceIds} />
   </> }));
   return <main className="bk-knowledge">
-      <div className="bk-section-title"><h2>已知背景</h2><Button icon={<ReloadOutlined />} onClick={() => setRevision(v => v + 1)}>刷新</Button></div>
+      <div className="bk-section-title"><h2>已知背景</h2><Space wrap><Button disabled={!task?.report} onClick={() => navigate(repositoryAgentPath("QUERY_REPOSITORY", search))}>用 Agent 追问</Button><Button icon={<ReloadOutlined />} onClick={() => setRevision(v => v + 1)}>刷新</Button></Space></div>
       <Space wrap><Tag>{scope.branch} · {scope.commitId.slice(0, 8)}</Tag><Tag>{module || "全部模块"}</Tag></Space>
       {error && <Alert type="error" showIcon message={error} />}
       {task && <Space wrap><Tag color="green">已采用结论</Tag><span className="bk-muted">采用于 {new Date(adoptedAt).toLocaleString()}</span></Space>}
-      {latest && latest.taskId !== task?.taskId && <Alert type="info" showIcon message={latest.state === "READY" ? "有新的分析结论待采用" : "另有分析任务；已采用背景保持不变"} action={<Button onClick={() => navigate(backgroundAnalysisPath(search))}>查看分析</Button>} />}
+      {latest && latest.taskId !== task?.taskId && <Alert type="info" showIcon message={latest.state === "READY" ? "有新的分析结论待采用" : "另有分析任务；已采用背景保持不变"} action={<Button onClick={() => navigate(backgroundTasksPath(search, latest.taskId))}>查看分析任务</Button>} />}
 
       {loading ? <Spin /> : report ? <>
         <p className="bk-muted">归纳于 {new Date(task!.updatedAt).toLocaleString()} · {task!.model}</p>
         <h3>仓库概览</h3><p className="bk-summary">{report.summary}</p>
         <Collapse items={[{ key: "roles", label: module ? "当前模块职责" : `模块职责 · ${report.modules.length}`, children: report.modules.filter(m => !module || m.modulePath === module).map(m => <p key={m.modulePath}><strong>{m.modulePath || "根模块"}</strong><br />{m.role}</p>) }]} />
         <h3>{module ? "当前模块相关规则" : "入口与业务规则"} <span className="bk-muted">{rules.length}</span></h3>
-        {rules.length ? <Collapse items={ruleItems(rules)} /> : <p className="bk-muted">尚无明确归属于此模块的规则，可前往「背景分析」补充分析目标。</p>}
+        {rules.length ? <Collapse items={ruleItems(rules)} /> : <p className="bk-muted">尚无明确归属于此模块的规则，可<Link to={backgroundAnalysisPath(search)}>交给 Agent 补充分析</Link>。</p>}
         {!!others.length && <Collapse className="bk-cross-module" items={[{ key: "cross", label: `仓库其他模块规则 · ${others.length}（含网关等入口背景）`, children: <><p className="bk-muted">用于关联跨模块上下文，具体适用关系仍需核对证据。</p><Collapse items={ruleItems(others)} /></> }]} />}
         {!!report.questions.length && <Collapse items={[{ key: "questions", label: `待确认信息 · ${report.questions.length}`, children: <ul>{report.questions.map((q, i) => <li key={i}>{q}</li>)}</ul> }]} />}
         {!!task!.warnings.length && <Collapse items={[{ key: "coverage", label: "分析覆盖边界", children: <ul>{task!.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul> }]} />}
-      </> : <Empty description={"此版本尚无已采用的背景，请在背景分析或任务历史中选择已完成的结论并采用。"} />}
+      </> : <Empty description={"此版本尚无已采用的背景，请在任务历史中选择已完成的结论并采用，或交给 Agent 发起分析。"} />}
 
     </main>;
 }

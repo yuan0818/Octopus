@@ -1,0 +1,11 @@
+.has-detail-page > :not(.detail-page-host) { display: none !important; }
+.has-detail-page > .detail-page-host:not(:last-child) { display: none; }
+.has-detail-page { display: block !important; overflow: auto !important; }
+.detail-page { width: 100%; min-width: 0; min-height: calc(100dvh - 150px); }
+.detail-page-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; padding: 0 0 24px; border-bottom: 1px solid #e5e7eb; }
+.detail-page-heading h1 { margin: 0; font-size: 26px; overflow-wrap: anywhere; }
+.detail-page-extra { margin-left: auto; }
+.detail-page-body { min-width: 0; padding-top: 24px; }
+.detail-page-footer { position: sticky; bottom: 0; background: #fff; padding: 16px; border-top: 1px solid #e5e7eb; z-index: 5; }
+.detail-page pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.aw-work.has-detail-page { padding: 24px; }

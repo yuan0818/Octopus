@@ -123,12 +123,15 @@ export const reviewApi = {
   getSessions(projectId: string, anchorClass?: string, anchorMethod?: string): Promise<any[]> {
     return unwrap(http.get('/memory/sessions', { params: { projectId, anchorClass, anchorMethod } }));
   },
-  getSessionsPaged(projectId: string, params?: { status?: string; anchorClass?: string; page?: number; size?: number; commitId?: string | null }): Promise<any> {
+  getSessionsPaged(projectId: string | undefined, params?: { status?: string; anchorClass?: string; page?: number; size?: number; commitId?: string | null }): Promise<any> {
     const { commitId, ...rest } = params || {};
     return unwrap(http.get('/memory/sessions/page', { params: { projectId, ...rest, ...(commitId ? { commitId } : {}) } }));
   },
   getSessionDetail(sessionId: string): Promise<any> {
     return unwrap(http.get(`/memory/sessions/${sessionId}`));
+  },
+  decideFinding(sessionId: string, findingId: number, decision: 'PENDING' | 'ACCEPTED' | 'REJECTED', reason: string, expectedVersion: number): Promise<import('../pages/Review/reviewModel').ReviewFinding> {
+    return unwrap(http.put(`/memory/sessions/${encodeURIComponent(sessionId)}/findings/${findingId}/decision`, { decision, reason, expectedVersion }));
   },
   getSessionFindings(sessionId: string): Promise<any[]> {
     return unwrap(http.get(`/memory/sessions/${sessionId}/findings`));

@@ -15,6 +15,15 @@ public class ReviewRequest {
     @NotBlank
     private String methodName;
 
+    @jakarta.validation.constraints.Pattern(regexp="[a-zA-Z0-9_-]{1,100}")
+    private String requestId;
+    @jakarta.validation.constraints.Size(max=100000)
+    private String reviewFocus;
+    public String getRequestId() { return requestId; }
+    public void setRequestId(String value) { requestId=value; }
+    public String getReviewFocus() { return reviewFocus; }
+    public void setReviewFocus(String value) { reviewFocus=value; }
+
     private String strategy = "BFS";
 
     private List<RequirementItem> requirements;

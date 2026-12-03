@@ -23,6 +23,7 @@ spring:
 
 scenario:
   testing:
+    # 本地无登录部署需显式设置审阅者；有认证时优先记录 Principal，不接受前端指定身份。
     reviewer: ${BUSINESS_REVIEWER:}
     artifact-dir: ${TEST_ARTIFACT_DIR:data/business-tests}
     query-url: ${QUERY_SERVICE_URL:http://localhost:8080}
@@ -32,6 +33,11 @@ scenario:
       callback-allowed-prefixes: ${QUERY_SERVICE_URL:http://localhost:8080}   # 回调地址白名单（逗号分隔）
       callback-token: ${OCTOPUS_REGRESSION_CALLBACK_TOKEN:}
     review-url: ${REVIEW_AGENT_URL:http://localhost:8083}
+    evidence:                                       # 执行证据采集：先脱敏再截断；超出类型或预算只保留大小与 sha256
+      max-body-bytes: ${EVIDENCE_MAX_BODY_BYTES:262144}        # 单个请求/响应体（及单个检查值）上限，1 KiB–16 MiB
+      max-run-bytes: ${EVIDENCE_MAX_RUN_BYTES:16777216}        # 单次运行证据总量上限，介于单体上限与 256 MiB 之间
+      capture-types: ${EVIDENCE_CAPTURE_TYPES:application/json,+json,application/xml,+xml,text/,application/x-www-form-urlencoded}   # 精确类型、+后缀或以 / 结尾的前缀
+      triage-context-chars: ${TRIAGE_CONTEXT_CHARS:200000}    # 失败诊断发给模型的上下文上限，20000–230000
     run-lease:                                      # Phase 2.2：运行心跳与遗留运行回收（多实例安全）
       heartbeat-seconds: 15
       lease-seconds: 120

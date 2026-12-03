@@ -57,15 +57,44 @@ public final class PlanGuard {
      * 逐条校验预期来源。引用不存在或不能支撑期望值时改记为 MISSING（不丢弃意图），并在 note 中说明原因。
      */
     public static List<Expectation> checkSources(TestIntent intent, Flow flow, Map<String, Operation> operations, Rejection rejection) {
+        return checkSources(intent,flow,operations,rejection,List.of());
+    }
+    public static List<Expectation> checkSources(TestIntent intent, Flow flow, Map<String, Operation> operations, Rejection rejection,
+            List<io.yuan.octopus.scenario.testing.RepositoryCatalogClient.SourceEvidence> sources) {
         Map<String, FlowNode> calls = new HashMap<>();
         flow.nodes().forEach(n -> calls.put(n.id(), n));
         List<Expectation> result = new ArrayList<>();
         for (var e : intent.expectations()) {
             if (e.sourceType() == SourceType.MISSING) { result.add(e); continue; }
-            String problem = problem(e, calls.get(e.callId()), operations, flow, rejection);
+            String problem = expectedTypeProblem(e, intent, calls.get(e.callId()), operations);
+            if (problem == null) problem = e.sourceType()==SourceType.CODE?codeProblem(e,calls.get(e.callId()),operations,sources):problem(e, calls.get(e.callId()), operations, flow, rejection);
             result.add(problem == null ? e : e.withMissing(problem));
         }
         return result;
+    }
+    // Source citations do not excuse a type mismatch with the declared response.
+    private static String expectedTypeProblem(Expectation e, TestIntent intent, FlowNode call, Map<String,Operation> operations) {
+        if (call == null || e.assertion() == null || !"JSON_EQUALS".equals(e.assertion().kind())) return null;
+        var operation = operations.get(call.operationRef());
+        if (operation == null || operation.responseSchema() == null) return null;
+        var status = intent.expectations().stream()
+                .filter(x -> Objects.equals(x.callId(),e.callId()) && "STATUS_EQUALS".equals(x.assertion().kind()))
+                .map(x -> x.assertion().expected()).filter(Number.class::isInstance).map(Number.class::cast).findFirst();
+        if (status.isEmpty()) return null;
+        var field = at(operation.responseSchema().get(String.valueOf(status.get().intValue())), e.assertion().path());
+        if (field instanceof Map<?,?> schema && schema.get("type") instanceof String type
+                && Set.of("string","boolean","integer","number","object","array").contains(type)
+                && !io.yuan.octopus.scenario.testing.IrValidator.matches(e.assertion().expected(),type))
+            return "预期值类型与回应契约不符：" + e.assertion().path() + " 应为 " + type;
+        return null;
+    }
+    private static String codeProblem(Expectation e,FlowNode call,Map<String,Operation> operations,List<io.yuan.octopus.scenario.testing.RepositoryCatalogClient.SourceEvidence> sources) {
+        if(call==null || e.sourceRef()==null || !e.sourceRef().startsWith("source/"))return "缺少源码引用";
+        var commits=operations.get(call.operationRef()).implementations().stream().map(Implementation::commitId).toList();
+        var ids=e.sourceRef().substring(7).split(",",-1);
+        if(ids.length==0 || ids.length>20)return "源码引用数量无效";
+        for(String id:ids)if(sources.stream().noneMatch(s->s.id().equals(id) && commits.contains(s.commitId())))return "源码引用不存在或不属于当前接口版本";
+        return null;
     }
 
     static String problem(Expectation e, FlowNode call, Map<String, Operation> operations, Flow flow, Rejection rejection) {

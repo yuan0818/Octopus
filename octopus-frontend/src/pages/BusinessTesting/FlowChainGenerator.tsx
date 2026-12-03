@@ -1,7 +1,8 @@
+import DetailPage from "../../components/DetailPage";
 import { environmentLabel, environmentOptions } from "./environmentModel";
 import { RepositoryKnowledge } from "./RepositoryAnalysisPanel";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Checkbox, Collapse, Drawer, Input, Progress, Select, Space, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Checkbox, Collapse, Input, Progress, Select, Space, Spin, Tag, Typography } from "antd";
 import { CheckCircleOutlined, CloseCircleOutlined, ClockCircleOutlined, LoadingOutlined, PauseCircleOutlined, ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { projectContextApi as api, type ChainState, type ChainNodeState, type FlowChain } from "../../api/projectContext";
 import { queryApi } from "../../api/query";
@@ -88,7 +89,7 @@ export default function FlowChainGenerator({ open, flow, operations, initialTask
   const changes = task ? fillChanges(task.original, task.candidate) : [];
   const focusedChanges = changes.find(n => n.id === focused?.nodeId)?.changes || [];
   const totalChanges = changes.reduce((sum, n) => sum + n.changes.length, 0);
-  return <Drawer title={onOpenFlow ? "补全任务详情" : "AI 补全整个链路"} width={1080} open={open} onClose={onClose} closable={!busy} maskClosable={!busy} keyboard={!busy}
+  return <DetailPage title={onOpenFlow ? "补全任务详情" : "AI 补全整个链路"} width={1080} open={open} onClose={onClose} closable={!busy} maskClosable={!busy} keyboard={!busy}
     footer={<div className="bt-dialog-actions">
       <Button disabled={busy} onClick={onClose}>{onOpenFlow ? "返回任务列表" : task && running(task.state) ? "后台继续，返回编排" : "返回编排"}</Button>
       <Space wrap>
@@ -165,5 +166,5 @@ export default function FlowChainGenerator({ open, flow, operations, initialTask
       </li>)}</ol> }]} />
       <p className="bt-muted">检查点与预置参考值已加密保存。页面刷新后可从侧栏“AI 补全任务”找回；执行器失联后约 45–50 秒转为可恢复暂停，已完成节点保留。</p>
     </>}
-  </Drawer>;
+  </DetailPage>;
 }

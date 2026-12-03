@@ -5,6 +5,7 @@ import { ApiOutlined } from '@ant-design/icons';
 import { queryApi } from '../../api/query';
 import { useBranchCommit } from '../../components/branchCommitState';
 import BranchCommitInlineSelector from '../../components/BranchCommitInlineSelector';
+import './query.css';
 import type { EntryPointInfo, ProjectInfo } from '../../types';
 
 const { Text } = Typography;
@@ -118,17 +119,17 @@ export default function EndpointsPage() {
             <ApiOutlined />
             <Text strong>选择项目（API 优先展示入口）</Text>
           </Space>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-            <Select
+          <div className="query-scope-grid">
+            <div className="query-field"><span>项目</span><Select
               showSearch
-              style={{ flex: 1, minWidth: 280, maxWidth: 480 }}
+              aria-label="查询项目"
               placeholder="请选择要查看入口的项目（仅显示已分析项目）"
               loading={loadingProjects}
               onChange={handleProjectChange}
               optionFilterProp="label"
               options={projectOptions(projects)}
-            />
-            <BranchCommitInlineSelector
+            /></div>
+            <BranchCommitInlineSelector stretch showLabels
               projectId={selectedProjectId}
               branch={branch}
               commitId={commitId}

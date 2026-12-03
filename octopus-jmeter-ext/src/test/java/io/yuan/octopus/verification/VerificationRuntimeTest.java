@@ -4,6 +4,9 @@ import static io.yuan.octopus.verification.VerificationPlan.*;
 import static io.yuan.octopus.verification.VerificationRules.*;
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.apache.kafka.clients.consumer.*;
 import org.apache.kafka.common.*;
 import java.sql.DriverManager;
@@ -17,6 +20,41 @@ class VerificationRuntimeTest {
         return new VerificationPlan("SQL", source, "本次订单已支付", new Sql(table, List.of("status"), false,
                 List.of(new Filter("id", "EQ", ref("order.id")))), null, null,
                 new Expectation("$.rows[0].status", "EQ", lit("PAID")), 1000);
+    }
+    static VerificationPlan sqlCountPlan(boolean count, String path) {
+        return new VerificationPlan("SQL", source, "本次订单恰好匹配一条", new Sql("orders", List.of("status"), count,
+                List.of(new Filter("id", "EQ", ref("order.id")))), null, null,
+                new Expectation(path, "EQ", lit(1)), 1000);
+    }
+    @ParameterizedTest
+    @ValueSource(strings = {"$.rowCount", "$.rows[0]", "$.rows[0].status"})
+    void countQueriesRequireTheAggregateValue(String path) {
+        var p = sqlCountPlan(true, path);
+        var error = assertThrows(IllegalArgumentException.class, () -> validate(p));
+        assertTrue(error.getMessage().contains("$.rows[0].count"));
+        // Serialized plans are validated again in the JMeter runtime, including older saved plans.
+        assertThrows(IllegalArgumentException.class, () -> VerificationRuntime.plan(new com.google.gson.Gson().toJson(p)));
+    }
+    @ParameterizedTest
+    @CsvSource({"mysql, 0", "mysql, 1", "mysql, 2", "postgresql, 0", "postgresql, 1", "postgresql, 2"})
+    void countAssertionsUseMatchingRecordsWhileRowCountRemainsResultRows(String kind, int matchingRows) throws Exception {
+        try (var c = DriverManager.getConnection("jdbc:h2:mem:count;DATABASE_TO_LOWER=TRUE")) {
+            c.createStatement().execute("CREATE TABLE orders(id VARCHAR, status VARCHAR)");
+            c.createStatement().execute("INSERT INTO orders VALUES('other','PAID')");
+            for (int i = 0; i < matchingRows; i++) c.createStatement().execute("INSERT INTO orders VALUES('one','PAID')");
+            var context = Map.of("order.id", "one");
+            var countPlan = sqlCountPlan(true, "$.rows[0].count");
+            validate(countPlan);
+            Object counted = VerificationRuntime.query(c, countPlan, kind, context);
+            assertEquals(Map.of("rows", List.of(Map.of("count", (long) matchingRows)), "rowCount", 1), counted);
+            assertEquals(matchingRows == 1, matches(countPlan.expect(), counted, Map.of()));
+
+            var rowsPlan = sqlCountPlan(false, "$.rowCount");
+            validate(rowsPlan);
+            Object rows = VerificationRuntime.query(c, rowsPlan, kind, context);
+            assertTrue(matches(new Expectation("$.rowCount", "EQ", lit(matchingRows)), rows, Map.of()));
+            assertEquals(matchingRows == 1, matches(rowsPlan.expect(), rows, Map.of()));
+        }
     }
     @Test void onlyClosedReadQueriesAndScalarBindingsAreAccepted() {
         validate(sqlPlan("orders"));

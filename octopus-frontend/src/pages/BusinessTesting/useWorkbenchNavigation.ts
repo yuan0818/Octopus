@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { resolveTestingView } from "./consoleModel";
 import { businessTestingPages, businessTestingPath, businessTestingSearch, type BusinessTestingArea } from "./navigationModel";
 
 export default function useWorkbenchNavigation() {
@@ -12,7 +13,7 @@ export default function useWorkbenchNavigation() {
     pendingSearch.current = location.search;
     setQuerySearch(location.search);
   }, [location.key, location.search]);
-  const page = businessTestingPages.find(p => p.key === routeArea);
+  const page = businessTestingPages.find(p => p.key === resolveTestingView(routeArea, location.search));
   const updateQuery = useCallback((update: (params: URLSearchParams) => void) => {
     const next = new URLSearchParams(pendingSearch.current);
     update(next);

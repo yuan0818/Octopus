@@ -14,9 +14,7 @@ import java.time.LocalDateTime;
  * {@code line_start} / {@code line_end} 在 PSI 分析时写入，用于按行号提取方法体。
  */
 @Entity
-@Table(name = "method_info", indexes = {
-    @Index(name = "idx_method_signature", columnList = "method_signature")
-})
+@Table(name = "method_info")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -40,7 +38,10 @@ public class MethodInfo {
     @Column(name = "is_head")
     private Boolean isHead;
 
-    @Column(name = "method_signature", length = 750)
+    // Full signatures can exceed 750 characters (for example DI constructors).
+    // The MySQL prefix index is managed by widen_method_signature.sql, because
+    // JPA @Index cannot express a prefix length for a TEXT column.
+    @Column(name = "method_signature", columnDefinition = "TEXT")
     private String methodSignature;
 
     @Column(name = "method_name", length = 200)

@@ -1,7 +1,8 @@
+import DetailPage from "../../components/DetailPage";
 import { environmentOptions } from "./environmentModel";
 import { RepositoryKnowledge } from "./RepositoryAnalysisPanel";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Checkbox, Collapse, Drawer, Input, Select, Space, Tag, Timeline } from "antd";
+import { Alert, Button, Checkbox, Collapse, Input, Select, Space, Tag, Timeline } from "antd";
 import { LockOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { projectContextApi as api, type StepSuggestion, type PreparedStep, type StepMemoryView } from "../../api/projectContext";
 import { queryApi } from "../../api/query";
@@ -115,7 +116,7 @@ export default function FlowGenerator({ open, flow, operations, initialEnvironme
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
   };
-  return <Drawer open={open} onClose={onClose} closable={!busy} maskClosable={!busy} keyboard={!busy} width={840}
+  return <DetailPage open={open} onClose={onClose} closable={!busy} maskClosable={!busy} keyboard={!busy} width={840}
     title="逐步 AI 补全" footer={<div className="bt-dialog-actions">
       <Button disabled={busy} onClick={onClose}>返回编排</Button>
       {result ? <Button type="primary" loading={busy} onClick={() => void apply()}>{activeIndex < ordered.length - 1 ? "应用并继续下一步" : "应用并保存步骤记忆"}</Button>
@@ -220,7 +221,7 @@ export default function FlowGenerator({ open, flow, operations, initialEnvironme
       {[{ title: "需要确认的假设", values: result.assumptions }, { title: "待补充信息", values: result.questions }, { title: "契约与背景缺口", values: result.warnings }]
         .filter(group => group.values.length).map(group => <div key={group.title}><h3>{group.title}</h3><ul>{group.values.map((value, i) => <li key={i}>{value}</li>)}</ul></div>)}
     </section>}
-  </Drawer>;
+  </DetailPage>;
 }
 
 function MemoryCard({ value, label }: { value: StepMemoryView; label?: string }) {

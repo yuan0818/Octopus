@@ -1,6 +1,7 @@
+import DetailPage from "../../components/DetailPage";
 import RepositoryVersionPicker from "./RepositoryVersionPicker";
 import { useEffect, useState } from "react";
-import { Alert, Button, Drawer, Input, InputNumber, Select, Switch, Tabs, Tag, Upload } from "antd";
+import { Alert, Button, Input, InputNumber, Select, Switch, Tabs, Tag, Upload } from "antd";
 import { CloudUploadOutlined, DeleteOutlined, PlusOutlined, UploadOutlined } from "@ant-design/icons";
 import { businessTesting as api, type Operation, type Port } from "../../api/businessTesting";
 import { Field } from "./FormControls";
@@ -167,7 +168,7 @@ export default function ImportPanel({
     }
   };
   return (
-    <Drawer
+    <DetailPage
       open={open}
       onClose={onClose}
       width={680}
@@ -422,6 +423,6 @@ export default function ImportPanel({
           style={{ marginTop: 16 }}
         />
       )}
-    </Drawer>
+    </DetailPage>
   );
 }

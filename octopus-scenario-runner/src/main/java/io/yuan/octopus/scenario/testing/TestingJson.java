@@ -20,7 +20,7 @@ public final class TestingJson {
         @Override public <T> TypeAdapter<T> create(Gson gson, com.google.gson.reflect.TypeToken<T> type) {
             if(!java.util.Set.of(TestingModel.FlowNode.class, TestingModel.Step.class, TestingModel.Flow.class,
                     TestingModel.TestPoint.class, TestingModel.TestIR.class, TestingModel.Poll.class, TestingModel.CaseGeneration.class,
-                    TestingModel.ExpectationSource.class).contains(type.getRawType())) return null;
+                    TestingModel.ExpectationSource.class, AgentWorkspaceModel.Context.class).contains(type.getRawType())) return null;
             var delegate=gson.getDelegateAdapter(this,type);
             var treeAdapter=gson.getAdapter(JsonElement.class);
             return new TypeAdapter<T>() {
@@ -29,7 +29,7 @@ public final class TestingJson {
                     if(tree.isJsonObject()) {
                         var object = tree.getAsJsonObject();
                         for (String field : java.util.List.of("preparation", "poll", "steps", "executionSteps", "endAtStepRef", "cleanup", "suppressedOutputCalls", "generatedFrom", "authorizationRef",
-                                "taskId", "intentId", "round", "expectationSources", "observationIds", "flags", "observationId"))
+                                "taskId", "intentId", "round", "expectationSources", "observationIds", "flags", "observationId", "category", "caseKey", "preconditionNotes", "reviewTarget"))
                             if(object.has(field) && object.get(field).isJsonNull()) object.remove(field);
                     }
                     treeAdapter.write(out,tree);

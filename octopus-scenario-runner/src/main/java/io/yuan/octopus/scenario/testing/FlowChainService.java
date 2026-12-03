@@ -18,7 +18,9 @@ import java.util.function.Consumer;
 public class FlowChainService {
     public enum State { QUEUED, RUNNING, PAUSE_REQUESTED, PAUSED, FAILED, READY, ACCEPTING, ACCEPTED, CANCELLED }
     public enum NodeState { WAITING, PREPARING, GENERATING, COMPLETED, FAILED, INTERRUPTED }
-    public record Request(String requestId, Flow flow, String environment, String goal, String model, Map<String,Object> contextValues) {}
+    public record Request(String requestId, Flow flow, String environment, String goal, String model, Map<String,Object> contextValues, AgentEvidenceService.Reference evidence) {
+        public Request(String requestId,Flow flow,String environment,String goal,String model,Map<String,Object> contextValues) {this(requestId,flow,environment,goal,model,contextValues,null);}
+    }
     public record Confirm(String originalHash, String resultHash) {}
     public record Retry(String nodeId) {}
     public record Context(int sourceCount, List<StepMemoryService.Evidence> sources, List<Map<String,Object>> background, List<String> upstreamNodeIds) {}
@@ -45,7 +47,7 @@ public class FlowChainService {
         Map<String,Object> values; Flow candidate; long revision, leaseUntil; String owner;
         State state = State.QUEUED; String error, updatedAt = createdAt; FlowFailure.Detail failure;
         Run(Request request) {
-            this.request=new Request(request.requestId(),request.flow(),request.environment(),request.goal(),request.model(),Map.of()); requestHash=hash(request); values=request.contextValues(); candidate=request.flow();
+            this.request=new Request(request.requestId(),request.flow(),request.environment(),request.goal(),request.model(),Map.of(),request.evidence()); requestHash=hash(request); values=request.contextValues(); candidate=request.flow();
             nodes=ordered(candidate).stream().map(Node::new).toList(); event(null,"QUEUED","任务已保存，等待开始",null);
         }
         void event(String nodeId,String status,String message,FlowFailure.Detail detail) {
@@ -170,7 +172,7 @@ public class FlowChainService {
                 });
                 if(!owned(run,token))return;
                 var node=run.nodes.stream().filter(n -> n.state==NodeState.PREPARING).findFirst().orElseThrow();nodeId=node.id;stage="PREPARING";
-                var prepared=steps.prepare(new StepSuggestionService.Prepare(run.candidate,node.id,run.request.environment()));
+                var prepared=steps.prepare(new StepSuggestionService.Prepare(run.candidate,node.id,run.request.environment(),run.request.evidence()));
                 run=store.update(id,r -> {
                     if(!owned(r,token))return;var n=node(r,node.id);
                     n.context=new Context(prepared.sources().size(),prepared.sources().stream().map(s -> new StepMemoryService.Evidence(s.id(),s.projectId(),s.commitId(),s.filePath(),s.lineStart(),s.lineEnd(),s.kind())).toList(),prepared.background(),prepared.upstreamNodeIds());
@@ -180,7 +182,7 @@ public class FlowChainService {
                 var focus=prepared.flow().nodes().stream().filter(n -> n.id().equals(node.id)).findFirst().orElseThrow();
                 var operation=prepared.operations().stream().filter(o -> o.ref().equals(focus.operationRef())).findFirst().orElseThrow();
                 var editable=operation.inputs().keySet().stream().filter(key -> !focus.inputs().containsKey(key)).toList();
-                var result=steps.suggest(new StepSuggestionService.Request(prepared.flow(),node.id,run.request.environment(),run.request.goal(),run.request.model(),run.values,editable),run.memoryIds());
+                var result=steps.suggest(new StepSuggestionService.Request(prepared.flow(),node.id,run.request.environment(),run.request.goal(),run.request.model(),run.values,editable,run.request.evidence()),run.memoryIds());
                 stage="CHECKPOINT";
                 run=store.update(id,r -> {
                     if(!owned(r,token))return;var n=node(r,node.id);

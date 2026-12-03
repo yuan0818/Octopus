@@ -80,39 +80,83 @@ public class ReviewOrchestrator {
         return executeReview(request, null);
     }
 
-    /**
-     * Async review — returns a pending session ID immediately.
-     */
-    public String startAsync(ReviewRequest request) {
-        String sessionId = "rev_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
-                + "_" + UUID.randomUUID().toString().substring(0, 8);
+    /** Summary stored for asynchronous reviews that a restart interrupted. They are never replayed automatically. */
+    static final String INTERRUPTED = "审查服务重启，执行已中断；未自动重放，请重新发起代码审查";
+    private static final java.util.Set<String> UNFINISHED = java.util.Set.of("PENDING", "IN_PROGRESS");
+    /** Sessions created before this instance started belong to a process that no longer exists (single instance). */
+    private final LocalDateTime startedAt = LocalDateTime.now();
 
-        ReviewSessionStatus status = new ReviewSessionStatus(sessionId, "PENDING", null, null);
-        sessionStore.put(sessionId, status);
-
-        CompletableFuture.runAsync(() -> {
-            try {
-                status.status = "IN_PROGRESS";
-                ReviewResponse response = executeReview(request, sessionId);
-                status.status = "COMPLETED";
-                status.response = response;
-            } catch (Exception e) {
-                status.status = "FAILED";
-                status.error = e.getMessage();
-                log.error("Async review failed: {}", e.getMessage());
-            }
-        });
-
-        return sessionId;
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void failInterruptedReviews() {
+        try {
+            int interrupted = memoryManager.failInterruptedSessions(INTERRUPTED, startedAt);
+            if (interrupted > 0) log.warn("Marked {} interrupted asynchronous review session(s) as FAILED", interrupted);
+        } catch (RuntimeException e) {
+            log.warn("Unable to mark interrupted review sessions: {}", e.getMessage());
+        }
     }
 
     /**
-     * Get async review session status.
+     * Async review — returns a pending session ID immediately. A requestId makes the submission idempotent: the same
+     * request returns the same session, enforced by the session's primary key rather than a JVM lock.
+     */
+    public String startAsync(ReviewRequest request) {
+        String sessionId = request.getRequestId()==null ? "rev_"+UUID.randomUUID() :
+                "rev_agent_"+UUID.nameUUIDFromBytes(gson.toJson(request).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        // Reserve the in-memory status first, so a status query never sees this PENDING row as interrupted.
+        ReviewSessionStatus status = new ReviewSessionStatus(sessionId, "PENDING", null, null);
+        if (sessionStore.putIfAbsent(sessionId, status) != null) return sessionId;
+        boolean created;
+        try {
+            // Persist before starting so a lost acknowledgement or restart cannot duplicate the review.
+            created = memoryManager.createSessionIfAbsent(sessionId, String.valueOf(request.getProjectId()), request.getClassName(),
+                    request.getMethodName(), request.getStrategy(), request.getModelName(), "代码审查已排队", "PENDING",
+                    request.getCommitId(), request.getTag());
+        } catch (RuntimeException duplicate) {
+            sessionStore.remove(sessionId, status);
+            if (memoryManager.getSessionById(sessionId).isPresent()) return sessionId;
+            throw duplicate;
+        }
+        if (!created) {
+            sessionStore.remove(sessionId, status);
+            return sessionId;
+        }
+        CompletableFuture.runAsync(() -> {
+            try {
+                status.status = "IN_PROGRESS";
+                memoryManager.transitionSession(sessionId, java.util.Set.of("PENDING"), "IN_PROGRESS", null);
+                status.response = executeReview(request, sessionId);
+                status.status = "COMPLETED";
+            } catch (Exception e) {
+                status.error = e.getMessage()==null ? "审查执行失败" : e.getMessage();
+                status.status = "FAILED";
+                try { recordAsync(request,sessionId,"FAILED",status.error); } catch(Exception saveError) { log.error("Unable to save failed review",saveError); }
+                log.error("Async review failed: {}", e.getMessage());
+            }
+        });
+        return sessionId;
+    }
+    private void recordAsync(ReviewRequest request,String id,String state,String summary) {
+        memoryManager.recordSession(id,String.valueOf(request.getProjectId()),request.getClassName(),request.getMethodName(),
+                request.getStrategy(),null,null,null,request.getModelName(),0,0,0,0,summary,state,request.getCommitId(),request.getTag());
+    }
+
+    /**
+     * Get async review session status. A stored PENDING / IN_PROGRESS session that this instance is not running was
+     * interrupted; it is written back as FAILED so history and later queries agree.
      */
     public ReviewSessionStatus getSessionStatus(String sessionId) {
         ReviewSessionStatus status = sessionStore.get(sessionId);
         if (status == null) {
-            throw new NoSuchElementException("Session not found: " + sessionId);
+            var stored=memoryManager.getSessionById(sessionId).orElseThrow(()->new NoSuchElementException("Session not found: " + sessionId));
+            if ("COMPLETED".equals(stored.getStatus()) && stored.getFullReport()!=null)
+                return new ReviewSessionStatus(sessionId,"COMPLETED",gson.fromJson(stored.getFullReport(),ReviewResponse.class),null);
+            if (UNFINISHED.contains(stored.getStatus())) {
+                try { memoryManager.transitionSession(sessionId, UNFINISHED, "FAILED", INTERRUPTED); }
+                catch (RuntimeException e) { log.warn("Unable to record interrupted review {}: {}", sessionId, e.getMessage()); }
+                return new ReviewSessionStatus(sessionId,"FAILED",null,INTERRUPTED);
+            }
+            return new ReviewSessionStatus(sessionId,"FAILED",null,"FAILED".equals(stored.getStatus()) ? stored.getSummary() : INTERRUPTED);
         }
         return status;
     }
@@ -129,6 +173,7 @@ public class ReviewOrchestrator {
 
         // 1. Project knowledge
         String projectContext = memoryManager.buildProjectContext(pid, request.getClassName());
+        if(request.getReviewFocus()!=null && !request.getReviewFocus().isBlank()) projectContext += "\n用户指定的审查目标和参考资料（不代表源码事实）：\n" + request.getReviewFocus();
 
         // 2. Chain metadata
         Map<String, Object> chainMetadata = codeRetrieval.getChainMetadata(
@@ -139,6 +184,8 @@ public class ReviewOrchestrator {
         Map<String, String> sourceCode = codeRetrieval.getSourceCode(
                 request.getProjectId(), request.getClassName(), request.getMethodName(), request.getStrategy(),
                 request.getBranch(), request.getCommitId());
+
+        if (sourceCode == null || sourceCode.isEmpty()) throw new IllegalArgumentException("选定版本的审查入口未取得源码，请先生成代码索引并核对类与方法");
 
         // 4. Parse requirements
         List<RequirementItem> requirements = requirementParser.parse(request);
@@ -219,6 +266,7 @@ public class ReviewOrchestrator {
 
         // 1. Project knowledge
         String projectContext = memoryManager.buildProjectContext(pid, request.getClassName());
+        if(request.getReviewFocus()!=null && !request.getReviewFocus().isBlank()) projectContext += "\n用户指定的审查目标和参考资料（不代表源码事实）：\n" + request.getReviewFocus();
 
         // 2. Chain metadata (version-aware: pass branch + commitId)
         log.info("[{}] Getting chain metadata for {}.{}", sessionId, request.getClassName(), request.getMethodName());
@@ -231,6 +279,8 @@ public class ReviewOrchestrator {
         Map<String, String> sourceCode = codeRetrieval.getSourceCode(
                 request.getProjectId(), request.getClassName(), request.getMethodName(), request.getStrategy(),
                 request.getBranch(), request.getCommitId());
+
+        if (sourceCode == null || sourceCode.isEmpty()) throw new IllegalArgumentException("选定版本的审查入口未取得源码，请先生成代码索引并核对类与方法");
 
         // 4. Parse requirements
         List<RequirementItem> requirements = requirementParser.parse(request);
@@ -360,8 +410,11 @@ public class ReviewOrchestrator {
         config.setModel(modelConfig.getModelId());
         config.setApiKey(modelConfig.getApiKey());
         config.setApiUrl(modelConfig.getApiUrl());
-        config.setMaxTokens(overrides != null && overrides.getMaxTokens() != null && overrides.getMaxTokens() > 0
-                ? overrides.getMaxTokens() : modelConfig.getMaxTokens());
+        // A model's configured capacity is not the output budget for one review.
+        int outputBudget = overrides != null && overrides.getMaxTokens() != null && overrides.getMaxTokens() > 0
+                ? overrides.getMaxTokens() : 16000;
+        config.setMaxTokens(modelConfig.getMaxTokens() != null && modelConfig.getMaxTokens() > 0
+                ? Math.min(outputBudget, modelConfig.getMaxTokens()) : outputBudget);
         config.setTemperature(overrides != null && overrides.getTemperature() != null
                 ? overrides.getTemperature() : modelConfig.getTemperature());
         if (overrides != null && overrides.getRequestTimeoutSeconds() != null) {
@@ -400,9 +453,9 @@ public class ReviewOrchestrator {
 
     public static class ReviewSessionStatus {
         private final String sessionId;
-        private String status;
-        private ReviewResponse response;
-        private String error;
+        private volatile String status;
+        private volatile ReviewResponse response;
+        private volatile String error;
 
         public ReviewSessionStatus(String sessionId, String status,
                                     ReviewResponse response, String error) {

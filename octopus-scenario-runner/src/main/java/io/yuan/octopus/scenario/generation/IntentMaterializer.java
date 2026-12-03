@@ -22,7 +22,7 @@ public final class IntentMaterializer {
      */
     public static Materialized materialize(TestIntent intent, String flowHash, String basePointId, String taskId, int round, String model,
                                            Map<String, Map<String, Binding>> fills, Set<String> observed) {
-        List<String> issues = new ArrayList<>();
+        List<String> issues = new ArrayList<>(intent.issues());
         Map<String, Map<String, Binding>> overrides = new TreeMap<>();
         intent.dataPlan().forEach((call, inputs) -> overrides.put(call, new TreeMap<>(inputs)));
         if (fills != null) fills.forEach((call, inputs) -> overrides.computeIfAbsent(call, k -> new TreeMap<>()).putAll(inputs));
@@ -64,10 +64,19 @@ public final class IntentMaterializer {
         String id = "case_" + hash(List.of(intent.intentId(), fingerprint)).substring(0, 32);
         String sourceRule = intent.source() == Strategy.MODEL ? "LLM:" + (model == null || model.isBlank() ? "default" : model) : intent.sourceRule();
         var generation = new CaseGeneration(flowHash, sourceRule, fingerprint, basePointId, taskId, intent.intentId(), round,
-                sources.isEmpty() ? null : sources, null, null);
+                sources.isEmpty() ? null : sources, null, null,intent.category(),caseKey(intent,basePointId),intent.preconditionNotes());
         var point = new TestPoint(id, intent.title(), intent.targetCallIds(), frozen, frozenOverrides, intent.intentionallyViolatedRule(),
                 intent.endAtStepRef(), intent.suppressedOutputCalls(), generation);
         return new Materialized(point, fingerprint, issues);
+    }
+
+    /** Stable test condition identity: changing an oracle proposes a revision, not another case. */
+    public static String caseKey(TestIntent intent,String basePointId) {
+        var key=new LinkedHashMap<String,Object>();
+        key.put("base",basePointId);key.put("category",intent.category());key.put("targets",intent.targetCallIds().stream().sorted().toList());
+        key.put("variation",intent.variation());key.put("end",intent.endAtStepRef());key.put("rule",intent.intentionallyViolatedRule());
+        key.put("data",intent.dataPlan());key.put("slots",intent.slots());key.put("suppressed",intent.suppressedOutputCalls());
+        return io.yuan.octopus.scenario.testing.CaseLibraryPolicy.semanticHash(key);
     }
 
     /** 与 assert.groovy 探测证据一致的值规范化与摘要。 */

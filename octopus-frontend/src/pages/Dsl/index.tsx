@@ -117,7 +117,7 @@ function ScenarioView({ result }: { result: ScenarioResult }) {
  * DSL 工作台（I1）：编写 YAML 场景 → 实时 lint → 确定性转换预览（含来源）→ 保存为 Flow 草稿；
  * 也可以把已有有序流程导出为规范 DSL。转换不调用 LLM，也不会自动确认或执行。
  */
-export default function DslWorkbench() {
+export default function DslWorkbench({ embedded = false }: { embedded?: boolean }) {
   const { message } = App.useApp();
   const [source, setSource] = useState(SAMPLE);
   const [lint, setLint] = useState<LintResult | null>(null);
@@ -168,7 +168,7 @@ export default function DslWorkbench() {
 
   return (
     <Space direction="vertical" style={{ width: "100%" }} size="middle">
-      <Typography.Title level={4} style={{ margin: 0 }}>DSL 工作台</Typography.Title>
+      {!embedded && <Typography.Title level={4} style={{ margin: 0 }}>DSL 工作台</Typography.Title>}
       <Alert type="info" showIcon message="只声明调用的 API、依赖与验证；测试序列严格线性（不支持分支、循环、重试或并行）。"
         description="本版本以确定性规则转换：显式的值、引用、断言原样锁定；同名同类型依赖与唯一成功状态码由规则推导并标注来源；其余缺失项列为待补充，不会猜测。自然语言与数据层验证将在下一增量支持。轮询只允许用于在「JMeter 扩展与函数 → 轮询授权」中显式授权的 API。" />
       <Row gutter={16}>

@@ -35,18 +35,18 @@ export default function OrderedFlowSteps({ flow, onChange, onSelect, selected }:
       <ol>{migration?.executionOrder.map(id => <li key={id}>{flow.nodes.find(n => n.id === id)?.label}</li>)}</ol>
     </Modal>
   </div>;
-  return <div style={{padding:24,display:"grid",gap:16}} aria-label="有序业务步骤">
+  return <div className="bt-ordered-steps" aria-label="有序业务步骤">
     <p className="bt-muted">步骤按顺序执行；每步可串行或并行调用多个接口。并行调用最多同时执行 4 个，全部通过后进入下一步。</p>
-    {flow.steps.map((step,index) => <section className="bt-param" key={step.id}>
-      <Space wrap style={{marginBottom:12}}>
-        <Tag>{index+1}</Tag>
-        <Input aria-label={`步骤 ${index+1} 名称`} value={step.label} style={{width:260}} onChange={e => update(flow.steps!.map(s => s.id === step.id ? {...s,label:e.target.value} : s))} />
+    {flow.steps.map((step,index) => <section className="bt-ordered-step" key={step.id}>
+      <Space wrap className="bt-ordered-step-heading">
+        <Tag className="bt-step-number">{String(index+1).padStart(2,"0")}</Tag>
+        <Input aria-label={`步骤 ${index+1} 名称`} value={step.label} className="bt-step-name" onChange={e => update(flow.steps!.map(s => s.id === step.id ? {...s,label:e.target.value} : s))} />
         <Select aria-label={`步骤 ${index+1} 调用模式`} value={step.mode} options={[{value:"SERIAL",label:"串行调用"},{value:"PARALLEL",label:"并行调用"}]}
           onChange={mode => update(flow.steps!.map(s => s.id === step.id ? {...s,mode} : s))} />
         <Button aria-label={`上移步骤 ${index+1}`} icon={<ArrowUpOutlined />} disabled={index===0} onClick={() => moveStep(index,-1)} />
         <Button aria-label={`下移步骤 ${index+1}`} icon={<ArrowDownOutlined />} disabled={index===flow.steps!.length-1} onClick={() => moveStep(index,1)} />
       </Space>
-      {(step.assertions||[]).map(check=><Space key={check.id} style={{marginBottom:8}}>
+      {(step.assertions||[]).map(check=><Space wrap key={check.id} className="bt-step-comparison">
         <Select aria-label="比较左侧输出" placeholder="左侧输出" style={{width:220}} value={check.leftKey||undefined}
           options={[...Object.keys(flow.initialContext),...flow.steps!.slice(0,index+1).flatMap(s=>s.calls.flatMap(c=>c.outputs.map(o=>o.key)))].map(value=>({value,label:value}))}
           onChange={leftKey=>update(flow.steps!.map(s=>s.id===step.id?{...s,assertions:(s.assertions||[]).map(a=>a.id===check.id?{...a,leftKey}:a)}:s))} />
@@ -57,7 +57,7 @@ export default function OrderedFlowSteps({ flow, onChange, onSelect, selected }:
         <Button onClick={()=>update(flow.steps!.map(s=>s.id===step.id?{...s,assertions:(s.assertions||[]).filter(a=>a.id!==check.id)}:s))}>移除比较</Button>
       </Space>)}
       <Button size="small" onClick={()=>update(flow.steps!.map(s=>s.id===step.id?{...s,assertions:[...(s.assertions||[]),{id:uid("check"),leftKey:"",rightKey:""}]}:s))}>添加跨调用结果比较</Button>
-      {step.calls.map((call,callIndex) => <div key={call.id} style={{display:"flex",gap:12,margin:"8px 0",flexWrap:"wrap"}}>
+      {step.calls.map((call,callIndex) => <div key={call.id} className="bt-ordered-call">
         <Button type={selected===call.id?"primary":"default"} onClick={() => onSelect(call.id)}>{index+1}.{callIndex+1} {call.label}</Button>
         <Button aria-label={`上移调用 ${call.label}`} size="small" disabled={callIndex===0} onClick={() => {
           const calls=[...step.calls];[calls[callIndex-1],calls[callIndex]]=[calls[callIndex],calls[callIndex-1]];

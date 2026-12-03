@@ -7,6 +7,30 @@ import org.mockito.ArgumentCaptor;
 import java.util.*;
 
 class FlowContractServiceTest {
+    @Test void refreshesDerivedContractsWithoutCreatingRevisionsWhenNothingChanged() {
+        when(store.operation(old.ref())).thenReturn(old);when(store.saveOperation(any())).thenAnswer(i->i.getArgument(0));
+        var previous=contract(impl.commitId());when(catalog.contract(impl,"POST","/login")).thenReturn(previous);
+        var first=service.prepare(flow());var operation=first.operations().getFirst();
+        when(store.operation(operation.ref())).thenReturn(operation);
+        assertEquals(operation.ref(),service.prepare(first.flow()).operations().getFirst().ref());
+        var changed=new RepositoryCatalogClient.Contract(previous.projectId(),previous.branch(),previous.commitId(),previous.signature(),previous.httpMethod(),previous.path(),
+                Map.of("body.email",new Port("body","email","string",false,null)),previous.requestSchema(),previous.responseSchema(),List.of());
+        when(catalog.contract(impl,"POST","/login")).thenReturn(changed);
+        var refreshed=service.prepare(first.flow());assertNotEquals(operation.ref(),refreshed.operations().getFirst().ref());
+        assertFalse(refreshed.operations().getFirst().inputs().get("body.email").required());
+        assertEquals(first.flow().testPoints(),refreshed.flow().testPoints());assertEquals(operation.ref(),first.flow().nodes().getFirst().operationRef());
+    }
+    @Test void refinesDirectoryPathPlaceholderButPreservesHumanBindings() {
+        var operation=CodeOperationFactory.create(new RepositoryCatalogClient.Endpoint(51,"master","a".repeat(40),"app.Api.get(long):app.Task","GET","/tasks/{id}"),"app","api");
+        var contract=new RepositoryCatalogClient.Contract(51,"master","a".repeat(40),"app.Api.get(long):app.Task","GET","/tasks/{id}",
+                Map.of("path.id",new Port("path","id","integer",true,null)),Map.of("type","object"),Map.of(),List.of());
+        when(store.operation(operation.ref())).thenReturn(operation);when(store.saveOperation(any())).thenAnswer(i->i.getArgument(0));
+        when(catalog.contract(any(),eq("GET"),eq("/tasks/{id}"))).thenReturn(contract);
+        var unbound=new Flow("flow",0,"detail",Map.of(),List.of(new FlowNode("detail","detail",operation.ref(),Map.of(),List.of(),List.of(),0)),List.of(),List.of(),List.of(new TestPoint("normal","normal",List.of("detail"),Map.of(),Map.of(),null)));
+        assertEquals("integer",service.prepare(unbound).operations().getFirst().inputs().get("path.id").type());
+        var bound=unbound.withCalls(List.of(new FlowNode("detail","detail",operation.ref(),Map.of("path.id",new Binding("literal","manual-value")),List.of(),List.of(),0)),unbound.testPoints());
+        assertThrows(IllegalArgumentException.class,()->service.prepare(bound));
+    }
     final RepositoryCatalogClient catalog=mock(RepositoryCatalogClient.class);
     final BusinessKnowledgeStore store=mock(BusinessKnowledgeStore.class);
     final IrValidator validator=mock(IrValidator.class);

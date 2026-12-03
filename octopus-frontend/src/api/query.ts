@@ -7,7 +7,14 @@ import type {
   ProjectInfo, SourcePath,
 } from '../types';
 
+export interface LookupClass { id: number; qualified_name: string; simple_name: string }
+export interface LookupMethod { id: number; method_name: string; method_signature: string; return_type: string }
+
 export const queryApi = {
+  lookupClasses: (projectId: number, q: string, branch?: string | null, commitId?: string | null) =>
+    http.get<LookupClass[]>('/lookup/classes', { params: { projectId, q, branch: branch ?? undefined, commitId: commitId ?? undefined } }),
+  lookupMethods: (classId: number, q: string, branch?: string | null, commitId?: string | null) =>
+    http.get<LookupMethod[]>('/lookup/methods', { params: { classId, q, branch: branch ?? undefined, commitId: commitId ?? undefined } }),
   callers: (className: string, methodName: string, branch?: string | null, commitId?: string | null) =>
     http.get<MethodEdgeDTO[]>('/query/callers', {
       params: { className, methodName, branch: branch ?? undefined, commitId: commitId ?? undefined },
@@ -29,9 +36,9 @@ export const queryApi = {
       params: { className, methodName, depth, branch: branch ?? undefined, commitId: commitId ?? undefined },
     }),
 
-  impactPaths: (signature: string, projectId?: number, branch?: string | null, commitId?: string | null) =>
+  impactPaths: (signature: string, projectId?: number, branch?: string | null, commitId?: string | null, maxDepth?: number, maxPaths?: number) =>
     http.get<ImpactPaths>('/query/impact-paths', {
-      params: { signature, projectId, branch: branch ?? undefined, commitId: commitId ?? undefined },
+      params: { signature, projectId, branch: branch ?? undefined, commitId: commitId ?? undefined, maxDepth, maxPaths },
     }),
 
   endpointDiffPaths: (signature: string, fromCommitId: string, toCommitId: string, projectId?: number, branch?: string | null) =>

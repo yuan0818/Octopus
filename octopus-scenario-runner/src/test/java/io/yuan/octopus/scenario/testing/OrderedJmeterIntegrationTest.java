@@ -89,11 +89,21 @@ class OrderedJmeterIntegrationTest {
         var test=new TestIR("0.2",base.scenarioId(),base.flowId(),1,base.flowHash(),base.testPointId(),base.oracleHash(),Map.of(),List.of(query,after),List.of(),calls,List.of(),base.requiresCapabilities(),null,List.of(),base.executionSteps());
         var environments=Map.of("c0",new CallEnvironment(Map.of("id","0","auth","token-zero"),Map.of(),"s0"),"c1",new CallEnvironment(Map.of("id","1","auth","token-one"),Map.of(),"s1"));
         var profile=new ExecutionProfile(Map.of("fixture.api",new Target("http://127.0.0.1:"+server.getAddress().getPort())),Map.of(),Map.of(),"test",environments);
-        assertEquals("PASS",execute(test,profile).verdict());
+        var result=execute(test,profile);
+        assertEquals("PASS",result.verdict());
         assertEquals(Map.of("id=0","Bearer token-zero","id=1","Bearer token-one"),authorization);
         assertTrue(downstreamQuery.get().contains("left=id=0"));assertTrue(downstreamQuery.get().contains("right=id=1"));
         assertFalse(Files.exists(directory.resolve("environment.json")));
         assertFalse(Files.readString(directory.resolve("plan.jmx")).contains("token-zero"));
+        var requests=result.samples().stream().filter(s->s.label().startsWith("step:")).toList();
+        assertEquals(3,requests.size());
+        assertTrue(requests.stream().allMatch(s->s.request()!=null),TestingJson.canonical(result));
+        assertTrue(requests.stream().allMatch(s->s.response()!=null && s.checks()!=null && !s.checks().isEmpty()),TestingJson.canonical(result));
+        var next=requests.stream().filter(s->s.label().equals("step:after")).findFirst().orElseThrow().request();
+        assertTrue(next.url().contains("left=id%3D0"),next.url());
+        assertTrue(next.url().contains("right=id%3D1"),next.url());
+        assertEquals("",next.body());
+        assertFalse(Files.readString(directory.resolve("requests.jsonl")).contains("token-zero"));
     }
     @Test void stepComparisonRunsAtTheBarrierAndBlocksTheNextStep() throws Exception {
         var base=ir("PARALLEL",2);var group=base.executionSteps().getFirst();
@@ -102,6 +112,10 @@ class OrderedJmeterIntegrationTest {
         var result=execute(test,new ExecutionProfile(Map.of("fixture.api",new Target("http://127.0.0.1:"+server.getAddress().getPort())),Map.of(),Map.of()));
         assertEquals("FAIL",result.verdict());assertEquals(0,nextCalls.get());
         assertTrue(result.samples().stream().anyMatch(s->s.responseCode().equals("FLOW_ASSERTION_FAILED")));
+        var check=result.samples().stream().filter(s->s.checks()!=null).flatMap(s->s.checks().stream()).filter(c->c.id().equals("compare")).findFirst().orElseThrow();
+        assertEquals("id=0",check.actual());
+        assertEquals("id=1",check.expected());
+        assertEquals("FAIL",check.result());
     }
     @Test void realParallelCallsAreBoundedAndNextStepWaitsForAllResults() throws Exception {
         var result=run("PARALLEL",9);

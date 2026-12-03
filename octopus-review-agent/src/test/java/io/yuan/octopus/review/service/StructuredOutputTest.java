@@ -154,11 +154,11 @@ class StructuredOutputTest {
 
     // ------------------------------------------------------------------ service: mode, prompt, schema, version
 
-    static final String PLAN_PROMPT_SHA256 = "4f72fa9c533b3c9681ebadeb7907aad572c6d487f9eea2f8137a8835f8f297bf";
+    static final String PLAN_PROMPT_SHA256 = "865fade6d1986ce0f38c8412d910a6f7095e00ae27ee082b79133464c05e9aa0";
     static final String MATERIALIZE_PROMPT_SHA256 = "37accecb54d31fc53e1076933b83c6b7e9d559a45238497af8a9846b7a12f0d5";
 
     @Test
-    void existingPromptsAreByteForByteUnchanged() throws Exception {   // AT-S1
+    void versionedPromptsMatchTheirRecordedBaseline() throws Exception {   // Planner v2 adds source-backed normal cases.
         var md = java.security.MessageDigest.getInstance("SHA-256");
         assertEquals(PLAN_PROMPT_SHA256, HexFormat.of().formatHex(md.digest(BusinessFlowSuggestionService.CASE_PLAN_PROMPT.getBytes(StandardCharsets.UTF_8))));
         assertEquals(MATERIALIZE_PROMPT_SHA256, HexFormat.of().formatHex(md.digest(BusinessFlowSuggestionService.CASE_MATERIALIZE_PROMPT.getBytes(StandardCharsets.UTF_8))));
@@ -198,7 +198,7 @@ class StructuredOutputTest {
         for (String apiFormat : List.of("openai", "claude")) {
             var f = fixture(apiFormat, "json_schema", PLAN_NEW_RESPONSE);
             var response = f.service().casePlan(new BusinessFlowSuggestionService.VerificationRequest("", planContext(1)));
-            assertEquals("case-plan@1+schema@1", response.promptVersion());
+            assertEquals("case-plan@3+schema@1", response.promptVersion());
             assertEquals(PLAN_NEW_NORMALIZED, response.content());
             var call = captured(f.llm());
             assertEquals(ResponseFormat.JSON_SCHEMA, call.config().getResponseFormat().type());
@@ -217,7 +217,7 @@ class StructuredOutputTest {
     void jsonModeOnlyAddsTheRequestFlagAndNoneChangesNothing() {   // AT-S1
         var json = fixture("openai", "json_object", "{\"intents\":[]}");
         var response = json.service().casePlan(new BusinessFlowSuggestionService.VerificationRequest("", planContext(1)));
-        assertEquals("case-plan@1+json_object", response.promptVersion());
+        assertEquals("case-plan@3+json_object", response.promptVersion());
         assertEquals("{\"intents\":[]}", response.content());
         assertEquals(ResponseFormat.JSON_OBJECT, captured(json.llm()).config().getResponseFormat().type());
         assertEquals(BusinessFlowSuggestionService.CASE_PLAN_PROMPT, captured(json.llm()).system());
@@ -337,6 +337,21 @@ class StructuredOutputTest {
         return config;
     }
 
+    @Test void preservesProviderStopReasonsAndUsageIncludingEmptyTruncatedOutput() throws Exception {
+        for(String reason:List.of("length","stop","PRIVATE_PROVIDER_REASON")) {
+            try(var stub=stub(body->Map.of("choices",List.of(Map.of("finish_reason",reason,"message",Map.of("content","{\"report\":"))),
+                    "usage",Map.of("prompt_tokens",80,"completion_tokens",100)))) {
+                var result=new HttpLLMAdapter().call("s","u",config(stub,"openai",null));
+                assertEquals(reason.startsWith("PRIVATE")?"unknown":reason,result.finishReason());assertEquals(100,result.completionTokens());
+            }
+        }
+        try(var stub=stub(body->Map.of("choices",List.of(Map.of("finish_reason","length","message",Map.of())),"usage",Map.of("prompt_tokens",80,"completion_tokens",100)))) {
+            var result=new HttpLLMAdapter().call("s","u",config(stub,"openai",null));assertEquals("",result.content());assertEquals("length",result.finishReason());
+        }
+        try(var stub=stub(body->Map.of("stop_reason","max_tokens","content",List.of(Map.of("type","thinking","thinking","hidden")),"usage",Map.of("input_tokens",80,"output_tokens",100)))) {
+            var result=new HttpLLMAdapter().call("s","u",config(stub,"claude",null));assertEquals("",result.content());assertEquals("max_tokens",result.finishReason());assertEquals(100,result.completionTokens());
+        }
+    }
     @Test
     void openaiCompatibleRequestsCarryResponseFormatOnlyWhenEnabled() throws Exception {
         try (var stub = stub(body -> openaiReply("{\"intents\":[]}", null))) {

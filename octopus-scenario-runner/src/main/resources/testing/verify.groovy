@@ -14,7 +14,19 @@ try {
     SampleResult.setSuccessful(result.success())
     SampleResult.setResponseCode(result.code())
     SampleResult.setResponseMessage(result.message())
-    // No query rows, message payloads, endpoints or credentials are copied into samples or logs.
+    if (!spec.capture) {
+        try {
+            def observation = result.observation()
+            def recorder = new io.yuan.octopus.verification.ExecutionEvidence(vars.getObject('oct.context') ?: [:], spec.sensitiveContextKeys, [:])
+            def check = [id: spec.checkId, kind: spec.plan.kind, path: spec.plan.expect.path,
+                         expected: observation?.expected(), actual: observation?.actual(), actualPresent: observation?.actualPresent() ?: false,
+                         result: result.success() ? 'PASS' : result.code() == 'VERIFY_MISMATCH' ? 'FAIL' : 'ERROR',
+                         detail: spec.plan.description + ' · ' + result.message()]
+            def destination = props.getProperty('octopus.requestEvidenceFile')
+            recorder.write(destination, SampleResult.getSampleLabel(), SampleResult.getStartTime(), ctx.getThread().getThreadName(), [checks: recorder.checks(destination, io.yuan.octopus.verification.ExecutionEvidence.Policy.from(props), [check])])
+        } catch (Exception | LinkageError ignored) { }
+    }
+    // Values only enter the redacted evidence file, never JTL or JMeter logs.
     SampleResult.setResponseData('', 'UTF-8')
 } catch (Exception | LinkageError ignored) {
     SampleResult.setSuccessful(false)

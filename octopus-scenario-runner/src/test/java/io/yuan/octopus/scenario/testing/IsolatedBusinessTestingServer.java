@@ -42,6 +42,13 @@ public final class IsolatedBusinessTestingServer implements AutoCloseable {
                     e.close();
                 });
         fixture.start();
+        // H2 does not support MySQL's prefix-length index syntax; keep the same indexed columns.
+        var schema = Files.createTempFile("octopus-bt-schema-", ".sql");
+        try (var input = getClass().getResourceAsStream("/db/business-testing.sql")) {
+            Files.writeString(schema, new String(Objects.requireNonNull(input).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                    .replace("path(191)", "path"));
+        }
+        schema.toFile().deleteOnExit();
         application =
                 new SpringApplicationBuilder(ScenarioRunnerApplication.class)
                         .run(
@@ -56,7 +63,7 @@ public final class IsolatedBusinessTestingServer implements AutoCloseable {
                                 "--spring.jpa.hibernate.ddl-auto=none",
                                 "--spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.H2Dialect",
                                 "--spring.sql.init.mode=always",
-                                "--spring.sql.init.schema-locations=classpath:db/business-testing.sql",
+                                "--spring.sql.init.schema-locations=" + schema.toUri(),
                                 "--octopus.neo4j.uri=" + graph.boltURI(),
                                 "--octopus.neo4j.username=fixture",
                                 "--octopus.neo4j.password=fixture",

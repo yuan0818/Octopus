@@ -101,7 +101,7 @@ export default function ModelManager() {
   ];
 
   return (
-    <Card title="模型管理" extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>添加模型</Button>}>
+    <Card title="模型配置" extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>添加模型</Button>}>
       <Table rowKey="name" dataSource={models} columns={columns} loading={loading} size="small" pagination={false} />
       <Modal title={editing ? '编辑模型' : '添加模型'} open={modalOpen} onOk={handleSave} onCancel={() => setModalOpen(false)} width={600}>
         <Form form={form} layout="vertical">

@@ -1,6 +1,7 @@
+import DetailPage from "../../components/DetailPage";
 import { environmentOptions } from "./environmentModel";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, ConfigProvider, Drawer, Input, InputNumber, Select, Space, Switch, Tag } from "antd";
+import { Alert, Button, ConfigProvider, Input, InputNumber, Select, Space, Switch, Tag } from "antd";
 import { DeleteOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import type { Assertion, Binding, Flow, Operation } from "../../api/businessTesting";
 import { emptyContextScope, projectContextApi, type ConnectionInfo } from "../../api/projectContext";
@@ -93,7 +94,7 @@ export default function VerificationEditor({ flow, operation, assertion, onClose
       if (save) onSave({ id: assertion?.id || uid("datastore"), kind: "DATASTORE_VERIFY", path: null, expected: next });
     } catch (e) { if (active.current) setError(errorText(e)); } finally { if (active.current) setBusy(false); }
   };
-  return <Drawer open title="验证数据库与中间件" width={760} maskClosable={!busy} closable={!busy} onClose={onClose}
+  return <DetailPage open title="验证数据库与中间件" width={760} maskClosable={!busy} closable={!busy} onClose={onClose}
     footer={<div className="bt-actions"><Button disabled={busy} onClick={onClose}>取消</Button><Button disabled={!plan || !connection || loading || !description.trim()} loading={busy} type="primary" onClick={() => void validate(true)}>加入当前测试点</Button></div>}>
     <p className="bt-muted">描述接口执行后应该发生的数据变化。AI 生成查询草稿，你确认后将它作为步骤的业务检查。</p>
     <ConfigProvider componentDisabled={busy}><fieldset disabled={busy} className="bt-verification-fields">
@@ -120,7 +121,9 @@ export default function VerificationEditor({ flow, operation, assertion, onClose
       {plan && <section className="bt-inspector-section"><h3>查询与预期结果 <Tag>{plan.kind}</Tag></h3>
         {plan.sql && <>
           <Field label="数据表"><Input value={plan.sql.table} placeholder="orders 或 schema.orders" onChange={e => update({ sql: { ...plan.sql!, table: e.target.value } })} /></Field>
-          <Field label="只统计匹配数量"><Switch disabled={busy} checked={plan.sql.count} onChange={count => update({ sql: { ...plan.sql!, count } })} /></Field>
+          <Field label="只统计匹配数量" hint="匹配记录数使用 $.rows[0].count；$.rowCount 仅表示返回结果行数。"><Switch disabled={busy} checked={plan.sql.count}
+            onChange={count => update({ sql: { ...plan.sql!, count }, expect: { ...plan.expect,
+              path: count ? "$.rows[0].count" : plan.expect.path === "$.rows[0].count" ? "$.rowCount" : plan.expect.path } })} /></Field>
           {!plan.sql.count && <Field label="读取字段"><Select disabled={busy} mode="tags" value={plan.sql.columns} tokenSeparators={[","]} placeholder="输入字段名后回车"
             onChange={columns => update({ sql: { ...plan.sql!, columns } })} /></Field>}
           {plan.sql.where.map((filter, i) => <div className="bt-param" key={i}><div className="bt-form-grid">
@@ -139,7 +142,9 @@ export default function VerificationEditor({ flow, operation, assertion, onClose
         {plan.kafka && <><Alert type="info" showIcon message="只观察本步骤产生的新消息" description="接口调用前记录各分区位置；验证消息 key 和内容，不加入业务消费组、不提交位点。" />
           <Field label="Kafka Topic"><Input value={plan.kafka.topic} onChange={e => update({ kafka: { ...plan.kafka!, topic: e.target.value } })} /></Field>
           <BoundValue label="消息关联 Key" value={plan.kafka.key} variables={variables} onChange={key => update({ kafka: { ...plan.kafka!, key } })} /></>}
-        <div className="bt-form-grid"><Field label="检查结果字段" hint={plan.kind === "SQL" ? "例如 $.rows[0].status、$.rowCount" : "例如 $.value、$.value.status"}><Input value={plan.expect.path} onChange={e => update({ expect: { ...plan.expect, path: e.target.value } })} /></Field>
+        <div className="bt-form-grid"><Field label="检查结果字段" hint={plan.kind === "SQL" ? plan.sql?.count
+          ? "恰好匹配一条：使用 $.rows[0].count，条件选等于预期值，预期值填数字 1。"
+          : "例如 $.rows[0].status；$.rowCount 表示返回结果行数。" : "例如 $.value、$.value.status"}><Input value={plan.expect.path} onChange={e => update({ expect: { ...plan.expect, path: e.target.value } })} /></Field>
           <Field label="预期条件"><Select disabled={busy} value={plan.expect.operator} options={[{ value: "EQ", label: "等于预期值" }, { value: "EXISTS", label: "字段存在且非空值" }, { value: "GT", label: "大于" }, { value: "GE", label: "大于等于" }]}
             onChange={operator => update({ expect: { ...plan.expect, operator, value: operator === "EXISTS" ? null : plan.expect.value || { source: "literal", value: "" } } })} /></Field></div>
         {plan.expect.value && <BoundValue label="预期值" value={plan.expect.value} variables={variables} onChange={value => update({ expect: { ...plan.expect, value } })} />}
@@ -150,7 +155,7 @@ export default function VerificationEditor({ flow, operation, assertion, onClose
       </section>}
     </fieldset></ConfigProvider>
     {error && <Alert type="error" showIcon message={error} />}
-  </Drawer>;
+  </DetailPage>;
 }
 
 export function VerificationCard({ assertion, onEdit, onRemove }: { assertion: Assertion; onEdit: () => void; onRemove: () => void }) {

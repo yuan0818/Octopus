@@ -16,6 +16,68 @@ class RepositoryAnalysisWorkflowTest {
     Plan plan(){return new Plan("先理解身份，再理解账单，最后汇总",List.of(new Task("identity","身份模块",List.of("identity"),"识别身份边界",List.of()),new Task("billing","账单模块",List.of("billing"),"检查如何关联身份",List.of("identity"))));}
     Report memory(String module,String id){return new Report(module+" 的职责和边界",List.of(new ModuleRole(module,"负责 "+module,List.of(id))),List.of(new Rule("业务约束","BUSINESS","保留业务约束",List.of(module),List.of(),List.of(id),List.of("部署配置未知"))),List.of("需确认部署配置"));}
     FlowModelClient.Response response(Object body){return new FlowModelClient.Response(canonical(body),"fixture");}
+    @Test void evidenceFailuresRetainSafeDiagnosticsAndResumeWithoutLosingCompletedMemory() {
+        var fixture=new JpaChainWorkspaceStoreTest();var catalog=mock(RepositoryCatalogClient.class);var llm=mock(FlowModelClient.class);
+        var calls=new AtomicInteger();String id=id(request);
+        try(var app=fixture.open("evidence_resume_"+UUID.randomUUID())) {
+            var store=app.getBean(RepositoryAnalysisStore.class);store.start(request);store.claim(id,"first");
+            store.update(id,"first",r->{r.inventory=inventory;r.plan=plan();r.tasks=new ArrayList<>(r.plan.tasks().stream().map(TaskRun::new).toList());
+                var first=r.tasks.getFirst();first.memory=memory("identity","identity-source");first.state="COMPLETED";
+                first.sources.add(new RepositoryCatalogClient.SourceEvidence("identity-source",2,request.commitId(),"identity/Identity.java",1,2,"CODE","class Identity {}",false));
+                var second=r.tasks.get(1);second.sources.add(new RepositoryCatalogClient.SourceEvidence("billing-source",1,request.commitId(),"billing/Billing.java",1,2,"CODE","class Billing {}",false));
+                second.sources.add(new RepositoryCatalogClient.SourceEvidence("unsupported",1,request.commitId(),"billing/build.gradle",1,1,"UNSUPPORTED","",false));});
+            String taskId=store.get(id).taskId,savedMemory=canonical(store.get(id).tasks.getFirst().memory);
+            when(llm.repositoryStage(any(),anyMap())).thenAnswer(inv->{Map<String,Object> c=inv.getArgument(1);
+                if(c.get("stage").equals("ANALYZE")) {
+                    assertEquals(List.of("S1"),c.get("allowedEvidenceIds"));
+                    String upstream=canonical(c.get("upstreamMemories"));assertFalse(upstream.contains("identity-source"));assertFalse(upstream.contains("evidenceIds"));assertTrue(upstream.contains("contextOnly"));
+                    int call=calls.incrementAndGet();
+                    if(call>1) {
+                        assertNotNull(c.get("validationCorrection"));
+                        String diagnostic=canonical(c.get("validationCorrection"));
+                        assertTrue(diagnostic.contains("report.rules[0].evidenceIds[1]"));assertTrue(diagnostic.contains("UNSUPPORTED_SOURCE"));
+                        assertTrue(diagnostic.contains("UNKNOWN_REFERENCE"));assertFalse(diagnostic.contains("PRIVATE_VALUE"));
+                        assertTrue(c.get("toolFeedback").toString().contains("记忆未保存"));
+                    }
+                    if(call==2 || call==3)assertNotNull(c.get("candidateToCorrect"));
+                    if(call<=3)return response(new Decision("DONE",null,null,null,null,new Report("PRIVATE_VALUE",List.of(new ModuleRole("billing","role",List.of("S1"))),
+                            List.of(new Rule("rule","BUSINESS","description",List.of("billing"),List.of(),Arrays.asList("S1","S2","S99","PRIVATE_VALUE",null),List.of())),List.of())));
+                    assertFalse(c.containsKey("candidateToCorrect"));
+                    return response(new Decision("DONE",null,null,null,null,memory("billing","S1")));
+                }
+                assertEquals("SYNTHESIZE",c.get("stage"));assertFalse(c.containsKey("validationCorrection"));
+                return response(new Synthesis(List.of("identity","billing"),new Report("all",List.of(new ModuleRole("identity","role",List.of("S1")),new ModuleRole("billing","role",List.of("S2"))),List.of(),List.of())));
+            });
+            var workflow=new RepositoryAnalysisWorkflow(store,catalog,llm);workflow.execute(id,"first");
+            var failed=store.get(id);assertEquals("FAILED",failed.state);assertNull(failed.tasks.get(1).memory);
+            assertNotNull(failed.lastValidationDiagnostic);assertFalse(canonical(failed).contains("PRIVATE_VALUE"));
+            assertEquals(3,failed.tasks.get(1).toolHistory.stream().filter(e->"VALIDATION_REPAIR".equals(e.get("action"))).count());
+            assertTrue(failed.tasks.get(1).toolFeedback.contains("次数已用完"));
+            store.start(request);store.claim(id,"resumed");workflow.execute(id,"resumed");
+            var complete=store.get(id);assertEquals("READY",complete.state,()->canonical(complete.failure));
+            assertEquals(taskId,complete.taskId);assertEquals(savedMemory,canonical(complete.tasks.getFirst().memory));
+            assertEquals(4,calls.get());assertEquals(2,complete.tasks.get(1).sources.size());assertNull(complete.lastValidationDiagnostic);
+            assertEquals(List.of("billing-source"),complete.tasks.get(1).memory.rules().getFirst().evidenceIds());verifyNoInteractions(catalog);
+        }
+    }
+    @Test void memoryLengthBudgetUsesModelAliasesInsteadOfExpandedStorageReferences() {
+        var fixture=new JpaChainWorkspaceStoreTest();var catalog=mock(RepositoryCatalogClient.class);var llm=mock(FlowModelClient.class);String id=id(request);
+        var combined=new Plan("all",List.of(new Task("all","all",List.of("identity","billing"),"objective",List.of())));
+        var aliases=java.util.stream.IntStream.rangeClosed(1,16).mapToObj(i->"S"+i).toList();
+        var draft=new Report("summary".repeat(140),List.of(new ModuleRole("billing","billing",aliases),new ModuleRole("identity","identity",List.of())),
+                java.util.stream.IntStream.range(0,8).mapToObj(i->new Rule("rule "+i,"BUSINESS","description",List.of("billing"),List.of(),aliases,List.of())).toList(),List.of());
+        assertTrue(canonical(draft).length()<6000);
+        try(var app=fixture.open("alias_length_"+UUID.randomUUID())) {
+            var store=app.getBean(RepositoryAnalysisStore.class);store.start(request);store.claim(id,"worker");
+            store.update(id,"worker",r->{r.inventory=inventory;r.plan=combined;r.tasks=new ArrayList<>(List.of(new TaskRun(combined.tasks().getFirst())));
+                for(int i=0;i<16;i++)r.tasks.getFirst().sources.add(new RepositoryCatalogClient.SourceEvidence(UUID.randomUUID().toString(),1,request.commitId(),"billing/File"+i+".java",1,2,"CODE","class Example {}",false));});
+            assertTrue(canonical(restoreReferences(draft,packet(inventory,store.get(id).tasks.getFirst().sources))).length()>6000);
+            when(llm.repositoryStage(any(),anyMap())).thenAnswer(inv->{Map<String,Object> c=inv.getArgument(1);
+                return c.get("stage").equals("ANALYZE")?response(new Decision("DONE",null,null,null,null,draft)):response(new Synthesis(List.of("all"),draft));});
+            new RepositoryAnalysisWorkflow(store,catalog,llm).execute(id,"worker");
+            assertEquals("READY",store.get(id).state,()->canonical(store.get(id).failure));assertEquals(1,store.get(id).tasks.getFirst().attempts);verifyNoInteractions(catalog);
+        }
+    }
     @Test void everyPlannedTaskRequiresConfigurationInvestigationWithoutEnvironmentScope() {
         var first=plan().tasks().getFirst();var missing=new Task(first.id(),first.title(),first.modulePaths(),first.objective(),first.dependsOn(),null);
         assertThrows(ReportValidationException.class,()->validatePlan(new Plan("missing configuration scope",List.of(missing,plan().tasks().get(1))),inventory));
@@ -70,6 +132,42 @@ class RepositoryAnalysisWorkflowTest {
         for(String invalid:List.of(".","src","root"))assertThrows(ReportValidationException.class,()->validatePlan(new Plan("bad",List.of(new Task("root","title",List.of(invalid),"objective",List.of()))),root));
     }
 
+    @Test void truncatedSynthesisCompactsAndPersistsRecoveryWithoutRepeatingCompletedTasks() {
+        var fixture=new JpaChainWorkspaceStoreTest();var catalog=mock(RepositoryCatalogClient.class);var llm=mock(FlowModelClient.class);var calls=new AtomicInteger();
+        String id=id(request),db="truncated_summary_"+UUID.randomUUID();String memories,taskId;var budgets=new ArrayList<Integer>();
+        when(llm.repositoryStage(any(),anyMap())).thenAnswer(inv->{Map<String,Object> c=inv.getArgument(1);
+            assertEquals("SYNTHESIZE",c.get("stage"));assertEquals(2,((List<?>)c.get("memories")).size());assertEquals(List.of("identity","billing"),c.get("expectedTaskIds"));
+            int budget=((Number)c.get("outputCharacterBudget")).intValue();budgets.add(budget);
+            assertTrue(budget<10000);assertNotNull(c.get("compactOutputInstructions"));
+            if(calls.incrementAndGet()<=2)return new FlowModelClient.Response("{\"report\":\"PRIVATE_PARTIAL","fixture","length",16000,16000);
+            assertTrue(c.get("previousFailure").toString().contains("OUTPUT_TRUNCATED"));assertNotNull(c.get("formatCorrection"));
+            assertFalse(canonical(c).contains("PRIVATE_PARTIAL"));
+            var report=new Report("全部模块",List.of(new ModuleRole("identity","职责未知",List.of()),new ModuleRole("billing","职责未知",List.of())),List.of(),List.of("仍需运行时证据"));
+            return new FlowModelClient.Response(canonical(new Synthesis(List.of("identity","billing"),report)),"fixture","stop",1000,32000);
+        });
+        try(var app=fixture.open(db)) {
+            var store=app.getBean(RepositoryAnalysisStore.class);store.start(request);store.claim(id,"first");
+            store.update(id,"first",r->{r.inventory=inventory;r.plan=plan();r.tasks=new ArrayList<>(plan().tasks().stream().map(TaskRun::new).toList());
+                r.tasks.forEach(t->{t.memory=new Report("unknown",t.task.modulePaths().stream().map(m->new ModuleRole(m,"未知",List.<String>of())).toList(),List.of(),List.of("仍需运行时证据"));t.state="COMPLETED";});
+                // Existing checkpoints have no stop reason but do record a long, incomplete response.
+                r.lastFormatDiagnostic=Map.of("stage","SYNTHESIZE","taskId","","issue","JSON_SYNTAX：返回可能未完整输出","responseCharacters",16451);});
+            memories=canonical(store.get(id).tasks);taskId=store.get(id).taskId;
+            new RepositoryAnalysisWorkflow(store,catalog,llm).execute(id,"first");
+            var failed=store.get(id);assertEquals("FAILED",failed.state);assertNull(failed.report);assertEquals(memories,canonical(failed.tasks));
+            assertEquals(2,failed.synthesisAttempts);assertEquals(2,failed.synthesisHistory.size());assertTrue(failed.failure.message().contains("OUTPUT_TRUNCATED"));
+            assertTrue(failed.synthesisCharacterBudget<budgets.getLast());assertFalse(canonical(failed).contains("PRIVATE_PARTIAL"));
+            assertEquals("length",failed.synthesisHistory.getLast().get("finishReason"));
+        }
+        try(var app=fixture.open(db)) {
+            var store=app.getBean(RepositoryAnalysisStore.class);int budget=store.get(id).synthesisCharacterBudget;
+            store.start(request);store.claim(id,"resume");new RepositoryAnalysisWorkflow(store,catalog,llm).execute(id,"resume");
+            var complete=store.get(id);assertEquals("READY",complete.state,()->canonical(complete.failure));
+            assertEquals(taskId,complete.taskId);assertEquals(memories,canonical(complete.tasks));assertEquals(budget,budgets.getLast());
+            assertEquals(3,complete.synthesisHistory.size());assertEquals("COMPLETED",complete.synthesisHistory.getLast().get("action"));assertEquals("stop",complete.synthesisHistory.getLast().get("finishReason"));
+            assertEquals(2,complete.report.modules().size());assertNull(complete.lastFormatDiagnostic);
+        }
+        verifyNoInteractions(catalog);assertEquals(3,calls.get());
+    }
     @Test void synthesisFormatRepairDoesNotConsumeContractRepairAndAliasesRestoreEvidence() {
         var fixture=new JpaChainWorkspaceStoreTest();var catalog=mock(RepositoryCatalogClient.class);var llm=mock(FlowModelClient.class);var calls=new AtomicInteger();String id=id(request);
         try(var app=fixture.open("synthesis_separate_repairs_"+UUID.randomUUID())) {
@@ -339,6 +437,41 @@ class RepositoryAnalysisWorkflowTest {
             new RepositoryAnalysisWorkflow(store,catalog,llm).execute(id,"worker");
             assertEquals("FAILED",store.get(id).state);assertNotNull(store.get(id).inventory);
             assertTrue(store.get(id).failure.message().contains("JSON_SYNTAX"));verify(llm,times(3)).repositoryStage(any(),anyMap());
+        }
+    }
+    @Test void unknownFieldDiagnosticsSurviveResumeWithoutRepeatingReadsOrCompletedTasks() {
+        var fixture=new JpaChainWorkspaceStoreTest();var catalog=mock(RepositoryCatalogClient.class);var llm=mock(FlowModelClient.class);
+        var calls=new AtomicInteger();String id=id(request);
+        try(var app=fixture.open("shape_resume_"+UUID.randomUUID())) {
+            var store=app.getBean(RepositoryAnalysisStore.class);store.start(request);store.claim(id,"first");
+            store.update(id,"first",r->{r.inventory=inventory;r.plan=plan();r.tasks=new ArrayList<>(r.plan.tasks().stream().map(TaskRun::new).toList());
+                var first=r.tasks.getFirst();first.memory=memory("identity","identity-source");first.state="COMPLETED";
+                first.sources.add(new RepositoryCatalogClient.SourceEvidence("identity-source",2,request.commitId(),"identity/Identity.java",1,2,"CODE","class Identity {}",false));
+                r.tasks.get(1).sources.add(new RepositoryCatalogClient.SourceEvidence("billing-source",1,request.commitId(),"billing/Billing.java",1,2,"CODE","class Billing {}",false));});
+            String taskId=store.get(id).taskId, savedMemory=canonical(store.get(id).tasks.getFirst().memory);
+            when(llm.repositoryStage(any(),anyMap())).thenAnswer(inv->{Map<String,Object> c=inv.getArgument(1);
+                if(c.get("stage").equals("ANALYZE")) {
+                    assertEquals("billing",((Task)c.get("task")).id());
+                    int call=calls.incrementAndGet();
+                    if(call>1) {
+                        assertNotNull(c.get("formatCorrection"));assertTrue(canonical(c.get("formatCorrection")).contains("field#2:summary"));
+                        assertFalse(canonical(c).contains("PRIVATE_VALUE"));
+                    }
+                    if(call<=3)return new FlowModelClient.Response("{\"action\":\"DONE\",\"summary\":\"PRIVATE_VALUE\"}","fixture");
+                    return response(new Decision("DONE",null,null,null,null,memory("billing","S1")));
+                }
+                assertEquals("SYNTHESIZE",c.get("stage"));assertFalse(c.containsKey("formatCorrection"));
+                return response(new Synthesis(List.of("identity","billing"),new Report("all",List.of(
+                        new ModuleRole("identity","role",List.of("S1")),new ModuleRole("billing","role",List.of("S2"))),List.of(),List.of())));
+            });
+            var workflow=new RepositoryAnalysisWorkflow(store,catalog,llm);workflow.execute(id,"first");
+            var failed=store.get(id);assertEquals("FAILED",failed.state);assertNotNull(failed.lastFormatDiagnostic);
+            assertEquals(3,failed.tasks.get(1).toolHistory.stream().filter(e->"FORMAT_REPAIR".equals(e.get("action"))).count());
+            assertFalse(canonical(failed).contains("PRIVATE_VALUE"));assertEquals(3,calls.get());
+            store.start(request);store.claim(id,"resumed");workflow.execute(id,"resumed");
+            var complete=store.get(id);assertEquals("READY",complete.state,()->canonical(complete.failure));
+            assertEquals(taskId,complete.taskId);assertEquals(savedMemory,canonical(complete.tasks.getFirst().memory));
+            assertEquals(1,complete.tasks.get(1).sources.size());assertNull(complete.lastFormatDiagnostic);verifyNoInteractions(catalog);
         }
     }
 

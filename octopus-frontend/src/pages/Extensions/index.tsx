@@ -1,5 +1,6 @@
+import DetailPage from "../../components/DetailPage";
 import { useCallback, useEffect, useState } from "react";
-import { Alert, App, Button, Card, Col, Descriptions, Drawer, Form, Input, InputNumber, Popconfirm, Row, Select, Space, Switch, Table, Tabs, Tag, Typography, Upload } from "antd";
+import { Alert, App, Button, Card, Col, Descriptions, Form, Input, InputNumber, Popconfirm, Row, Select, Space, Switch, Table, Tabs, Tag, Typography, Upload } from "antd";
 import { ReloadOutlined, UploadOutlined } from "@ant-design/icons";
 import {
   extensionApi, functionApi, pollAuthorizationApi, errorMessage,
@@ -92,9 +93,9 @@ function ExtensionsTab() {
             </Space>
           ) },
         ]} />
-      <Drawer open={docs != null} onClose={() => setDocs(null)} width={720} title="扩展文档（与 LLM 工具定义同源）">
+      <DetailPage open={docs != null} onClose={() => setDocs(null)} width={720} title="扩展文档（与 LLM 工具定义同源）">
         <pre style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{docs}</pre>
-      </Drawer>
+      </DetailPage>
     </Space>
   );
 }
@@ -146,7 +147,7 @@ function CatalogTab() {
           { title: "确定性", dataIndex: "determinism", render: (d: string) => <Tag color={determinismColor[d]}>{d}</Tag> },
           { title: "阶段", dataIndex: "stages", render: (s: string[]) => s.map(x => <Tag key={x}>{x}</Tag>) },
         ]} />
-      <Drawer open={detail != null} onClose={() => setDetail(null)} width={760} title={detail?.name}>
+      <DetailPage open={detail != null} onClose={() => setDetail(null)} width={760} title={detail?.name}>
         {detail && (
           <Tabs items={[
             { key: "docs", label: "文档", children: <pre style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{detail.docs}</pre> },
@@ -161,7 +162,7 @@ function CatalogTab() {
             ) },
           ]} />
         )}
-      </Drawer>
+      </DetailPage>
     </Space>
   );
 }
@@ -224,10 +225,10 @@ function PollAuthorizationTab() {
   );
 }
 
-export default function ExtensionsPage() {
+export default function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
   return (
     <Space direction="vertical" style={{ width: "100%" }} size="middle">
-      <Typography.Title level={4} style={{ margin: 0 }}>JMeter 扩展与函数</Typography.Title>
+      {!embedded && <Typography.Title level={4} style={{ margin: 0 }}>函数与工具</Typography.Title>}
       <Tabs items={[
         { key: "extensions", label: "扩展", children: <ExtensionsTab /> },
         { key: "catalog", label: "函数目录", children: <CatalogTab /> },

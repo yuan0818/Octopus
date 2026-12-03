@@ -35,7 +35,7 @@ public class SkillAdminController {
 
     @GetMapping
     public Result<List<Skill>> listSkills() {
-        return Result.success(skillRegistry.getEnabledSkills());
+        return Result.success(skillRegistry.getAllSkills());
     }
 
     @GetMapping("/{id}")
@@ -49,15 +49,21 @@ public class SkillAdminController {
 
     @PostMapping
     public Result<Void> registerSkill(@RequestBody Skill skill) {
+        validateForSave(skill);
         skillRegistry.register(skill);
         return Result.success(null);
     }
 
     @PutMapping("/{id}")
     public Result<Void> updateSkill(@PathVariable String id, @RequestBody Skill skill) {
+        if(!id.equals(skill.getId()))throw new IllegalArgumentException("技能 ID 与路径不一致");
+        validateForSave(skill);
         skillRegistry.register(skill);
         return Result.success(null);
     }
+
+    @org.springframework.web.bind.annotation.ExceptionHandler(IllegalArgumentException.class)
+    public org.springframework.http.ResponseEntity<?> invalid(RuntimeException e) {return org.springframework.http.ResponseEntity.badRequest().body(Result.error(400,e.getMessage()));}
 
     @DeleteMapping("/{id}")
     public Result<Void> deleteSkill(@PathVariable String id) {
@@ -137,6 +143,10 @@ public class SkillAdminController {
         return skillPackageService.exportZip(id);
     }
 
+    private void validateForSave(Skill skill) {
+        var validation=skillValidator.validate(skill);
+        if(!validation.valid())throw new IllegalArgumentException(String.join("；",validation.errors()));
+    }
     private SkillContext buildContext(Map<String, Object> ctx) {
         String projectId = String.valueOf(ctx.getOrDefault("projectId", "1"));
         String className = (String) ctx.getOrDefault("className", "com.example.Test");

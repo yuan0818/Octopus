@@ -1,9 +1,9 @@
+import DetailPage from "../../components/DetailPage";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Alert,
   App,
   Button,
-  Drawer,
   Input,
   Pagination,
   Popover,
@@ -558,7 +558,7 @@ export default function ApiCatalog({
           )}
         </div>
       </div>
-      <Drawer
+      <DetailPage
         open={!!detail}
         onClose={() => setDetail(null)}
         title="API 详情"
@@ -642,7 +642,7 @@ export default function ApiCatalog({
             )}
           </>
         )}
-      </Drawer>
+      </DetailPage>
     </div>
   );
 }

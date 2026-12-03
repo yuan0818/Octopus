@@ -1,0 +1,66 @@
+.dashboard { max-width: 1440px; margin-inline: auto; }
+.dashboard-heading { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 28px; }
+.dashboard-eyebrow { font-size: 10px; font-weight: 600; letter-spacing: 1.6px; color: var(--oct-text-tertiary); }
+.dashboard-heading h1 { margin: 8px 0; color: var(--oct-text); font-size: 28px; line-height: 1.3; letter-spacing: -.8px; font-weight: 650; }
+.dashboard-heading p { margin: 0; color: var(--oct-text-secondary); font-size: 13px; }
+.dashboard-heading > .ant-btn { flex-shrink: 0; }
+.dashboard-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--oct-bg-container); border: 1px solid var(--oct-border-subtle); border-radius: 12px; margin-bottom: 24px; }
+.dashboard-metric { padding: 22px 24px; position: relative; }
+.dashboard-metric + .dashboard-metric::before { content: ''; position: absolute; inset: 24px auto 24px 0; width: 1px; background: var(--oct-border-subtle); }
+.dashboard-metric-label { display: flex; justify-content: space-between; gap: 12px; color: var(--oct-text-secondary); font-size: 12px; }
+.dashboard-metric-label .anticon { font-size: 16px; }
+.dashboard-metric > strong { display: block; color: var(--oct-text); font-size: 32px; font-weight: 600; letter-spacing: -1px; line-height: 1.4; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.dashboard-metric small { color: var(--oct-text-tertiary); font-size: 11px; }
+.dashboard-onboarding { display: grid; grid-template-columns: 1.15fr 1fr; gap: 36px; border: 1px solid var(--oct-primary-border); border-radius: 12px; background: var(--oct-primary-bg); padding: 30px 32px; margin-bottom: 28px; }
+.dashboard-onboarding .dashboard-eyebrow { color: var(--oct-primary); }
+.dashboard-onboarding h2 { font-size: 22px; font-weight: 600; letter-spacing: -.5px; margin: 12px 0 10px; color: var(--oct-text); }
+.dashboard-onboarding-copy > p { font-size: 13px; color: var(--oct-text-secondary); line-height: 1.9; max-width: 380px; margin: 0 0 20px; }
+.dashboard-start-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; justify-content: center; gap: 22px; }
+.dashboard-start-steps li { display: flex; align-items: center; gap: 14px; }
+.dashboard-start-steps li > span { font-family: var(--mono); font-size: 11px; color: var(--oct-primary); border: 1px solid var(--oct-primary-border); background: var(--oct-bg-container); border-radius: 8px; width: 32px; height: 32px; display: grid; place-items: center; flex-shrink: 0; }
+.dashboard-start-steps strong { color: var(--oct-text); font-size: 13px; font-weight: 600; }
+.dashboard-start-steps p { margin: 4px 0 0; font-size: 11px; color: var(--oct-text-secondary); }
+.dashboard-section-title { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.dashboard-section-title h2 { font-size: 15px; color: var(--oct-text); margin: 0; font-weight: 600; }
+.dashboard-section-title > span { font-size: 11px; color: var(--oct-text-tertiary); }
+.dashboard-shortcuts { margin-bottom: 28px; }
+.dashboard-shortcut-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.dashboard-shortcut { font-family: inherit; text-align: left; display: flex; align-items: center; gap: 12px; padding: 18px; border: 1px solid var(--oct-border-subtle); background: var(--oct-bg-container); border-radius: 10px; cursor: pointer; transition: border-color .15s, background .15s; min-width: 0; }
+.dashboard-shortcut:hover { border-color: var(--oct-primary-border); background: var(--oct-primary-bg); }
+.dashboard-shortcut:focus-visible { outline: 2px solid var(--oct-primary); outline-offset: 3px; }
+.dashboard-shortcut-icon { font-size: 20px; color: var(--oct-primary); flex-shrink: 0; }
+.dashboard-shortcut-copy { display: grid; gap: 6px; }
+.dashboard-shortcut-copy strong { font-size: 13px; color: var(--oct-text); font-weight: 600; }
+.dashboard-shortcut-copy small { font-size: 11px; color: var(--oct-text-secondary); }
+.dashboard-shortcut-arrow { color: var(--oct-text-tertiary); font-size: 11px; margin-left: auto; }
+.dashboard-table-card { margin-bottom: 24px; }
+.dashboard-table-card > .ant-card-head { min-height: 60px; padding-inline: 24px; }
+.dashboard-table-card > .ant-card-body { padding: 16px 24px 24px; }
+.dashboard-table-card .ant-card-head-title .anticon { color: var(--oct-text-tertiary); }
+.dashboard-table-card .ant-card-extra .ant-btn { font-size: 12px; }
+.dashboard-empty-row { display: flex; align-items: center; gap: 16px; padding: 20px 0 8px; }
+.dashboard-empty-row strong { font-size: 13px; font-weight: 500; color: var(--oct-text-secondary); }
+.dashboard-empty-row p { font-size: 12px; color: var(--oct-text-tertiary); margin: 6px 0 0; line-height: 1.8; }
+.dashboard-empty-row > .ant-btn { margin-left: auto; flex-shrink: 0; }
+.dashboard-empty-icon { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; background: var(--oct-bg-subtle); color: var(--oct-text-tertiary); border-radius: 10px; font-size: 18px; }
+@media (max-width: 1200px) { .dashboard-shortcut-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) {
+  .dashboard-heading { margin-bottom: 22px; }
+  .dashboard-heading h1 { font-size: 25px; }
+  .dashboard-metric { padding: 18px 16px; }
+  .dashboard-onboarding { padding: 24px; gap: 24px; }
+  .dashboard-onboarding h2 { font-size: 20px; }
+  .dashboard-empty-row { flex-wrap: wrap; }
+  .dashboard-empty-row > div { flex: 1; min-width: 170px; }
+}
+@media (max-width: 580px) {
+  .dashboard-heading { align-items: flex-start; flex-wrap: wrap; gap: 16px; }
+  .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard-metric:nth-child(3)::before { display: none; }
+  .dashboard-metric:nth-child(n+3) { border-top: 1px solid var(--oct-border-subtle); }
+  .dashboard-onboarding { grid-template-columns: 1fr; }
+  .dashboard-start-steps { padding-top: 22px; border-top: 1px solid var(--oct-primary-border); gap: 18px; }
+  .dashboard-shortcut { padding: 16px 12px; gap: 10px; }
+  .dashboard-shortcut-arrow, .dashboard-section-title > span { display: none; }
+  .dashboard-table-card > .ant-card-head, .dashboard-table-card > .ant-card-body { padding-inline: 16px; }
+}

@@ -103,7 +103,7 @@ public class GoProjectAnalyzer implements ProjectAnalyzer {
         List<DiscoveredProject> modules = new ArrayList<>();
         try (Stream<Path> walk = Files.walk(root, MAX_GO_MOD_DEPTH)) {
             walk.filter(Files::isDirectory)
-                    .filter(this::isScannableDir)
+                    .filter(dir -> isScannableDir(root, dir))
                     .filter(this::hasGoMod)
                     .sorted() // Files.walk order is filesystem-dependent; keep scans deterministic
                     .forEach(dir -> modules.add(createGoProject(dir)));
@@ -119,10 +119,13 @@ public class GoProjectAnalyzer implements ProjectAnalyzer {
                 List.of(projectRoot), null);
     }
 
-    private boolean isScannableDir(Path dir) {
-        String name = dir.getFileName() != null ? dir.getFileName().toString() : "";
-        return !name.equals("vendor") && !name.equals("testdata")
-                && !name.equals(".git") && !name.equals("node_modules");
+    private boolean isScannableDir(Path root, Path dir) {
+        // Filtering only the leaf name allowed testdata/demo (and vendor children)
+        // to re-enter the catalog as independent production modules.
+        for (Path part : root.relativize(dir)) {
+            if (Set.of("vendor", "testdata", ".git", "node_modules").contains(part.toString())) return false;
+        }
+        return true;
     }
 
     /**

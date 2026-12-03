@@ -8,11 +8,16 @@ import io.yuan.octopus.infra.memory.model.ReviewSession;
 import io.yuan.octopus.infra.memory.service.MemoryManager;
 import org.springframework.data.domain.Page;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.dao.OptimisticLockingFailureException;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.NoSuchElementException;
 
 @RestController
 @RequestMapping("/api/memory")
@@ -87,7 +92,7 @@ public class MemoryController {
      */
     @GetMapping("/sessions/page")
     public Result<Map<String, Object>> getSessionsPaged(
-            @RequestParam String projectId,
+            @RequestParam(required = false) String projectId,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String anchorClass,
             @RequestParam(required = false) String commitId,
@@ -95,6 +100,7 @@ public class MemoryController {
             @RequestParam(required = false) LocalDateTime endTime,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        if (page < 0 || size < 1 || size > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分页范围无效");
         Page<ReviewSession> result = memoryManager.getSessionsFiltered(
                 projectId, status, anchorClass, startTime, endTime, commitId, page, size);
         return Result.success(Map.of(
@@ -124,5 +130,30 @@ public class MemoryController {
     @GetMapping("/sessions/{sessionId}/findings")
     public Result<List<ReviewFinding>> getSessionFindings(@PathVariable String sessionId) {
         return Result.success(memoryManager.getFindingsBySession(sessionId));
+    }
+
+    public record FindingDecision(String decision, String reason, Long expectedVersion) {}
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> requestError(ResponseStatusException error) {
+        return ResponseEntity.status(error.getStatusCode()).body(Map.of("message",
+                error.getReason() == null ? "请求未完成" : error.getReason()));
+    }
+
+    @PutMapping("/sessions/{sessionId}/findings/{findingId}/decision")
+    public Result<ReviewFinding> decideFinding(@PathVariable String sessionId, @PathVariable long findingId,
+                                               @RequestBody FindingDecision request) {
+        if (request.expectedVersion() == null || request.expectedVersion() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少有效的建议版本");
+        }
+        try {
+            return Result.success(memoryManager.decideFinding(sessionId, findingId, request.decision(), request.reason(), request.expectedVersion()));
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        } catch (NoSuchElementException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
+        } catch (IllegalStateException | OptimisticLockingFailureException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "此建议已被更新或暂不能处理，请刷新后重试");
+        }
     }
 }

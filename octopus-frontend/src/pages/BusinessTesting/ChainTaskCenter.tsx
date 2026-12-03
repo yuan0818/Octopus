@@ -46,8 +46,8 @@ export default function ChainTaskCenter({ active, params, updateQuery, operation
   const clearFilters = () => updateQuery(query => ["taskStatus", "taskSearch", "taskEnvironment", "taskPage"].forEach(key => query.delete(key)));
   return <section className="bt-panel bt-task-center">
     <div className="bt-section-heading">
-      <div><h2>整链补全任务</h2><p className="bt-muted">离开页面后仍在后台推进。建议生成后，回到流程审阅并应用。</p></div>
-      <Button onClick={onFlows}>前往业务流程 <ArrowRightOutlined /></Button>
+      <div><h2>参数与预期建议</h2><p className="bt-muted">离开页面后仍在后台推进。建议生成后，回到用例审阅并应用。</p></div>
+      <Button onClick={onFlows}>查看用例 <ArrowRightOutlined /></Button>
     </div>
     <div className="bt-task-groups" role="group" aria-label="按任务状态筛选">
       {taskGroups.map(group => <button type="button" key={group.key} aria-pressed={filters.group === group.key}
@@ -64,8 +64,8 @@ export default function ChainTaskCenter({ active, params, updateQuery, operation
     <div className="bt-task-sync"><span>最近更新的 100 个任务（含已取消） · {filtered.length} 个符合筛选</span><span>{error ? "连接中断，正在重连" : "每 5 秒自动更新"}{updated && ` · 最近同步 ${updated}`}</span></div>
     {error && <Alert type="error" showIcon message="任务列表暂时无法更新" description={`保留上次结果，连接恢复后继续同步。${error}`} />}
     {actionError && <Alert type="error" showIcon message={actionError} closable afterClose={() => setActionError("")} />}
-    {!updated && loading ? <div className="bt-task-empty"><Spin tip="正在读取补全任务"><div style={{ height: 100 }} /></Spin></div> : !filtered.length ? <Empty className="bt-task-empty" description={tasks.length ? "没有符合筛选条件的补全任务" : error ? "暂时无法读取补全任务" : "还没有整链补全任务"}>
-      {tasks.length ? <Button onClick={clearFilters}>清除筛选</Button> : !error && <><p className="bt-muted">先在业务流程中规划 API 路径，再点击「AI 补全整个链路」。</p><Button type="primary" onClick={onFlows}>去规划业务流程</Button></>}
+    {!updated && loading ? <div className="bt-task-empty"><Spin tip="正在读取补全任务"><div style={{ height: 100 }} /></Spin></div> : !filtered.length ? <Empty className="bt-task-empty" description={tasks.length ? "没有符合筛选条件的补全任务" : error ? "暂时无法读取补全任务" : "还没有参数与预期建议"}>
+      {tasks.length ? <Button onClick={clearFilters}>清除筛选</Button> : !error && <><p className="bt-muted">在用例中选择「补全参数与预期」，交给 Agent 生成后在这里审阅。</p><Button type="primary" onClick={onFlows}>选择用例</Button></>}
     </Empty> : <div className="bt-task-list">
       {filtered.slice((page - 1) * pageSize, page * pageSize).map(task => <article className="bt-task-card" key={task.id} aria-label={`${task.name || "未命名流程"} · ${taskStateLabels[task.state]}`}>
         <div className="bt-task-card-main">

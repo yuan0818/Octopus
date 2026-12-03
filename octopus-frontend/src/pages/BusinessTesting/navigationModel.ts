@@ -1,16 +1,18 @@
 import type { ContextScope } from "../../api/projectContext";
 import type { CatalogSelection } from "./apiCatalogModel";
 import type { VersionSelection } from "./ImportPanel";
+import { testingConsolePath } from "./consoleModel.ts";
+import { repositoryAgentPath, agentTaskPath } from "../AgentWorkspace/entryModel.ts";
 
 export const businessTestingPages = [
   { key: "overview", title: "概览", description: "把接口组织成业务流程，验证每次改动后，关键业务是否仍然正常。" },
-  { key: "operations", title: "接口资产", description: "按项目、模块浏览当前已知 API，查看实现位置与测试资产。" },
-  { key: "context", title: "环境变量", description: "按测试、预发布和生产环境管理服务地址、数据库、中间件及连接凭据。模块可覆盖项目默认配置。" },
-  { key: "flows", title: "业务流程", description: "连接业务步骤、传递请求数据，并定义预期结果。" },
-  { key: "tasks", title: "AI 补全任务", description: "跟踪整链补全进度，处理失败节点，审阅生成的参数、上下文传递与步骤记忆。" },
+  { key: "operations", title: "接口目录", description: "按项目、模块浏览当前已知 API，查看实现位置与测试资产。" },
+  { key: "context", title: "环境与变量", description: "为每个环境绑定多组变量，管理服务地址与连接凭据。项目和模块可以覆盖继承的配置。" },
+  { key: "flows", title: "测试用例", description: "管理正常、异常与边界用例，追踪每个版本的输入、预期和运行结果。" },
+  { key: "tasks", title: "待采纳建议", description: "审阅 Agent 生成的用例、参数与预期，采纳入库或拒绝建议。" },
   { key: "impact", title: "变更回归", description: "选择仓库和两个已分析版本，查找受影响的接口与业务流程。" },
-  { key: "scenarios", title: "测试场景", description: "运行已确认的流程版本和检查项，或下载 JMeter 测试文件。" },
-  { key: "runs", title: "运行结果", description: "查看业务结论，定位具体步骤和检查项的执行结果。" },
+  { key: "scenarios", title: "运行版本", description: "运行已确认的流程版本和检查项，或下载 JMeter 测试文件。" },
+  { key: "runs", title: "测试结果", description: "查看业务结论，定位具体步骤和检查项的执行结果。" },
 ] as const;
 export type BusinessTestingArea = (typeof businessTestingPages)[number]["key"];
 export function backgroundKnowledgePath(search = "") {
@@ -26,12 +28,12 @@ export function backgroundTasksPath(search = "", taskId = "") {
   return `/background/tasks${scope.size ? `?${scope}` : ""}`;
 }
 export function backgroundAnalysisPath(search = "") {
-  return backgroundKnowledgePath(search).replace("/background/query", "/background/analysis");
+  return repositoryAgentPath('ANALYZE_REPOSITORY', search);
 }
 export const businessTestingBase = "/business-testing";
 
 // Only navigation metadata belongs in URLs. Drafts, profiles and credentials stay out.
-const queryKeys = ["repository", "module", "branch", "commit", "apiSearch", "apiSource", "apiPage", "apiNode", "apiExpanded", "flowSearch", "environment", "baseCommit", "targetCommit", "impactModules", "fillTask", "taskSearch", "taskStatus", "taskEnvironment", "taskPage"];
+const queryKeys = ["view", "flowId", "flowRevision", "runId", "caseTaskId", "id","repository", "module", "branch", "commit", "apiSearch", "apiSource", "apiPage", "apiNode", "apiExpanded", "caseSearch","caseProject","caseApi","caseCategory","caseStatus","casePage","pointId","flowSearch", "environment", "baseCommit", "targetCommit", "impactModules", "fillTask", "taskSearch", "taskStatus", "taskEnvironment", "taskPage"];
 export function businessTestingSearch(search: string) {
   const input = new URLSearchParams(search);
   const result = new URLSearchParams();
@@ -40,7 +42,7 @@ export function businessTestingSearch(search: string) {
 }
 export function businessTestingPath(area: BusinessTestingArea, search = "") {
   const query = businessTestingSearch(search);
-  return `${businessTestingBase}/${area}${query ? `?${query}` : ""}`;
+  return area === "impact" ? agentTaskPath("REGRESSION", query) : testingConsolePath(area, query);
 }
 export function setQueryValue(params: URLSearchParams, key: string, value?: string) {
   if (value) params.set(key, value); else params.delete(key);

@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Alert, Button, Empty, Select } from "antd";
+import { Alert, Button, Empty, Select, Space } from "antd";
 import { BookOutlined } from "@ant-design/icons";
 import { queryApi } from "../../api/query";
 import type { ContextScope } from "../../api/projectContext";
 import type { RepositoryScope, RepositoryVersion } from "../../types";
-import { readScope, writeScope } from "../BusinessTesting/navigationModel";
+import { backgroundAnalysisPath, readScope, writeScope } from "../BusinessTesting/navigationModel";
 import { Field } from "../BusinessTesting/FormControls";
 import { errorText } from "../BusinessTesting/workbenchModel";
 import BackgroundNavigation from "./Navigation";
@@ -35,7 +35,7 @@ export default function BackgroundScopePage({ title, description, children }: { 
   const sessionKey = JSON.stringify([scope.repositoryKey, modulePath, scope.branch, scope.commitId]);
   return <div className="bk-page">
     <header className="bk-heading"><div><span className="bk-eyebrow"><BookOutlined /> REPOSITORY KNOWLEDGE</span><h1>{title}</h1><p>{description}</p></div>
-      <Link className="ant-btn" to={`/business-testing/context?${new URLSearchParams({ repository: scope.repositoryKey, module: modulePath, branch: scope.branch, commit: scope.commitId })}`}>维护环境变量</Link></header>
+      <Space wrap><Link className="ant-btn ant-btn-primary" to={backgroundAnalysisPath(params.toString())}>交给 Agent 分析</Link><Link className="ant-btn" to={`/business-testing/context?${new URLSearchParams({ repository: scope.repositoryKey, module: modulePath, branch: scope.branch, commit: scope.commitId })}`}>维护环境变量</Link></Space></header>
     <BackgroundNavigation />
     <section className="bk-filters" aria-label="背景范围">
       <Field label="项目"><Select aria-label="项目" showSearch optionFilterProp="label" value={scope.repositoryKey || undefined} placeholder="选择项目" loading={catalogLoading} options={repos.map(r => ({ value: r.key, label: r.name }))} onChange={repositoryKey => change({ repositoryKey, branch: "", commitId: "" })} /></Field>

@@ -31,13 +31,6 @@ export const adminApi = {
     return unwrap(http.post(`/admin/models/${name}/test`, undefined, { timeout: 190000 }));
   },
 
-  // ── Prompts ──
-  getPromptTemplates(): Promise<string[]> { return unwrap(http.get('/admin/prompts')); },
-  getPromptTemplate(id: string): Promise<any> { return unwrap(http.get(`/admin/prompts/${id}`)); },
-  createPromptTemplate(tpl: any): Promise<void> { return unwrap(http.post('/admin/prompts', tpl)); },
-  updatePromptTemplate(id: string, tpl: any): Promise<void> { return unwrap(http.put(`/admin/prompts/${id}`, tpl)); },
-  deletePromptTemplate(id: string): Promise<void> { return unwrap(http.delete(`/admin/prompts/${id}`)); },
-
   // ── Tools ──
   getTools(): Promise<any[]> { return unwrap(http.get('/admin/tools')); },
   getTool(id: string): Promise<any> { return unwrap(http.get(`/admin/tools/${id}`)); },
@@ -46,10 +39,4 @@ export const adminApi = {
   deleteTool(id: string): Promise<void> { return unwrap(http.delete(`/admin/tools/${id}`)); },
   toggleTool(id: string): Promise<void> { return unwrap(http.post(`/admin/tools/${id}/toggle`)); },
 
-  // ── Skills ──
-  getSkills(): Promise<any[]> { return unwrap(http.get('/admin/skills')); },
-  getSkill(id: string): Promise<any> { return unwrap(http.get(`/admin/skills/${id}`)); },
-  createSkill(skill: any): Promise<void> { return unwrap(http.post('/admin/skills', skill)); },
-  updateSkill(id: string, skill: any): Promise<void> { return unwrap(http.put(`/admin/skills/${id}`, skill)); },
-  deleteSkill(id: string): Promise<void> { return unwrap(http.delete(`/admin/skills/${id}`)); },
 };

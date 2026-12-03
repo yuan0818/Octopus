@@ -1,14 +1,17 @@
+import DetailPage from "../../components/DetailPage";
 import CleanupEditor from "./CleanupEditor";
 import CaseGenerationPanel from "./CaseGenerationPanel";
 import OrderedFlowSteps from "./OrderedFlowSteps";
 import OrderedFlowPlanner from "./OrderedFlowPlanner";
 import { availableCalls } from "./orderedFlowModel";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from 'react-router-dom';
+import AgentEntry from '../AgentWorkspace/AgentEntry';
+import { emptyAgentContext } from '../AgentWorkspace/workspaceModel';
 import {
   Alert,
   App,
   Button,
-  Drawer,
   Input,
   InputNumber,
   Modal,
@@ -71,9 +74,9 @@ export default function FlowEditor({
   onOperation,
   onResolveCode,
   onConfigure,
-  onGenerate,
-  onGenerateStep,
   initialScope,
+  initialPointId,
+  onAdopted,
 }: {
   flow: Flow;
   saved: FlowRevision | null;
@@ -82,14 +85,14 @@ export default function FlowEditor({
   onChange: (f: Flow) => void;
   onBack: () => void;
   onSave: () => void;
-  onReview: () => void;
+  onReview: (mode: "cases" | "scenario", pointId?: string) => void;
   onImport: () => void;
   onOperation: (operation: Operation) => void;
   onResolveCode: (item: CatalogItem, method: string) => Promise<Operation>;
   onConfigure: (operation: Operation) => void;
-  onGenerate: () => void;
-  onGenerateStep: () => void;
   initialScope?: ContextScope;
+  initialPointId?: string;
+  onAdopted: (saved: FlowRevision,pointId?:string) => void;
   active?: boolean;
 }) {
   // 撤销/重做栈放在 state 中（按钮可用状态随之重新渲染）；切换流程时重置
@@ -108,9 +111,11 @@ export default function FlowEditor({
     emitChange(next);
   };
   const { message } = App.useApp();
+  const openWorkspace = useNavigate();
   const [selected, setSelected] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [pointId, setPointId] = useState(flow.testPoints[0]?.id || "normal");
+  const [pointId, setPointId] = useState(initialPointId || flow.testPoints[0]?.id || "normal");
+  useEffect(() => { if(initialPointId && flow.testPoints.some(p=>p.id===initialPointId))setPointId(initialPointId); },[initialPointId,flow.testPoints]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [verificationEnvironment, setVerificationEnvironment] = useState("test");
   const [verificationEdit, setVerificationEdit] = useState<{ nodeId: string; pointId: string; assertion?: Assertion } | null>(null);
@@ -163,7 +168,8 @@ export default function FlowEditor({
   const addBatch = (steps: PendingStep[], fill: boolean) => {
     const next = appendPending(flow, steps);
     onChange(next); setAddOpen(false);
-    if (fill) onGenerate();
+    if (fill) openWorkspace('/agent', { state: { draft: next, task: 'FILL_FLOW', goal: '请补齐当前链路的契约、参数、数据传递和验证规则。',
+      context: { ...emptyAgentContext(), repository: initialScope?.repositoryKey ? initialScope : null, flowId: next.flowId, flowRevision: next.revision } } });
     else message.success(`已按顺序加入 ${steps.length} 个步骤，可继续编排或使用 AI 补全`);
   };
   const fields: { value: string; label: string; type: string }[] = [];
@@ -183,7 +189,7 @@ export default function FlowEditor({
     <div className="bt-flow-workspace">
       <div className="bt-editor-heading">
         <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack}>
-          所有流程
+          返回用例库
         </Button>
         <Tag color={saved?.status === "CONFIRMED" ? "green" : "gold"}>
           {saved
@@ -196,14 +202,15 @@ export default function FlowEditor({
         <Button icon={<SaveOutlined />} loading={busy} onClick={onSave}>
           保存草稿
         </Button>
+        <Button disabled={!flow.nodes.length || busy} onClick={() => onReview("scenario", point?.id)}>生成运行版本</Button>
         <Button
           type="primary"
           icon={<CheckCircleOutlined />}
           loading={busy}
-          onClick={onReview}
+          onClick={() => onReview("cases", point?.id)}
           disabled={!flow.nodes.length}
         >
-          检查并生成测试
+          生成正常与异常用例
         </Button>
       </div>
       <div className="bt-flow-title">
@@ -219,7 +226,7 @@ export default function FlowEditor({
         </p>
       </div>
       <div className="bt-editor-toolbar">
-        <Space wrap>
+        <Space wrap className="bt-editor-context">
           <span className="bt-muted">当前测试点</span>
           <Select
             aria-label="当前测试点"
@@ -266,18 +273,17 @@ export default function FlowEditor({
             测试点
           </Button>
         </Space>
-        <Space>
-          {point && !cleanup && <CaseGenerationPanel flow={flow} saved={saved} pointId={point.id} onApply={next=>{onChange(next);setPointId(next.testPoints.at(-1)!.id);}}/>}
-          {!flow.nodes.length && <OrderedFlowPlanner operations={operations} onApply={onChange} />}
-          <Button type="primary" disabled={busy || !flow.nodes.length} onClick={onGenerate}>AI 补全整个链路</Button>
-          <Button disabled={busy || !flow.nodes.length} onClick={onGenerateStep}>补全单个步骤</Button>
+        <Space wrap className="bt-editor-actions">
+          {point && !cleanup && <CaseGenerationPanel flow={flow} saved={saved} pointId={point.id} onAdopted={(next,id)=>{setHistory({flowId:next.definition.flowId,undo:[],redo:[]});onAdopted(next,id);if(id)setPointId(id);}}/>}
+          <OrderedFlowPlanner flow={flow} initialScope={initialScope} />
+          {flow.nodes.length > 0 && <AgentEntry draft={flow} context={{repository:initialScope?.repositoryKey ? initialScope : null,flowId:flow.flowId,flowRevision:flow.revision}} task="FILL_FLOW" label="补全参数与预期" />}
           <Button
             icon={<SettingOutlined />}
             onClick={() => setSettingsOpen(true)}
           >
             流程设置
           </Button>
-          <Button icon={<PlusOutlined />} onClick={() => setAddOpen(true)}>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setAddOpen(true)}>
             添加接口步骤
           </Button>
         </Space>
@@ -318,7 +324,7 @@ export default function FlowEditor({
           <strong>
             {issues.length
               ? `还有 ${issues.length} 项配置需要完成`
-              : "基础配置已齐全，可以检查并生成测试"}
+              : "基础配置已齐全，可以生成正常与异常用例"}
           </strong>
           <p>
             {issues.slice(0, 2).join("；") ||
@@ -330,7 +336,7 @@ export default function FlowEditor({
       <StepPicker open={addOpen} flow={flow} operations={operations} initialScope={initialScope}
         onClose={() => setAddOpen(false)} onAppend={addBatch} onOperation={onOperation}
         onConfigure={onConfigure} onResolveCode={onResolveCode} onImport={onImport} />
-      <Drawer
+      <DetailPage
         title={
           node
             ? `配置步骤 · ${flow.nodes.findIndex((n) => n.id === node.id) + 1}`
@@ -759,8 +765,8 @@ export default function FlowEditor({
             </details>}
           </>
         )}
-      </Drawer>
-      <Drawer
+      </DetailPage>
+      <DetailPage
         title="流程设置"
         width={600}
         open={settingsOpen}
@@ -908,7 +914,7 @@ export default function FlowEditor({
             编辑高级定义
           </Button>
         </details>
-      </Drawer>
+      </DetailPage>
       {verificationEdit && <VerificationEditor flow={flow} initialEnvironment={verificationEnvironment} onEnvironmentChange={setVerificationEnvironment}
         operation={operationMap.get((flow.nodes.find(n => n.id === verificationEdit.nodeId) || flow.cleanup?.find(c=>c.call.id===verificationEdit.nodeId)?.call)?.operationRef || "")}
         assertion={verificationEdit.assertion} onClose={() => setVerificationEdit(null)}

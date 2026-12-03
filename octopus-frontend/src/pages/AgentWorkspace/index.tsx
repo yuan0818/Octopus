@@ -1,0 +1,302 @@
+import DetailPage from "../../components/DetailPage";
+import { ApiTestDesign } from './ApiTestDesign';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Alert, App, Button, Drawer, Empty, Input, Modal, Select, Segmented, Spin, Tag } from 'antd';
+import { ArrowRightOutlined, BookOutlined, CheckOutlined, ControlOutlined, DeploymentUnitOutlined, FolderOpenOutlined, EditOutlined, FileTextOutlined, HistoryOutlined, PaperClipOutlined, PauseOutlined, PlayCircleOutlined, PlusOutlined, RobotOutlined, SendOutlined, SettingOutlined } from '@ant-design/icons';
+import { agentWorkspace, type AgentArtifact, type AgentContext, type AgentMemory, type AgentSession, type AgentSummary, type BuiltinTask, type AgentCapability } from '../../api/agentWorkspace';
+import { businessTesting, type FlowRevision, type PlanningDocument, type Run, type Scenario } from '../../api/businessTesting';
+import ProjectScopeFields from '../BusinessTesting/ProjectScopeFields';
+import { emptyContextScope, projectContextApi } from '../../api/projectContext';
+import { errorText, refOf } from '../BusinessTesting/workbenchModel';
+import { PLANNING_FILE_ACCEPT, PLANNING_MAX_FILES, PLANNING_MAX_TEXT, planningFileError } from '../BusinessTesting/planningChatModel';
+import { actionLabels, activeStates, contextReady, currentTurn, currentArtifacts, currentTestDesign, emptyAgentContext, flowChanges, phaseLabels, stateLabels, taskLink } from './workspaceModel';
+import { builtinTaskLabel, builtinTaskRequirement, capabilityOptions, capabilityRequirement, skillRequiresModel } from './builtinTasks';
+import { readAgentEntry } from './entryModel';
+import TaskComposer from './TaskComposer';
+import ReviewTargetFields from './ReviewTargetFields';
+import ImpactPreview from './ImpactPreview';
+import '../BusinessTesting/workbench.css';
+import './workspace.css';
+
+export default function AgentWorkspacePage() {
+  const { sessionId } = useParams();
+  const location = useLocation();
+  return <Workspace key={sessionId || `new:${location.key}`} sessionId={sessionId} />;
+}
+function Workspace({ sessionId }: { sessionId?: string }) {
+  const navigate = useNavigate(); const location = useLocation(); const { message } = App.useApp();
+  const [session, setSession] = useState<AgentSession | null>(null);
+  const [history, setHistory] = useState<AgentSummary[]>([]); const [historyPage, setHistoryPage] = useState(0);
+  const [archived, setArchived] = useState(false); const [search, setSearch] = useState(''); const [historyOpen, setHistoryOpen] = useState(false);
+  const [entry] = useState(() => readAgentEntry(location.search, location.state, sessionId));
+  const [context, setContext] = useState<AgentContext>(entry.context); const [contextOpen, setContextOpen] = useState(false);
+  const [input, setInput] = useState(entry.goal);
+  const [skills, setSkills] = useState<AgentCapability[]>([]);
+  const [skillsError, setSkillsError] = useState('');
+  const [builtinTask, setBuiltinTask] = useState<BuiltinTask | null>(entry.task);
+  const [documents, setDocuments] = useState<PlanningDocument[]>([]); const [memories, setMemories] = useState<AgentMemory[]>([]);
+  const [flows, setFlows] = useState<FlowRevision[]>([]); const [scenarios, setScenarios] = useState<Scenario[]>([]); const [runs, setRuns] = useState<Run[]>([]);
+  const [models, setModels] = useState<{ name: string; modelId: string }[] | null>(null);
+  const [loading, setLoading] = useState(!!sessionId); const [busy, setBusy] = useState(false); const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState(''); const [pollError, setPollError] = useState(''); const [view, setView] = useState('tasks'); const [panelOpen, setPanelOpen] = useState(false);
+  const [projectFilter, setProjectFilter] = useState('');
+  const [rename, setRename] = useState<string | null>(null);
+  const [memoryDraft, setMemoryDraft] = useState<{ content: string; sourceMessageId: string; replaces?: string } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null); const messagesEnd = useRef<HTMLDivElement>(null); const lock = useRef(false);
+  const pendingRequest = useRef<{ hash: string; id: string } | null>(null);
+  const contextBeforeEdit = useRef(context);
+  const openContext = () => { contextBeforeEdit.current = context; setContextOpen(true); };
+  const turn = currentTurn(session); const working = !!turn && activeStates.has(turn.state);
+  const waiting = turn?.state === 'WAITING_EXECUTION'; const locked = busy || uploading || working || waiting || !!session?.archived;
+  const sameFlowContext = session && context.flowId === session.context.flowId && context.flowRevision === session.context.flowRevision && context.repository?.repositoryKey === session.context.repository?.repositoryKey;
+  const contextualFlow = sameFlowContext ? session.draft?.flow || session.baseline : flows.find(f => f.definition.flowId === context.flowId && f.definition.revision === context.flowRevision)?.definition || entry.draft;
+  const selectedSkill=skills.find(skill=>skill.id===builtinTask);
+  const labelFor=(id: BuiltinTask)=>skills.find(skill=>skill.id===id)?.name || builtinTaskLabel(id) || id;
+  const taskRequirement = builtinTask ? capabilityRequirement(selectedSkill,context,!!contextualFlow?.nodes.length) || builtinTaskRequirement(builtinTask, context, !!contextualFlow?.nodes.length) : '';
+  const canSend = !!(input.trim() || documents.length || builtinTask) && contextReady(context) && !taskRequirement && !locked && !loading;
+
+  useEffect(() => {
+    let alive=true;
+    const refresh=()=>agentWorkspace.skills().then(items=>{if(alive){setSkills(items);setSkillsError('');}}).catch(()=>{if(alive)setSkillsError('任务列表加载失败，请刷新页面重试。');});
+    void refresh(); window.addEventListener('focus',refresh);
+    return ()=>{alive=false;window.removeEventListener('focus',refresh);};
+  },[]);
+  useEffect(() => {
+    let alive = true;
+    if (sessionId) void agentWorkspace.get(sessionId).then(s => { if (alive) { setSession(s); setContext(s.context); setDocuments(s.documents); setArchived(s.archived); setLoading(false); } })
+      .catch(e => { if (alive) { setError(errorText(e)); setLoading(false); } });
+    return () => { alive = false; };
+  }, [sessionId]);
+  useEffect(() => {
+    let alive = true;
+    void Promise.allSettled([businessTesting.flows(), businessTesting.scenarios(), businessTesting.runs(), projectContextApi.models()]).then(results => {
+      if (!alive) return;
+      if (results[0].status === 'fulfilled') setFlows(results[0].value);
+      if (results[1].status === 'fulfilled') setScenarios(results[1].value);
+      if (results[2].status === 'fulfilled') setRuns(results[2].value);
+      if (results[3].status === 'fulfilled') setModels(results[3].value);
+      const failure = results.find(r => r.status === 'rejected'); if (failure?.status === 'rejected') setError(errorText(failure.reason));
+    });
+    return () => { alive = false; };
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    void agentWorkspace.sessions(archived, historyPage).then(items => { if (alive) setHistory(items); }).catch(e => { if (alive) setError(errorText(e)); });
+    return () => { alive = false; };
+  }, [archived, historyPage, sessionId, turn?.state]);
+  useEffect(() => {
+    if (!sessionId) return;
+    let alive = true;
+    const timer = setInterval(() => { void agentWorkspace.get(sessionId).then(s => { if (alive) { setSession(s); setPollError(''); } }).catch(e => { if (alive) setPollError(errorText(e)); }); }, 3000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [sessionId]);
+  useEffect(() => {
+    if (!sessionId) return; let alive = true;
+    void agentWorkspace.memories(sessionId, true).then(items => { if (alive) setMemories(items); }).catch(e => { if (alive) setError(errorText(e)); });
+    return () => { alive = false; };
+  }, [sessionId, session?.context.repository?.commitId, session?.context.flowId, turn?.state]);
+  useEffect(() => { if (session?.messages.length) messagesEnd.current?.scrollIntoView({ block: 'nearest' }); }, [session?.messages.length]);
+
+  const perform = async (operation: () => Promise<void>) => {
+    if (lock.current) return; lock.current = true; setBusy(true); setError('');
+    try { await operation(); } catch (e) { setError(errorText(e)); } finally { lock.current = false; setBusy(false); }
+  };
+  const send = () => {
+    if (!canSend) return;
+    void perform(async () => {
+      let current = session;
+      if (!current) { current = await agentWorkspace.create({ id: crypto.randomUUID(), context, draft: entry.draft }); setSession(current); }
+      const request = { content: input, context, documents, ...(builtinTask ? {builtinTask} : {}) };
+      const hash = JSON.stringify(request);
+      if (pendingRequest.current?.hash !== hash) pendingRequest.current = { hash, id: crypto.randomUUID() };
+      const next = await agentWorkspace.send(current.id, { ...request, requestId: pendingRequest.current!.id, revision: current.revision });
+      setSession(next); setInput(''); setBuiltinTask(null); pendingRequest.current = null;
+      if (!sessionId) navigate(`/agent/${current.id}`, { replace: true });
+    });
+  };
+  const command = (action: string, extra: { taskId?: string; title?: string; archived?: boolean } = {}) => {
+    if (!session) return; void perform(async () => { setSession(await agentWorkspace.command(session.id, action, { revision: session.revision, ...extra })); });
+  };
+  const upload = async (files: File[]) => {
+    if (!files.length || lock.current) return; lock.current = true; setUploading(true); setError('');
+    const added = [...documents]; const failures: string[] = [];
+    try {
+      for (const file of files) {
+        if (added.length >= PLANNING_MAX_FILES) { failures.push('最多添加 6 个参考文件'); break; }
+        const problem = planningFileError(file); if (problem) { failures.push(`${file.name}：${problem}`); continue; }
+        try {
+          const document = await businessTesting.uploadPlanningDocument(file);
+          if (added.reduce((sum, d) => sum + d.content.length, 0) + document.content.length > PLANNING_MAX_TEXT) { failures.push(`${file.name}：参考文件文字总量超过 8 万字`); continue; }
+          added.push(document); setDocuments([...added]);
+        } catch (e) { failures.push(`${file.name}：${errorText(e)}`); }
+      }
+    } finally { setError(failures.join('\n')); setUploading(false); lock.current = false; }
+  };
+  const projectKeys = [...new Set(history.map(h => h.context.repository?.repositoryKey).filter((key): key is string => !!key))];
+  const visibleHistory = history.filter(h => h.title.toLowerCase().includes(search.toLowerCase()) && (!projectFilter || h.context.repository?.repositoryKey === projectFilter));
+  const repositoryName = (key: string) => key.split('/').filter(Boolean).at(-1)?.replace(/\.git$/, '') || key;
+  const describeContext = (c: AgentContext) => [
+    c.repository?.repositoryKey && `${repositoryName(c.repository.repositoryKey)} · ${c.repository.branch || '待选分支'} @ ${c.repository.commitId?.slice(0, 8) || '待选提交'}`,
+    c.repository?.modulePaths?.length && `模块：${c.repository.modulePaths.join('、')}`,
+    c.reviewTarget?.className && `审查入口：${c.reviewTarget.className}.${c.reviewTarget.methodName || '待选方法'}`,
+    c.flowId && `链路：${flows.find(f => f.definition.flowId === c.flowId && f.definition.revision === c.flowRevision)?.definition.name || c.flowId} · v${c.flowRevision}`,
+    c.baseCommitId && `基线：${c.baseCommitId.slice(0, 8)}`, c.testPointId && `测试点：${c.testPointId}`, c.scenarioId && `场景：${c.scenarioId.slice(0, 8)}`, c.runId && `运行：${c.runId.slice(0, 8)}`,
+    `环境：${c.environment || '未选择'}`, c.model && `模型：${c.model}`,
+  ].filter(Boolean).join(' / ');
+  const hasContext = !!(context.repository || context.flowId || context.scenarioId || context.runId || context.model || context.environment !== 'test');
+  const repositoryTask = builtinTask === 'ANALYZE_REPOSITORY' || builtinTask === 'QUERY_REPOSITORY';
+  const starters: { task: BuiltinTask; goal: string }[] = repositoryTask ? [
+    { task: 'ANALYZE_REPOSITORY', goal: '梳理入口到各业务模块的调用关系，核对鉴权、配置和数据流转规则，保留源码证据与待确认项。' },
+    { task: 'QUERY_REPOSITORY', goal: '根据已采用背景，说明入口有哪些签名、加密和请求头要求，并列出依据与待确认项。' },
+  ] : [
+    { task: 'CREATE_FLOW', goal: '从订单仓库建立登录、下单和支付确认链路' },
+    { task: 'EVOLVE_FLOW', goal: '对比新版本契约，更新已有链路并保留人工配置' },
+    { task: 'EVOLVE_FLOW', goal: '给现有链路补上退款功能和异常场景' },
+    { task: 'REGRESSION', goal: '分析版本变更的影响，确认后执行回归并汇总结果' },
+  ];
+  const historyPanel = <div className="aw-history-content">
+    <Link className="aw-brand" to="/agent" onClick={() => setHistoryOpen(false)} aria-label="Octopus Agent 首页"><span><DeploymentUnitOutlined /></span><div><strong>Octopus</strong><small>Agent 工作区</small></div></Link>
+    <div className="aw-history-top"><strong>对话历史</strong><Button type="text" icon={<PlusOutlined />} aria-label="新建会话" onClick={() => { setHistoryOpen(false); setInput(''); setDocuments([]); setBuiltinTask(null); setContext(emptyAgentContext()); navigate('/agent'); }}>新会话</Button></div>
+    <Input.Search aria-label="搜索当前页会话" placeholder="搜索当前页会话" value={search} onChange={e => setSearch(e.target.value)} allowClear />
+    {!!projectKeys.length && <Select aria-label="筛选当前页项目" value={projectFilter} onChange={setProjectFilter} options={[{ value: '', label: '全部项目' }, ...projectKeys.map(key => ({ value: key, label: repositoryName(key), title: key }))]} />}
+    <Segmented size="small" block value={archived ? 'archived' : 'active'} options={[{ value: 'active', label: '最近' }, { value: 'archived', label: '已归档' }]} onChange={v => { setArchived(v === 'archived'); setHistoryPage(0); }} />
+    <nav className="aw-session-list" aria-label="对话历史">{visibleHistory.map(h => <button type="button" key={h.id} className={h.id === sessionId ? 'is-active' : ''} onClick={() => { setHistoryOpen(false); navigate(`/agent/${h.id}`); }}>
+      <strong>{h.title}</strong><small><span>{stateLabels[h.state] || h.state}</span>{new Date(h.updatedAt).toLocaleDateString('zh-CN')}</small>
+    </button>)}{!visibleHistory.length && <p className="aw-muted">{search || projectFilter ? '当前页没有匹配的会话' : archived ? '暂无归档会话' : '发送目标后，会话会保存在这里。'}</p>}</nav>
+    <div className="aw-history-paging"><Button size="small" disabled={!historyPage} onClick={() => setHistoryPage(p => p - 1)}>上一页</Button><span>{historyPage + 1}</span><Button size="small" disabled={history.length < 50} onClick={() => setHistoryPage(p => p + 1)}>下一页</Button></div>
+  </div>;
+
+  const testDesign = currentTestDesign(session);
+  const outputs = currentArtifacts(session);
+  const outputIds = new Set(outputs.map(artifact => artifact.id));
+  const historicalArtifacts = session?.artifacts.filter(artifact => !outputIds.has(artifact.id)) || [];
+  const currentFlow = session?.draft?.flow || session?.baseline || entry.draft;
+  const operationLabels = new Map(session?.draft?.operations.map(o => [refOf(o), `${o.method} ${o.path}`]) || []);
+  const lastAssistant = session?.messages.findLast(m => m.role === 'assistant');
+  const remember = (content: string, sourceMessageId: string, replaces?: string) => setMemoryDraft({ content: content.slice(0, 2000), sourceMessageId, replaces });
+  const openPanel = (nextView: string) => { setView(nextView); setPanelOpen(true); };
+  const closePanel = () => { setPanelOpen(false); document.getElementById('aw-panel-toggle')?.focus(); };
+  const completedTasks = turn?.tasks.filter(task => task.state === 'COMPLETED').length || 0;
+  const activeTask = turn?.tasks.find(task => task.state !== 'COMPLETED');
+  const flowPreview = !currentFlow ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="规划或关联链路后，草稿会出现在这里" /> : <><h2>{currentFlow.name}</h2>
+              {session?.draft && <div className="aw-change-list"><strong>相对基线的变更</strong><ul>{flowChanges(session).map((change, i) => <li key={i}>{change}</li>)}</ul></div>}
+              {currentFlow.steps?.map((step, i) => <article className="aw-flow-step" key={step.id}><header><span>{i + 1}</span><strong>{step.label}</strong><Tag>{step.mode === 'PARALLEL' ? '并行' : '串行'}</Tag></header>{step.calls.map(call => <p key={call.id}>{operationLabels.get(call.operationRef) || call.label}</p>)}</article>)}
+              {!!session?.draft?.plan.questions.length && <Alert type="warning" message="待确认问题" description={<ul>{session.draft.plan.questions.map((q, i) => <li key={i}>{q}</li>)}</ul>} />}
+              {!!session?.draft?.repository?.warnings.length && <Alert type="info" message="分析范围" description={<ul>{session.draft.repository.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>} />}
+              {session?.draft && <Button type="primary" block disabled={working || busy} icon={<CheckOutlined />} onClick={() => void perform(async () => { const next = session.applied ? session : await agentWorkspace.apply(session.id, session.revision); setSession(next); navigate(`/business-testing/flows?flowId=${encodeURIComponent(next.applied!.definition.flowId)}&flowRevision=${next.applied!.definition.revision}`); })}>{session.applied ? '打开已保存草稿' : '采用草稿并进入编辑器'}</Button>}
+            </>;
+  const renderArtifact = (a: AgentArtifact) => <details className="aw-artifact" key={a.id}><summary>{a.title}<span>{new Date(a.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></summary>{a.kind === 'CASES' && Array.isArray(a.data.testItems) ? <ApiTestDesign data={a.data} /> : a.kind === 'IMPACT' ? <ImpactPreview data={a.data} flows={flows} /> : <pre>{JSON.stringify(a.data, null, 2)}</pre>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/flows?flowId=${encodeURIComponent(a.data.flowId as string)}&flowRevision=${a.data.flowRevision}&caseTaskId=${encodeURIComponent(a.data.taskId as string)}`)}>审阅并采用用例候选</Button>}{a.kind === 'REVIEW' && typeof a.data.sessionId === 'string' && <Button type="link" onClick={() => navigate(`/review?session=${encodeURIComponent(a.data.sessionId as string)}`)}>查看审查结果与建议</Button>}{typeof a.data.batchId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/results?view=batches&id=${encodeURIComponent(a.data.batchId as string)}`)}>查看回归结果</Button>}{typeof a.data.runId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/runs?runId=${encodeURIComponent(a.data.runId as string)}`)}>查看运行详情</Button>}</details>;
+  const inspector = <div className="aw-inspector-content" id="aw-inspector">
+          <Segmented block value={view} onChange={setView} options={[{ value: 'tasks', label: '任务进展' }, { value: 'flow', label: testDesign ? '测试设计' : '链路草稿' }, { value: 'memory', label: '记忆' }]} />
+          <div className="aw-inspector-body">
+            {view === 'tasks' && <>{!turn ? <div className="aw-inspector-empty"><RobotOutlined /><h3>从目标到可检查的结果</h3><p>这里会展示委派任务、执行状态和观察证据。</p></div> : <>
+              <div className="aw-phase-track">{['PLANNING', 'EXECUTING', 'OBSERVING'].map(p => <span key={p} className={turn.phase === p ? 'is-active' : ''}>{phaseLabels[p]}</span>)}</div>
+              <div className="aw-task-status"><Tag color={turn.state === 'READY' ? 'success' : turn.state === 'FAILED' ? 'error' : 'processing'}>{stateLabels[turn.state] || turn.state}</Tag>
+                {['PAUSED', 'FAILED', 'NEEDS_INPUT'].includes(turn.state) && <Button size="small" icon={<PlayCircleOutlined />} disabled={busy || session?.archived} onClick={() => command('resume')}>继续任务</Button>}</div>
+              {turn.tasks.map((task, i) => <article className="aw-task" key={task.id}><header><span>{String(i + 1).padStart(2, '0')}</span><strong>{actionLabels[task.plan.action] || task.plan.action}</strong><Tag>{stateLabels[task.state] || task.state}</Tag></header><p>{task.plan.goal}</p><small>{task.plan.reason}</small>{task.result && <p className="aw-task-result">{task.result}</p>}{taskLink(task) && <Button type="link" size="small" onClick={() => navigate(taskLink(task)!)}>查看专业任务 <ArrowRightOutlined /></Button>}</article>)}
+              {!!turn.events.length && <details className="aw-details"><summary>本轮工作记录</summary>{turn.events.map((event, i) => <p key={i}><time>{new Date(event.at).toLocaleTimeString('zh-CN')}</time> {event.message}</p>)}</details>}
+            </>}
+              {!!outputs.length && <><h3 className="aw-section-title">本轮产物与证据</h3>{outputs.toReversed().map(renderArtifact)}</>}
+              {!!historicalArtifacts.length && <details className="aw-details"><summary>历史产物 · {historicalArtifacts.length}</summary>{historicalArtifacts.toReversed().map(renderArtifact)}</details>}
+              {session && session.turns.length > 1 && <details className="aw-details"><summary>之前的任务轮次 · {session.turns.length - 1}</summary>{session.turns.slice(0, -1).toReversed().map(t => <div key={t.id}><strong>{t.goal}</strong><p>{stateLabels[t.state] || t.state} · {t.tasks.length} 项任务</p>{t.tasks.map(task => <p key={task.id}>{actionLabels[task.plan.action]}：{task.result || stateLabels[task.state]}</p>)}</div>)}</details>}
+            </>}
+            {view === 'flow' && <>
+              {testDesign && <section aria-label="本轮测试设计"><h3>本轮测试设计</h3><ApiTestDesign data={testDesign.data} /></section>}
+              {testDesign && currentFlow && !turn?.draft ? <details className="aw-details"><summary>之前的链路草稿 · 本轮未更新</summary><p className="aw-muted">以下草稿和待确认项来自之前的链路规划；本轮源码取证的结论请查看上方测试设计。</p>{flowPreview}</details> : (!testDesign || currentFlow) && flowPreview}
+            </>}
+            {view === 'memory' && <><h3>本轮使用的记忆</h3><p className="aw-muted">仅引用适用于当前仓库版本与链路的已确认知识。模型建议经你确认后才进入长期记忆。</p>
+              {turn?.recalledMemories.length ? turn.recalledMemories.map(m => <article className="aw-memory" key={m.id}><p>{m.content}</p><small>{m.context.repository?.branch} · {m.context.repository?.commitId.slice(0, 8)}</small></article>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本轮尚未引用长期记忆" />}
+              {!!turn?.plan?.memorySuggestions.length && <><h3>建议记住</h3>{turn.plan.memorySuggestions.map((m, i) => <article className="aw-memory" key={i}><p>{m}</p><Button size="small" disabled={!lastAssistant || !session?.context.repository?.commitId} onClick={() => remember(m, lastAssistant!.id)}>检查并记住</Button></article>)}</>}
+              <h3>当前范围的长期记忆</h3>{memories.map(m => <article className={`aw-memory${m.state !== 'CONFIRMED' ? ' is-retired' : ''}`} key={m.id}><p>{m.content}</p><small>{m.state === 'CONFIRMED' ? '已确认' : m.state === 'SUPERSEDED' ? '已被修订' : '已停用'} · {m.context.repository?.commitId.slice(0, 8)}</small>
+                <div><Button type="link" size="small" onClick={() => navigate(`/agent/${m.sourceSessionId}`)}>来源会话</Button>{m.state === 'CONFIRMED' && <><Button type="text" size="small" disabled={!lastAssistant} onClick={() => remember(m.content, lastAssistant!.id, m.id)}>纠正</Button><Button type="text" size="small" disabled={busy} onClick={() => void perform(async () => { await agentWorkspace.retire(session!.id, m.id); setMemories(await agentWorkspace.memories(session!.id, true)); })}>停用</Button></>}</div></article>)}
+            </>}
+          </div>
+  </div>;
+  return <div className="agent-workspace">
+
+    <aside className="aw-history">{historyPanel}</aside>
+    <main className="aw-work" data-detail-page-root>
+      <header className="aw-header"><div className="aw-heading"><Button className="aw-history-trigger" type="text" icon={<HistoryOutlined />} aria-label="打开会话历史" onClick={() => setHistoryOpen(true)} /><span className="aw-logo"><RobotOutlined /></span>
+        <div><h1>{session?.title || 'Agent 工作区'}</h1><p>描述目标，一起完成分析、规划、执行与观察</p></div></div>
+        <div className="aw-header-actions">{session && <><Button type="text" icon={<EditOutlined />} aria-label="重命名会话" onClick={() => setRename(session.title)} /><Button type="text" disabled={working || waiting || busy} onClick={() => command('archive', { archived: !session.archived })}>{session.archived ? '恢复会话' : '归档'}</Button></>}
+          <Button id="aw-panel-toggle" icon={<FolderOpenOutlined />} aria-expanded={panelOpen} aria-controls="aw-inspector" onClick={() => { if (!panelOpen) setView(testDesign ? 'flow' : 'tasks'); setPanelOpen(open => !open); }}>任务与产物{session?.artifacts.length ? ` · ${session.artifacts.length}` : ''}</Button>
+          <Link className="aw-console-link" to="/console"><ControlOutlined /> 专业控制台</Link></div>
+      </header>
+      <div className="aw-context-bar"><span className="aw-repository" title={context.repository?.repositoryKey}><FolderOpenOutlined /> {context.repository?.repositoryKey ? repositoryName(context.repository.repositoryKey) : '未选择仓库'}</span>
+        {context.repository?.repositoryKey && <span>{context.repository.branch || '待选分支'} · {context.repository.commitId.slice(0, 8) || '待选提交'}</span>}
+        {currentFlow && <Tag>{currentFlow.name || '已有链路'} · v{currentFlow.revision}</Tag>}<span>环境：{context.environment || '未选择'}</span>
+      </div>
+      {session?.archived && <Alert banner type="info" message="此会话已归档，恢复后可以继续对话。" />}
+      <div className="aw-body">
+        <section className="aw-chat" aria-label="Agent 对话">
+          <div className="aw-messages" role="log" aria-live="polite"><div className="aw-conversation">
+            {loading ? <div className="aw-loading"><Spin /> 正在恢复会话…</div> : !session?.messages.length ? <div className="aw-welcome"><h2>{repositoryTask ? '这次想了解仓库的哪一部分？' : '这次想完成什么？'}</h2>
+              <p>{repositoryTask ? '补充希望查明的问题，或上传参考文件。分析进度、结果和后续追问会保存在同一会话中；新结论需审阅并采用后才更新仓库背景。' : '在输入框旁选择任务上下文，输入 @ 委派任务，或直接描述目标。对话、参考文件、任务进度和产物都会保存。'}</p>
+              <div className="aw-starters">{starters.filter(({task})=>skills.some(s=>s.id===task)).map(({ task, goal }) => <button key={goal} type="button" onClick={() => { setInput(`${repositoryTask && context.repository?.modulePaths?.length ? `重点关注模块：${context.repository.modulePaths.join('、')}。\n` : ''}${goal}`); setBuiltinTask(task); }}><span>@{labelFor(task)}</span>{goal}<ArrowRightOutlined /></button>)}</div>
+            </div> : session.messages.map(m => <article className={`aw-message is-${m.role}`} key={m.id}><div className="aw-message-label">{m.role === 'user' ? '你' : <><RobotOutlined /> Octopus</>}<time>{new Date(m.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>
+              <div className="aw-bubble"><p>{m.content}</p>{!!m.files?.length && <div className="aw-message-files">{m.files.map((f, i) => <span key={i}><FileTextOutlined /> {f}</span>)}</div>}</div>
+              {m.role === 'user' && session.turns.filter(t => t.id === m.turnId).map(t => <details className="aw-message-context" key={t.id}><summary>{t.skill ? <strong>@{t.skill.name} · </strong> : t.builtinTask && <strong>@{builtinTaskLabel(t.builtinTask)} · </strong>}本轮上下文</summary><p>{describeContext(t.context)}</p></details>)}
+              {m.role === 'user' && session.turns.find(t => t.id === m.turnId)?.documents?.map((d, i) => <details className="aw-document" key={i}><summary><FileTextOutlined /> 查看 {d.name}</summary><pre>{d.content}</pre></details>)}
+              <Button type="text" size="small" icon={<BookOutlined />} disabled={!session.context.repository?.commitId} onClick={() => remember(m.content, m.id)}>记住</Button>
+            </article>)}
+            {working && <div className="aw-thinking" role="status"><Spin size="small" />{phaseLabels[turn!.phase] || '处理中'} · 任务进度已保存，可以离开后继续查看</div>}
+            {turn?.error && <Alert type="error" showIcon message="本轮任务未完成" description={turn.error} action={<Button size="small" disabled={busy || working || session?.archived} onClick={() => command('resume')}>继续重试</Button>} />}
+            {waiting && <Alert type="warning" showIcon message="即将发送业务请求" description={`${turn!.tasks.some(t=>t.plan.action==='RUN_REGRESSION') ? '变更回归；' : `场景：${turn!.context.scenarioId || '未选择'}；`}环境：${turn!.context.environment || '未选择'}。${turn!.tasks.some(t=>t.plan.action==='RUN_REGRESSION') ? `版本：${turn!.context.baseCommitId?.slice(0,8)} → ${turn!.context.repository?.commitId.slice(0,8)}；目标版本需已部署到该环境。` : '本次执行使用已确认的场景版本。'}`} action={<Button type="primary" size="small" disabled={busy} onClick={() => command('execute', { taskId: turn!.tasks.find(t => ['RUN_SCENARIO','RUN_REGRESSION'].includes(t.plan.action) && t.state !== 'COMPLETED')?.id })}>执行测试</Button>} />}
+            {turn && <section className="aw-task-summary" aria-label="本轮任务进度">
+              <header><strong>{stateLabels[turn.state] || turn.state}</strong><span>{turn.tasks.length ? `${completedTasks} / ${turn.tasks.length} 项任务` : '尚未生成计划'}</span><Button type="link" size="small" onClick={() => openPanel('tasks')}>查看详情 <ArrowRightOutlined /></Button></header>
+              <div className="aw-phase-track">{['PLANNING', 'EXECUTING', 'OBSERVING'].map(phase => <span key={phase} className={turn.phase === phase ? 'is-active' : ''}>{phaseLabels[phase]}</span>)}</div>
+              <p>{activeTask?.plan.goal || (turn.state === 'READY' ? '本轮已完成，可以审阅结果或继续补充目标。' : turn.error || '正在准备本轮计划。')}</p>
+              {['PAUSED', 'NEEDS_INPUT'].includes(turn.state) && <Button size="small" icon={<PlayCircleOutlined />} disabled={busy || session?.archived} onClick={() => command('resume')}>继续任务</Button>}
+            </section>}
+            {(currentFlow || !!session?.artifacts.length) && <div className="aw-output-links" aria-label="会话产物">
+              {testDesign && <Button icon={<FileTextOutlined />} onClick={() => openPanel('flow')}>查看本轮测试设计 · {(testDesign.data.testItems as unknown[]).length} 项</Button>}
+              {!testDesign && currentFlow && <Button icon={<FileTextOutlined />} onClick={() => openPanel('flow')}>查看链路草稿 · {currentFlow.nodes.length} 个调用</Button>}
+              {!!session?.artifacts.length && <Button icon={<FolderOpenOutlined />} onClick={() => openPanel('tasks')}>查看产物与证据 · {session.artifacts.length}</Button>}
+            </div>}
+            <div ref={messagesEnd} />
+          </div></div>
+          <div className="aw-composer"><div className="aw-composer-inner">
+            {error && <Alert type="error" showIcon message={error} closable onClose={() => setError('')} />}
+            {pollError && <Alert type="warning" showIcon message="任务状态暂未同步" description={pollError} />}
+            {skillsError && <Alert type="error" message={skillsError} />}
+            {models?.length === 0 && skillRequiresModel(selectedSkill) && !(working || waiting) && <div className="aw-model-hint">尚未配置可用模型。会话仍会保存，<button type="button" onClick={() => navigate('/admin')}>配置模型</button>后可继续任务。</div>}
+            <div className="aw-files">{documents.map((d, i) => <Tag key={`${d.name}-${i}`} closable={!locked} onClose={() => setDocuments(items => items.filter((_, j) => j !== i))}><FileTextOutlined /> {d.name}</Tag>)}</div>
+            <TaskComposer tasks={capabilityOptions(skills)} value={input} onChange={setInput} disabled={locked || loading} onSend={send} task={builtinTask} onTaskChange={setBuiltinTask}
+              contextSummary={hasContext ? <button type="button" className="aw-context-chip" disabled={locked} title={describeContext(context)} onClick={openContext}><FolderOpenOutlined /> {describeContext(context)}</button> : null}
+              actions={<><input ref={fileInput} type="file" multiple hidden accept={PLANNING_FILE_ACCEPT} onChange={e => { const files = Array.from(e.target.files || []); e.target.value = ''; void upload(files); }} />
+                <Button type="text" icon={<PaperClipOutlined />} loading={uploading} disabled={locked || documents.length >= 6} onClick={() => fileInput.current?.click()}>上传文件</Button>
+                <Button type="text" icon={<SettingOutlined />} disabled={locked || loading} onClick={openContext}>任务上下文</Button></>}
+              sendAction={working || waiting ? <Button icon={<PauseOutlined />} disabled={busy} onClick={() => command('pause')}>暂停后续任务</Button> : <Button type="primary" icon={<SendOutlined />} disabled={!canSend} loading={busy} onClick={send}>发送</Button>} />
+            {taskRequirement && <div className="aw-task-requirement" role="status"><span>{taskRequirement}</span><button type="button" disabled={locked} onClick={openContext}>补充上下文 <ArrowRightOutlined /></button></div>}
+            <p className="aw-upload-hint">PDF、DOCX、Markdown、TXT、JSON、YAML、CSV、XML · 最多 6 个，每个 5 MB · 参考文件随消息保存</p>
+          </div></div>
+        </section>
+      </div>
+    </main>
+    <DetailPage title="任务与产物" open={panelOpen} onClose={closePanel}>{inspector}</DetailPage>
+    <Drawer title="会话历史" open={historyOpen} onClose={() => setHistoryOpen(false)} placement="left" width={300}>{historyPanel}</Drawer>
+    <Modal title="任务上下文" open={contextOpen} onCancel={() => { setContext(contextBeforeEdit.current); setContextOpen(false); }} onOk={() => setContextOpen(false)} okText="使用此上下文" width={800}>
+      <p className="aw-muted">仓库提供代码分析范围；关联对象决定本次是在新建、演进、验证还是诊断。上下文在发送消息时保存。</p>
+      {builtinTask && <p className="aw-context-task">@{labelFor(builtinTask)}{taskRequirement && <span> · {taskRequirement}</span>}</p>}
+      <ProjectScopeFields repositoryLabel="仓库" value={context.repository || emptyContextScope()} withVersion disabled={locked}
+        baseCommitId={context.baseCommitId} onBaseCommitChange={selectedSkill?.execution.requiredContext.includes('baseCommit') ? baseCommitId => setContext(c => ({...c, baseCommitId})) : undefined}
+        onChange={repository => setContext(c => ({ ...c, reviewTarget: null, repository: repository.repositoryKey ? repository : null,
+          baseCommitId: repository.repositoryKey === c.repository?.repositoryKey && repository.branch === c.repository?.branch && JSON.stringify(repository.modulePaths) === JSON.stringify(c.repository?.modulePaths) ? c.baseCommitId : undefined }))} />
+      {builtinTask === 'REVIEW_CODE' && <><ReviewTargetFields scope={context.repository} value={context.reviewTarget} disabled={locked} onChange={reviewTarget=>setContext(c=>({...c,reviewTarget}))}/><label>模型<Select aria-label="审查模型" allowClear style={{width:'100%'}} value={context.model || undefined} placeholder="使用默认可用模型" options={(models || []).map(m=>({value:m.name,label:`${m.name} · ${m.modelId}`}))} onChange={model=>setContext(c=>({...c,model}))}/></label></>}
+      {builtinTask !== 'REVIEW_CODE' && <div className="aw-context-fields">
+        {!selectedSkill?.execution.allowedActions.includes('RUN_REGRESSION') && <><label>已有链路<Select aria-label="已有链路" allowClear showSearch optionFilterProp="label" value={context.flowId ? `${context.flowId}:${context.flowRevision}` : undefined} placeholder="新建链路可留空" options={flows.map(f => ({ value: `${f.definition.flowId}:${f.definition.revision}`, label: `${f.definition.name} · v${f.definition.revision} · ${f.status === 'CONFIRMED' ? '已确认' : '草稿'}` }))} onChange={value => { const selected = flows.find(f => `${f.definition.flowId}:${f.definition.revision}` === value); setContext(c => ({ ...c, flowId: selected?.definition.flowId, flowRevision: selected?.definition.revision, scenarioId: null, runId: null, testPointId: null })); }} /></label>
+        <label>基础测试点<Select aria-label="基础测试点" allowClear value={context.testPointId || undefined} placeholder="生成测试覆盖时选择" options={(flows.find(f => f.definition.flowId === context.flowId && f.definition.revision === context.flowRevision)?.definition.testPoints || currentFlow?.testPoints || []).map(p => ({ value: p.id, label: p.title }))} onChange={testPointId => setContext(c => ({ ...c, testPointId }))} /></label></>}
+        <label>执行环境<Input aria-label="执行环境" value={context.environment} maxLength={100} onChange={e => setContext(c => ({ ...c, environment: e.target.value }))} placeholder="例如 test" /></label>
+        {!selectedSkill?.execution.allowedActions.includes('RUN_REGRESSION') && <><label>运行版本<Select aria-label="测试场景" allowClear showSearch optionFilterProp="label" value={context.scenarioId || undefined} placeholder="运行现有测试时选择" options={scenarios.filter(s => !context.flowId || s.flowId === context.flowId && s.flowRevision === context.flowRevision).map(s => ({ value: s.id, label: `${s.testPointId} · v${s.flowRevision} · ${s.id.slice(0, 8)}` }))} onChange={scenarioId => setContext(c => ({ ...c, scenarioId }))} /></label>
+        <label>运行记录<Select aria-label="运行记录" allowClear showSearch optionFilterProp="label" value={context.runId || undefined} placeholder="观察或诊断时选择" options={runs.filter(r => !context.scenarioId || r.scenarioId === context.scenarioId).map(r => ({ value: r.id, label: `${r.verdict} · ${new Date(r.createdAt).toLocaleString('zh-CN')} · ${r.id.slice(0, 8)}` }))} onChange={runId => setContext(c => ({ ...c, runId }))} /></label>
+        <label>模型<Select aria-label="工作台模型" allowClear value={context.model || undefined} placeholder="使用默认可用模型" options={(models || []).map(m => ({ value: m.name, label: `${m.name} · ${m.modelId}` }))} onChange={model => setContext(c => ({ ...c, model }))} /></label></>}
+      </div>}
+      {!contextReady(context) && <Alert type="warning" message="请选择完整的分支与提交后再发送任务。" />}
+    </Modal>
+    <Modal title="重命名会话" open={rename !== null} onCancel={() => setRename(null)} onOk={() => { command('rename', { title: rename || '新会话' }); setRename(null); }}><Input aria-label="会话名称" value={rename || ''} maxLength={160} onChange={e => setRename(e.target.value)} /></Modal>
+    <Modal title={memoryDraft?.replaces ? '纠正长期记忆' : '保存长期记忆'} open={!!memoryDraft} onCancel={() => setMemoryDraft(null)} confirmLoading={busy} onOk={() => void perform(async () => { if (!session || !memoryDraft) return; await agentWorkspace.remember(session.id, memoryDraft); setMemories(await agentWorkspace.memories(session.id, true)); setMemoryDraft(null); message.success('已保存，后续同范围任务可引用'); })}>
+      <p className="aw-muted">检查结论是否准确。记忆绑定来源消息的仓库版本和链路，修订后旧记忆保留记录并停止引用。</p><Input.TextArea aria-label="长期记忆内容" value={memoryDraft?.content || ''} maxLength={2000} rows={6} onChange={e => setMemoryDraft(m => m ? { ...m, content: e.target.value } : null)} />
+    </Modal>
+  </div>;
+}

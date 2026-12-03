@@ -26,6 +26,10 @@ public class RepositoryAnalysisService {
         RepositoryCatalogClient.BackgroundPacket packet;Report report;FlowFailure.Detail failure;
         RepositoryCatalogClient.Inventory inventory; RepositoryAnalysisWorkflow.Plan plan;
         int synthesisAttempts; List<RepositoryAnalysisWorkflow.TaskRun> tasks; String currentTaskId,previousFailure; List<String> summarizedTaskIds;
+        Map<String,Object> lastFormatDiagnostic;
+        Map<String,Object> lastValidationDiagnostic;
+        int synthesisCharacterBudget;
+        List<Map<String,Object>> synthesisHistory=new ArrayList<>();
         Run(Request request){this.request=request;}
     }
     private final RepositoryAnalysisStore store;private final RepositoryCatalogClient catalog;private final FlowModelClient llm;
@@ -57,7 +61,7 @@ public class RepositoryAnalysisService {
         var adopted=store.adopted(id(new Request(key,branch,commit,environment,"")));
         if(adopted!=null)return view(adopted.run());
         if(store.get(id(new Request(key,branch,commit,environment,"")))!=null)
-            throw new FlowFailure(FlowFailure.Code.CONTEXT_UNAVAILABLE,null,"该版本尚无已采用背景，请在背景分析或任务历史中采用已完成的结论后再补全步骤");
+            throw new FlowFailure(FlowFailure.Code.CONTEXT_UNAVAILABLE,null,"该版本尚无已采用背景，请在任务历史中采用已完成的结论后再补全步骤");
         return null;
     }
 
@@ -94,6 +98,28 @@ public class RepositoryAnalysisService {
     static Report mapReferences(Report report,Map<String,String> refs) {
         java.util.function.Function<List<String>,List<String>> map=ids->ids.stream().map(refs::get).distinct().toList();
         return new Report(report.summary(),report.modules().stream().map(m->new ModuleRole(m.modulePath(),m.role(),map.apply(m.evidenceIds()))).toList(),report.rules().stream().map(r->new Rule(r.title(),r.kind(),r.description(),r.modulePaths(),r.clientPreparation(),map.apply(r.evidenceIds()),r.uncertainties())).toList(),report.questions());
+    }
+    /** Safe reference diagnostics: never echo arbitrary model values or source bodies. */
+    static List<Map<String,Object>> referenceIssues(Report report,RepositoryCatalogClient.BackgroundPacket packet) {
+        if(report==null)return List.of();
+        var sources=new HashMap<String,RepositoryCatalogClient.SourceEvidence>();packet.sources().forEach(s->sources.put(s.id(),s));
+        var issues=new ArrayList<Map<String,Object>>();
+        if(report.modules()!=null)for(int i=0;i<report.modules().size();i++) {
+            var module=report.modules().get(i);if(module!=null)referenceIssues(module.evidenceIds(),"report.modules["+i+"].evidenceIds",sources,issues);
+        }
+        if(report.rules()!=null)for(int i=0;i<report.rules().size();i++) {
+            var rule=report.rules().get(i);if(rule!=null)referenceIssues(rule.evidenceIds(),"report.rules["+i+"].evidenceIds",sources,issues);
+        }
+        return List.copyOf(issues);
+    }
+    private static void referenceIssues(List<String> ids,String path,Map<String,RepositoryCatalogClient.SourceEvidence> sources,List<Map<String,Object>> issues) {
+        if(ids==null)return;
+        for(int i=0;i<ids.size() && issues.size()<12;i++) {
+            String id=ids.get(i);var source=sources.get(id);
+            if(source!=null && !source.kind().equals("UNSUPPORTED") && !source.text().isBlank())continue;
+            issues.add(Map.of("field",path+"["+i+"]","reference",id!=null && id.matches("S[1-9][0-9]{0,4}")?id:"<invalid>",
+                    "reason",source==null?"UNKNOWN_REFERENCE":source.kind().equals("UNSUPPORTED")?"UNSUPPORTED_SOURCE":"EMPTY_SOURCE"));
+        }
     }
     /** Only fixed schema paths, numeric indices/counts and static instructions enter this diagnostic. */
     static final class ReportValidationException extends IllegalArgumentException {

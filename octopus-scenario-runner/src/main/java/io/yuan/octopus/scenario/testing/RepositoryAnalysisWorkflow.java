@@ -20,7 +20,7 @@ public final class RepositoryAnalysisWorkflow {
         TaskRun(Task task){this.task=task;}
     }
     public record TaskView(Task task,String state,int rounds,int attempts,String model,String error,Report memory,int sourceCount,String activity,List<String> pendingFiles,List<String> sourceFiles,List<Map<String,Object>> toolHistory,String toolFeedback) {}
-    public record Progress(String summary,List<TaskView> tasks,String currentTaskId,List<String> summarizedTaskIds,int synthesisAttempts) {}
+    public record Progress(String summary,List<TaskView> tasks,String currentTaskId,List<String> summarizedTaskIds,int synthesisAttempts,int synthesisCharacterBudget,List<Map<String,Object>> synthesisHistory) {}
     private final RepositoryAnalysisStore store; private final RepositoryCatalogClient catalog; private final FlowModelClient llm;
     RepositoryAnalysisWorkflow(RepositoryAnalysisStore store,RepositoryCatalogClient catalog,FlowModelClient llm){this.store=store;this.catalog=catalog;this.llm=llm;}
 
@@ -38,6 +38,7 @@ public final class RepositoryAnalysisWorkflow {
             if(run.plan==null) {
                 if(!store.update(id,owner,r->r.state="PLANNING"))return;
                 var planContext=new LinkedHashMap<String,Object>();planContext.put("stage","PLAN");planContext.put("goal",Objects.toString(run.request.goal(),""));planContext.put("repository",overview(run.inventory));planContext.put("previousFailure",Objects.toString(run.previousFailure,""));
+                attachFormatCorrection(planContext,run,"");
                 planContext.put("allowedModulePaths",run.inventory.modules().stream().map(RepositoryCatalogClient.Module::modulePath).toList());
                 planContext.put("planConstraints",Map.of("maxTasks",32,"moduleAssignment","modulePaths 只能原样复制 allowedModulePaths；每个模块恰好分配一次。目录、模块展示名称和 projectId 都不是 modulePath。不能补写、缩写或创建父级聚合模块。",
                     "rootConfiguration","根目录公共文件可在任一相关任务中取证；仅当 allowedModulePaths 中包含根模块标识时才分配根模块，保留标识原样（包括空字符串）。",
@@ -46,7 +47,7 @@ public final class RepositoryAnalysisWorkflow {
                     var response=llm.repositoryStage(run.request.model(),planContext);
                     try {
                         var plan=parse(response,Plan.class);validatePlan(plan,run.inventory);
-                        if(!store.update(id,owner,r->{r.plan=plan;r.model=response.model();r.previousFailure=null;r.tasks=new ArrayList<>(plan.tasks().stream().map(TaskRun::new).toList());r.state="ANALYZING";}))return;
+                        if(!store.update(id,owner,r->{r.plan=plan;r.model=response.model();r.previousFailure=null;r.lastFormatDiagnostic=null;r.tasks=new ArrayList<>(plan.tasks().stream().map(TaskRun::new).toList());r.state="ANALYZING";}))return;
                         break;
                     } catch(ReportValidationException invalid) {
                         planContext.put("previousFailure",invalid.getMessage());
@@ -54,6 +55,7 @@ public final class RepositoryAnalysisWorkflow {
                         if(attempt==2)throw invalid;
                     } catch(FlowFailure invalid) {
                         if(invalid.code!=FlowFailure.Code.MODEL_RESPONSE_INVALID)throw invalid;
+                        if(!recordFormatFailure(id,owner,"PLAN","",response,Plan.class,invalid,attempt+1,planContext))return;
                         planContext.put("previousFailure",invalid.getMessage());
                         if(!store.update(id,owner,r->r.previousFailure=invalid.getMessage()))return;
                         if(attempt==2)throw invalid;
@@ -66,6 +68,7 @@ public final class RepositoryAnalysisWorkflow {
                 if(run.tasks.get(index).memory!=null)continue;
                 stage="REPOSITORY_MODULE";
                 int corrections=0, formatCorrections=0, toolCorrections=0;
+                Decision candidateToCorrect=null;
                 if(!store.update(id,owner,r->{r.currentTaskId=r.tasks.get(position).task.id();r.state="ANALYZING";r.tasks.get(position).state="ANALYZING";if(r.tasks.get(position).toolHistory==null)r.tasks.get(position).toolHistory=new ArrayList<>();}))return;
                 while(true) {
                     run=store.get(id);var task=run.tasks.get(position);
@@ -81,8 +84,11 @@ public final class RepositoryAnalysisWorkflow {
                     context.put("remainingFiles",24-task.sources.size());context.put("memoryCharacterBudget",4500);
                     context.put("toolConstraints",Map.of("maxFilesPerRead",6,"uniqueFiles",true,"pathSource","从 filePage 或之前 LIST 的结果复制精确相对路径；找不到时先 LIST，不猜测路径。","rejectedActions","toolHistory 中 rejected=true 的操作未执行；根据 issues 修正，不能当作已读取证据。"));
                     context.put("previousFailure",Objects.toString(task.error,""));
+                    attachFormatCorrection(context,run,task.task.id());
+                    attachValidationCorrection(context,run,task.task.id());
+                    if(candidateToCorrect!=null)context.put("candidateToCorrect",candidateToCorrect);
                     context.put("toolFeedback",Objects.toString(task.toolFeedback,""));
-                    context.put("upstreamMemories",run.tasks.stream().filter(t->t.memory!=null && task.task.dependsOn().contains(t.task.id())).map(t->Map.of("taskId",t.task.id(),"memory",t.memory)).toList());
+                    context.put("upstreamMemories",run.tasks.stream().filter(t->t.memory!=null && task.task.dependsOn().contains(t.task.id())).map(RepositoryAnalysisWorkflow::upstreamContext).toList());
                     if(!store.update(id,owner,r->{var t=r.tasks.get(position);t.attempts++;t.activity=summarizeOnly?"SUMMARIZING":"GENERATING";t.pendingFiles=List.of();}))return;
                     var response=llm.repositoryStage(run.request.model(),context);
                     Decision decision;
@@ -91,10 +97,12 @@ public final class RepositoryAnalysisWorkflow {
                         if(invalid.code!=FlowFailure.Code.MODEL_RESPONSE_INVALID)throw invalid;
                         String feedback=invalid.getMessage()+"。请按当前阶段结构重新输出一个完整 JSON 对象；DONE 必须包含 memory，evidenceIds 只能来自 allowedEvidenceIds。";
                         int repair=++formatCorrections;
-                        if(!store.update(id,owner,r->{var t=r.tasks.get(position);t.model=response==null?null:response.model();t.error=feedback;t.toolFeedback="格式修正 "+Math.min(repair,2)+"/2："+feedback;}))return;
+                        if(!recordFormatFailure(id,owner,"ANALYZE",task.task.id(),response,Decision.class,invalid,repair,context))return;
+                        if(!store.update(id,owner,r->{var t=r.tasks.get(position);t.model=response==null?null:response.model();t.error=feedback;t.toolFeedback=(repair>2?"格式修正次数已用完：":"格式修正 "+repair+"/2：")+feedback;}))return;
                         if(repair>2)throw invalid;
                         continue;
                     }
+                    if(run.lastFormatDiagnostic!=null && !store.update(id,owner,r->r.lastFormatDiagnostic=null))return;
                     var issues=toolIssues(decision,run.inventory);
                     if(!issues.isEmpty()) {
                         int correction=++toolCorrections;
@@ -116,18 +124,22 @@ public final class RepositoryAnalysisWorkflow {
                         try {
                             var memory=decision.memory();validateReport(memory,modelPacket(packet(run.inventory,task.sources)));
                             require(modulePaths(memory).equals(new TreeSet<>(task.task.modulePaths())) && memory.modules().size()==task.task.modulePaths().size(),"分项记忆必须包含全部分配模块");
+                            reportRequire(canonical(memory).length()<=6000,"分项记忆过长，请将整个 memory JSON 压缩至 4500 字符以内，保留全部模块和关键证据，合并重复规则");
                             memory=restoreReferences(memory,packet(run.inventory,task.sources));
-                            require(canonical(memory).length()<=6000,"分项记忆过长，请将整个 memory JSON 压缩至 4500 字符以内，保留全部模块和关键证据，合并重复规则");
                             saved=safeReport(memory);
                         } catch(IllegalArgumentException invalid) {
-                            if(corrections++>=2)throw invalid;
-                            String feedback="记忆未保存："+invalid.getMessage()+"。请根据已有 sources 修正后再次提交 DONE；evidenceIds 只可使用 allowedEvidenceIds 中的编号。UNSUPPORTED 和空源码不可引用；缺少证据的模块用空 evidenceIds 并说明未知，不要捏造规则。";
-                            if(!store.update(id,owner,r->{var t=r.tasks.get(position);t.toolFeedback=feedback;t.error=feedback;t.rounds++;}))return;
+                            int repair=++corrections;
+                            if(!recordValidationFailure(id,owner,"ANALYZE",task.task.id(),response,Decision.class,decision.memory(),modelPacket(packet(run.inventory,task.sources)),invalid,repair,context))return;
+                            String feedback="记忆未保存："+FlowFailure.safeValidationReason(invalid)+"。请根据已有 sources 修正后再次提交 DONE；evidenceIds 只可使用 allowedEvidenceIds 中的编号。UNSUPPORTED 和空源码不可引用；缺少证据的模块用空 evidenceIds 并说明未知，不要捏造规则。";
+                            if(!store.update(id,owner,r->{var t=r.tasks.get(position);t.toolFeedback=(repair>2?"契约修正次数已用完：":"契约修正 "+repair+"/2：")+feedback;t.error=feedback;t.rounds++;}))return;
+                            if(repair>2)throw invalid;
+                            candidateToCorrect=canonical(decision).length()<=16000?decision:null;
                             continue;
                         }
-                        if(!store.update(id,owner,r->{var t=r.tasks.get(position);t.memory=saved;t.model=response.model();t.state="COMPLETED";t.activity="COMPLETED";t.pendingFiles=List.of();t.error=null;t.rounds++;r.packet=packet(r.inventory,allSources(r));}))return;
+                        if(!store.update(id,owner,r->{var t=r.tasks.get(position);t.memory=saved;t.model=response.model();t.state="COMPLETED";t.activity="COMPLETED";t.pendingFiles=List.of();t.error=null;t.toolFeedback=null;t.rounds++;r.lastValidationDiagnostic=null;r.packet=packet(r.inventory,allSources(r));}))return;
                         break;
                     } else if(decision.action().equals("READ")) {
+                        candidateToCorrect=null;
                         var old=task.sources.stream().map(RepositoryCatalogClient.SourceEvidence::filePath).toList();
                         var fresh=decision.files().stream().filter(f->!old.contains(f)).toList();
                         if(fresh.isEmpty() || old.size()+fresh.size()>24) {
@@ -146,6 +158,7 @@ public final class RepositoryAnalysisWorkflow {
                         }
                         if(!store.update(id,owner,r->{var t=r.tasks.get(position);t.error=null;t.sources.addAll(sources);t.toolHistory.add(Map.of("action","READ","files",fresh,"at",java.time.Instant.now().toString()));t.toolFeedback="已读取新文件；重复文件复用 sources 中的已有证据。";t.rounds++;}))return;
                     } else if(decision.action().equals("LIST")) {
+                        candidateToCorrect=null;
                         var page=filePage(run.inventory,task.task,decision.prefix(),decision.query(),decision.offset()==null?0:decision.offset(),false);
                         if(!store.update(id,owner,r->{var t=r.tasks.get(position);t.toolFeedback=canonical(page).equals(canonical(t.filePage))?"本次查询与上次相同，请读取已列出的文件或换用新的查询条件；不要重复相同查询。":"目录查询已完成，文件名见 filePage，查询记录见 toolHistory。";t.error=null;t.filePage=page;t.toolHistory.add(Map.of("action","LIST","prefix",Objects.toString(decision.prefix(),""),"query",Objects.toString(decision.query(),""),"offset",page.get("offset"),"total",page.get("total"),"at",java.time.Instant.now().toString()));t.rounds++;}))return;
                     } else throw new IllegalArgumentException("未知分析动作");
@@ -156,8 +169,15 @@ public final class RepositoryAnalysisWorkflow {
             require(run.tasks.stream().allMatch(t->t.memory!=null),"全部分项记忆就绪后才能总结归纳");
             if(!store.update(id,owner,r->{r.currentTaskId=null;r.state="SYNTHESIZING";}))return;
             var context=new LinkedHashMap<String,Object>();context.put("stage","SYNTHESIZE");context.put("goal",Objects.toString(run.request.goal(),""));context.put("repository",overview(run.inventory));
+            attachFormatCorrection(context,run,"");
+            attachValidationCorrection(context,run,"");
             context.put("previousFailure",Objects.toString(run.previousFailure,""));
-            context.put("outputCharacterBudget",Math.max(10000,run.inventory.modules().size()*180+6000));
+            int outputBudget=run.synthesisCharacterBudget>0?run.synthesisCharacterBudget:Math.max(10000,run.inventory.modules().size()*180+6000);
+            // Old checkpoints did not retain provider finish reasons. A long incomplete JSON still warrants a compact retry.
+            if(run.synthesisCharacterBudget==0 && shouldCompact(run.lastFormatDiagnostic,outputBudget))outputBudget=compactBudget(outputBudget,run.inventory.modules().size());
+            configureSynthesisBudget(context,outputBudget);
+            final int initialBudget=outputBudget;
+            if(!store.update(id,owner,r->r.synthesisCharacterBudget=initialBudget))return;
             context.put("reportLimits",Map.of("summaryCharacters",4000,"modules",64,"rules",40,"questions",30,"clientPreparationPerRule",12,"uncertaintiesPerRule",12,"textFieldCharacters",2000,"evidenceIdsPerItem",64,"totalCharacters",80000));
             context.put("consolidationInstructions","各分项记忆可能有重复问题。按同一主题合并为最多 30 条 questions，合并时保留所有未解决事项、适用模块和冲突；不要逐项照抄，也不要为通过数量校验删除未知信息。输出前核对 reportLimits、expectedTaskIds 和全部模块覆盖。");
             var expected=run.tasks.stream().map(t->t.task.id()).toList();context.put("expectedTaskIds",expected);
@@ -176,11 +196,22 @@ public final class RepositoryAnalysisWorkflow {
                 try {synthesis=parse(response,Synthesis.class);}
                 catch(FlowFailure invalid) {
                     if(invalid.code!=FlowFailure.Code.MODEL_RESPONSE_INVALID)throw invalid;
+                    if(!recordFormatFailure(id,owner,"SYNTHESIZE","",response,Synthesis.class,invalid,attempt+1,context))return;
+                    var diagnostic=RepositoryModelJson.diagnostic(response,Synthesis.class,invalid);
+                    if(shouldCompact(diagnostic,outputBudget)) {
+                        outputBudget=compactBudget(outputBudget,run.inventory.modules().size());
+                        configureSynthesisBudget(context,outputBudget);
+                        // A rejected full-length draft is not useful input for a shorter regeneration.
+                        context.remove("candidateToCorrect");
+                        final int nextBudget=outputBudget;
+                        if(!store.update(id,owner,r->r.synthesisCharacterBudget=nextBudget))return;
+                    }
                     if(!store.update(id,owner,r->r.previousFailure=invalid.getMessage()))return;
-                    if(++formatFailures>1)throw invalid;
+                    if(++formatFailures>1 || attempt==2)throw invalid;
                     context.put("previousFailure",invalid.getMessage());
                     continue;
                 }
+                context.remove("formatCorrection");
                 try {
                     validateReport(synthesis.report(),modelPacket(synthesisPacket));
                     synthesis=new Synthesis(synthesis.coveredTaskIds(),restoreReferences(synthesis.report(),synthesisPacket));
@@ -188,8 +219,9 @@ public final class RepositoryAnalysisWorkflow {
                 }
                 catch(IllegalArgumentException invalid) {
                     var detail=FlowFailure.validation(invalid);
+                    if(!recordValidationFailure(id,owner,"SYNTHESIZE","",response,Synthesis.class,parse(response,Synthesis.class).report(),modelPacket(synthesisPacket),invalid,validationFailures+1,context))return;
                     if(!store.update(id,owner,r->r.previousFailure=detail.getMessage()))return;
-                    if(++validationFailures>1)throw invalid;
+                    if(++validationFailures>1 || attempt==2)throw invalid;
                     context.put("previousFailure",detail.getMessage());
                     // Rejected drafts remain in memory only; every correction still receives all task memories.
                     // Keep the exact draft in the same short-ID namespace as this model context.
@@ -198,13 +230,93 @@ public final class RepositoryAnalysisWorkflow {
                     continue;
                 }
                 var report=safeReport(synthesis.report());
-                if(!store.update(id,owner,r->{r.report=report;r.summarizedTaskIds=List.copyOf(expected);r.model=response.model();r.failure=null;r.state="READY";}))return;
+                if(!store.update(id,owner,r->{r.report=report;r.summarizedTaskIds=List.copyOf(expected);r.model=response.model();r.failure=null;r.lastFormatDiagnostic=null;r.lastValidationDiagnostic=null;r.state="READY";
+                    appendSynthesisHistory(r,outputEvent(response,"COMPLETED",null,r.synthesisCharacterBudget));}))return;
                 break;
             }
         } catch(RuntimeException error) {
             var detail=failure(error instanceof IllegalArgumentException && !stage.equals("REPOSITORY_SOURCE") ? FlowFailure.validation(error) : error,stage);
             store.update(id,owner,r->{r.state="FAILED";r.failure=detail;if(r.currentTaskId!=null && r.tasks!=null)r.tasks.stream().filter(t->t.task.id().equals(r.currentTaskId) && t.memory==null).forEach(t->{t.state="FAILED";t.error=detail.message();});});
         }
+    }
+
+    private static void configureSynthesisBudget(Map<String,Object> context,int budget) {
+        context.put("outputCharacterBudget",budget);
+        context.put("compactOutputInstructions","最终报告是全部分项记忆的总览，详细规则仍保存在各项记忆中。整个 JSON 以 outputCharacterBudget 为目标，留足闭合对象空间：summary 尽量不超过 600 字符，每个模块 role 一句话；优先归纳 8 至 12 条跨模块或高影响规则，不逐条复制分项规则。每条只选最直接的证据，按主题合并 questions 并指出详细缺口对应的任务。必须保留全部 coveredTaskIds 和全部模块；不能靠遗漏模块、编造结论或清除未确认事项缩短输出。只返回完整 JSON，不接续上一段残缺输出。");
+    }
+    private static boolean shouldCompact(Map<String,Object> diagnostic,int budget) {
+        if(diagnostic==null)return false;
+        if(Set.of("length","max_tokens").contains(Objects.toString(diagnostic.get("finishReason"),"")))return true;
+        return Objects.toString(diagnostic.get("issue"),"").contains("可能未完整输出")
+                && diagnostic.get("responseCharacters") instanceof Number count && count.intValue()>=budget;
+    }
+    private static int compactBudget(int budget,int modules) {
+        return Math.min(budget,Math.max(4000+modules*80,(int)(budget*0.65)));
+    }
+    private static Map<String,Object> outputEvent(FlowModelClient.Response response,String action,String issue,int budget) {
+        var event=new LinkedHashMap<String,Object>();event.put("action",action);event.put("at",java.time.Instant.now().toString());
+        event.put("outputCharacterBudget",budget);event.put("responseCharacters",response==null || response.content()==null?0:response.content().length());
+        if(issue!=null)event.put("issue",issue);
+        // Reuse the diagnostic projection to keep provider strings out of logs and UI.
+        var metadata=RepositoryModelJson.diagnostic(response,Synthesis.class,new FlowFailure(FlowFailure.Code.MODEL_RESPONSE_INVALID));
+        for(String field:List.of("finishReason","completionTokens","maxOutputTokens","responseHash"))if(metadata.containsKey(field))event.put(field,metadata.get(field));
+        return event;
+    }
+    private static void appendSynthesisHistory(Run run,Map<String,Object> event) {
+        if(run.synthesisHistory==null)run.synthesisHistory=new ArrayList<>();
+        var entry=new LinkedHashMap<>(event);entry.put("attempt",run.synthesisAttempts);run.synthesisHistory.add(entry);
+        if(run.synthesisHistory.size()>20)run.synthesisHistory.removeFirst();
+    }
+
+    /** Upstream memories are investigation context, not citations in the current task's namespace. */
+    private static Map<String,Object> upstreamContext(TaskRun task) {
+        var report=task.memory;
+        return Map.of("taskId",task.task.id(),"contextOnly",true,"summary",report.summary(),
+                "modules",report.modules().stream().map(m->Map.of("modulePath",m.modulePath(),"role",m.role())).toList(),
+                "rules",report.rules().stream().map(r->Map.of("title",r.title(),"kind",r.kind(),"description",r.description(),
+                        "modulePaths",r.modulePaths(),"clientPreparation",r.clientPreparation(),"uncertainties",r.uncertainties())).toList(),"questions",report.questions());
+    }
+    private static void attachValidationCorrection(Map<String,Object> context,Run run,String taskId) {
+        var diagnostic=run.lastValidationDiagnostic;
+        if(diagnostic!=null && Objects.equals(context.get("stage"),diagnostic.get("stage")) && Objects.equals(taskId,diagnostic.get("taskId")))
+            context.put("validationCorrection",diagnostic);
+    }
+    private boolean recordValidationFailure(String id,String owner,String stage,String taskId,FlowModelClient.Response response,
+                                            Class<?> type,Report report,RepositoryCatalogClient.BackgroundPacket packet,IllegalArgumentException failure,int attempt,Map<String,Object> context) {
+        var diagnostic=new LinkedHashMap<>(RepositoryModelJson.diagnostic(response,type,FlowFailure.validation(failure)));
+        diagnostic.put("stage",stage);diagnostic.put("taskId",taskId);diagnostic.put("attempt",attempt);
+        diagnostic.put("referenceIssues",referenceIssues(report,packet));
+        diagnostic.put("at",java.time.Instant.now().toString());
+        context.put("validationCorrection",diagnostic);
+        return store.update(id,owner,r->{
+            r.lastValidationDiagnostic=diagnostic;
+            if(stage.equals("SYNTHESIZE"))appendSynthesisHistory(r,outputEvent(response,"VALIDATION_REPAIR",FlowFailure.validation(failure).getMessage(),r.synthesisCharacterBudget));
+            if(!taskId.isBlank())r.tasks.stream().filter(t->t.task.id().equals(taskId)).findFirst().ifPresent(t->{
+                var event=new LinkedHashMap<>(diagnostic);event.put("action","VALIDATION_REPAIR");event.put("issues",List.of(FlowFailure.validation(failure).getMessage()));
+                t.toolHistory.add(event);
+            });
+        });
+    }
+
+    private static void attachFormatCorrection(Map<String,Object> context,Run run,String taskId) {
+        var diagnostic=run.lastFormatDiagnostic;
+        if(diagnostic!=null && Objects.equals(context.get("stage"),diagnostic.get("stage")) && Objects.equals(taskId,diagnostic.get("taskId")))
+            context.put("formatCorrection",diagnostic);
+    }
+    private boolean recordFormatFailure(String id,String owner,String stage,String taskId,FlowModelClient.Response response,
+                                        Class<?> type,FlowFailure failure,int attempt,Map<String,Object> context) {
+        var diagnostic=new LinkedHashMap<>(RepositoryModelJson.diagnostic(response,type,failure));
+        diagnostic.put("stage",stage);diagnostic.put("taskId",taskId);diagnostic.put("attempt",attempt);
+        diagnostic.put("at",java.time.Instant.now().toString());
+        context.put("formatCorrection",diagnostic);
+        return store.update(id,owner,r->{
+            r.lastFormatDiagnostic=diagnostic;
+            if(stage.equals("SYNTHESIZE"))appendSynthesisHistory(r,outputEvent(response,"FORMAT_REPAIR",failure.getMessage(),r.synthesisCharacterBudget));
+            if(!taskId.isBlank())r.tasks.stream().filter(t->t.task.id().equals(taskId)).findFirst().ifPresent(t->{
+                var event=new LinkedHashMap<>(diagnostic);event.put("action","FORMAT_REPAIR");event.put("issues",List.of(failure.getMessage()));
+                t.toolHistory.add(event);
+            });
+        });
     }
 
     /** Diagnostics contain schema coordinates and counts, never arbitrary rejected model values. */
@@ -298,5 +410,5 @@ public final class RepositoryAnalysisWorkflow {
     private static String effectiveState(Run run,TaskRun task) {
         return task.memory==null && task.state.equals("ANALYZING") && Set.of("FAILED","CANCELLED").contains(run.state)?run.state:task.state;
     }
-    static Progress progress(Run run){return run.plan==null?null:new Progress(run.plan.summary(),run.tasks.stream().map(t->new TaskView(t.task,effectiveState(run,t),t.rounds,t.attempts,t.model,t.error,t.memory,t.sources.size(),t.activity,t.pendingFiles==null?List.of():t.pendingFiles,t.sources.stream().map(RepositoryCatalogClient.SourceEvidence::filePath).toList(),t.toolHistory==null?List.of():List.copyOf(t.toolHistory),t.toolFeedback)).toList(),run.currentTaskId,run.summarizedTaskIds==null?List.of():run.summarizedTaskIds,run.synthesisAttempts);}
+    static Progress progress(Run run){return run.plan==null?null:new Progress(run.plan.summary(),run.tasks.stream().map(t->new TaskView(t.task,effectiveState(run,t),t.rounds,t.attempts,t.model,t.error,t.memory,t.sources.size(),t.activity,t.pendingFiles==null?List.of():t.pendingFiles,t.sources.stream().map(RepositoryCatalogClient.SourceEvidence::filePath).toList(),t.toolHistory==null?List.of():List.copyOf(t.toolHistory),t.toolFeedback)).toList(),run.currentTaskId,run.summarizedTaskIds==null?List.of():run.summarizedTaskIds,run.synthesisAttempts,run.synthesisCharacterBudget,run.synthesisHistory==null?List.of():List.copyOf(run.synthesisHistory));}
 }

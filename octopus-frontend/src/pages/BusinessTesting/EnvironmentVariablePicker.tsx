@@ -42,7 +42,7 @@ export default function EnvironmentVariablePicker({ flow, operations, disabled, 
   const unavailable = (v: EnvironmentVariable) => !!flow.initialContext[v.key] || flow.nodes.some(n => n.outputs.some(o => o.key === v.key));
   return <div className="bt-param">
     <strong>从环境变量添加引用</strong>
-    <p className="bt-muted">仅添加变量名称和类型，不把值固定在流程中。运行时点击“加载环境配置与变量”读取所选环境的值。</p>
+    <p className="bt-muted">仅添加变量名称和类型，不把值固定在流程中。运行时自动读取所选环境的值。</p>
     <Space wrap><Select aria-label="变量来源环境" disabled={disabled || loading} value={environment} options={environmentOptions(environments)} onChange={setEnvironment} />
       <Button disabled={disabled} loading={loading} onClick={()=>setRevision(v=>v+1)}>刷新变量</Button></Space>
     <Select aria-label="可引用的环境变量" mode="multiple" style={{width:"100%",margin:"12px 0"}} disabled={disabled || loading} loading={loading} value={selected}

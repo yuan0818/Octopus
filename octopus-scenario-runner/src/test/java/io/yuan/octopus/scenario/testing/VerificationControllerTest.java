@@ -1,5 +1,6 @@
 package io.yuan.octopus.scenario.testing;
 
+import io.yuan.octopus.verification.VerificationPlan;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import org.junit.jupiter.api.Test;
@@ -32,5 +33,18 @@ class VerificationControllerTest {
         assertNull(controller.suggest(request).plan());
         when(model.verification(anyString(), anyMap())).thenReturn(new FlowModelClient.Response(TestingJson.canonical(new VerificationController.Draft(DatastoreChecksTest.check("SQL", "invented.id"), List.of(), List.of())), "model"));
         assertThrows(IllegalArgumentException.class, () -> controller.suggest(request));
+    }
+    @Test void manualAndGeneratedCountQueriesCannotAssertResultRowCount() {
+        var request = request();
+        var original = DatastoreChecksTest.check("SQL", "order.id");
+        var plan = new VerificationPlan(original.kind(), original.connection(), "本次订单恰好匹配一条",
+                new VerificationPlan.Sql(original.sql().table(), List.of(), true, original.sql().where()), null, null,
+                new VerificationPlan.Expectation("$.rowCount", "EQ", new VerificationPlan.Value("literal", 1)), 1000);
+        var error = assertThrows(IllegalArgumentException.class, () -> controller.preview(new VerificationController.Preview(plan, "test")));
+        assertTrue(error.getMessage().contains("$.rows[0].count"));
+        when(model.verification(anyString(), anyMap())).thenReturn(new FlowModelClient.Response(
+                TestingJson.canonical(new VerificationController.Draft(plan, List.of(), List.of())), "model"));
+        error = assertThrows(IllegalArgumentException.class, () -> controller.suggest(request));
+        assertTrue(error.getMessage().contains("$.rows[0].count"));
     }
 }

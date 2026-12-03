@@ -45,9 +45,9 @@ public class StaticChecks {
     public Checked check(FlowRevision confirmed, TestPoint candidate, List<String> materializationIssues, ProbeConfig probe) {
         List<String> errors = new ArrayList<>();
         boolean materialization = false;
-        for (String issue : materializationIssues) if (issue.startsWith("LEAK:") || issue.startsWith("数据位")) {
+        for (String issue : materializationIssues) {
             errors.add(issue.startsWith("LEAK:") ? issue.substring(5) : issue);
-            materialization = true;
+            materialization |= issue.startsWith("LEAK:") || issue.startsWith("数据位");
         }
         TestIR ir = null;
         ExecutionProfile profile = null;

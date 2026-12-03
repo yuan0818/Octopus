@@ -8,9 +8,10 @@ export const isTerminal = (state: string) => TERMINAL_STATES.has(state);
 export const GROUPS: { key: GenerationCandidate["group"]; title: string; hint: string; color: string }[] = [
   { key: "CONTRADICTED", title: "疑似缺陷或依据错误", hint: "实际行为与预期依据不符：请判断是缺陷（保留原预期）还是依据错误（不应用）。", color: "red" },
   { key: "SIDE_EFFECT_UNKNOWN", title: "副作用未知", hint: "探测中写调用结果未知或清理未完成，请先人工核查残留；此类候选不能应用。", color: "volcano" },
-  { key: "EXPECTATION_MISSING", title: "缺少预期依据", hint: "预期没有契约、已确认规则或人工依据；加入草稿后请补充业务断言。", color: "orange" },
+  { key: "EXPECTATION_MISSING", title: "缺少预期依据", hint: "预期依据未通过校验，补充后才能采纳入库。", color: "orange" },
   { key: "BLOCKED", title: "待补充", hint: "静态校验未通过或前置失败，按原因补充后再确认。", color: "gold" },
   { key: "READY", title: "可审阅", hint: "探测与预期一致或证据不足但静态校验通过；仍需人工确认。", color: "blue" },
+  { key: "REJECTED", title: "已拒绝", hint: "保留审阅记录，不会加入用例库。", color: "default" },
   { key: "NOT_PROBED", title: "未探测", hint: "静态校验通过，未在探测环境中执行；原因见各候选。", color: "default" },
 ];
 

@@ -1,0 +1,53 @@
+.query-filter-card { margin-bottom: 20px; }
+.query-filter-heading h2 { margin: 0 0 6px; font-size: 20px; }
+.query-filter-heading p { margin: 0 0 24px; color: var(--oct-text-secondary); }
+.query-scope-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.query-scope-grid--relations { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(100px, .5fr); }
+.query-scope-grid > .branch-commit-selector { grid-column: span 2; }
+.query-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.query-field > span, .query-field > label { font-size: 13px; color: var(--oct-text-secondary); }
+.query-field .ant-select, .query-field .ant-input-number { width: 100%; min-width: 0; }
+.query-mode-tabs { margin-top: 16px; }
+.query-class-search { display: flex; width: 100%; margin-top: 20px; }
+.query-class-search > .ant-input-affix-wrapper { min-width: 0; flex: 1; }
+.query-class-detail { min-width: 0; }
+.query-class-detail .ant-card-head-title,
+.query-class-detail .ant-descriptions-item-content { overflow-wrap: anywhere; }
+.query-class-detail .ant-tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.query-class-table .ant-table-cell { vertical-align: top; overflow-wrap: anywhere; white-space: normal; }
+.query-class-type { display: inline-block; max-width: 100%; padding: 2px 6px; border: 1px solid var(--oct-border); border-radius: 4px; background: var(--oct-bg-subtle); }
+.query-class-type,
+.query-class-parameters,
+.query-class-signature { font-family: var(--mono); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; white-space: normal; }
+.query-class-parameters { display: flex; flex-direction: column; gap: 6px; }
+.query-class-signature { display: block; }
+.query-method-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.query-filter-card .ant-alert { margin-top: 12px; }
+.query-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.query-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.query-relation-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.query-relation-summary > span:last-child, .query-relation-toolbar > span, .query-relation-hint { color: var(--oct-text-secondary); font-size: 12px; }
+.query-relation-summary .ant-typography { overflow-wrap: anywhere; }
+.query-relations .ant-alert { margin-bottom: 16px; }
+.query-relations-loading { padding: 56px 0; }
+.query-relations-loading .ant-spin-nested-loading > div > .ant-spin { max-height: none; }
+.query-relation-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.query-relation-canvas { height: 480px; border: 1px solid var(--oct-border-subtle); border-radius: 10px; overflow: hidden; }
+.query-relation-node { padding: 12px 16px; background: var(--oct-bg-container); border: 1px solid var(--oct-border); border-radius: 10px; text-align: left; }
+.query-relation-node--anchor { border-color: var(--oct-primary); background: var(--oct-primary-bg); }
+.query-relation-node > span { color: var(--oct-text-secondary); font-size: 10px; }
+.query-relation-node strong { display: block; color: var(--oct-text); font-size: 14px; margin: 3px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.query-relation-node small { display: block; color: var(--oct-text-secondary); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.query-method-detail { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 16px 0 0; }
+.query-method-detail .ant-typography { overflow-wrap: anywhere; }
+.query-relations .ant-collapse { margin-top: 16px; }
+.query-relation-paths { max-height: 320px; overflow: auto; }
+.query-relation-path { padding: 10px 0; border-bottom: 1px solid var(--oct-border-subtle); overflow-wrap: anywhere; font-size: 12px; }
+.query-relation-empty { color: var(--oct-text-secondary); font-size: 13px; }
+@media (max-width: 640px) {
+  .query-scope-grid, .query-method-grid { grid-template-columns: minmax(0, 1fr); }
+  .query-scope-grid > .branch-commit-selector { grid-column: auto; }
+  .query-filter-card .ant-card-body { padding: 16px; }
+  .query-relations .ant-card-body { padding: 16px; }
+  .query-relation-canvas { height: 380px; }
+}

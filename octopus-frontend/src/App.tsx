@@ -1,10 +1,11 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { App as AntApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import AppLayout from './components/Layout';
 import './App.css';
 import { antdTheme } from './theme';
 import Dashboard from './pages/Dashboard';
+import AgentWorkspacePage from './pages/AgentWorkspace';
 import RepoList from './pages/Repos';
 import AnalysisList from './pages/Analysis';
 import TaskDetail from './pages/Analysis/TaskDetail';
@@ -17,10 +18,8 @@ import AdminPage from './pages/Admin';
 import ChangeSummaryPage from './pages/ChangeSummary';
 import ScenariosPage from './pages/Scenarios';
 import ScenarioEdit from './pages/Scenarios/ScenarioEdit';
-import BusinessTestingPage from './pages/BusinessTesting';
-import RegressionPage from './pages/Regression';
-import DslWorkbench from './pages/Dsl';
-import ExtensionsPage from './pages/Extensions';
+import TestingConsole from './pages/BusinessTesting/Console';
+import RunReportPage from './pages/BusinessTesting/RunReportPage';
 import BackgroundTasksPage from './pages/BackgroundKnowledge/Tasks';
 import BackgroundAnalysisPage from './pages/BackgroundKnowledge/Analysis';
 import BackgroundKnowledgePage, { LegacyBackgroundRedirect } from './pages/BackgroundKnowledge';
@@ -31,8 +30,11 @@ export default function App() {
       <AntApp>
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Routes>
+          <Route path="/" element={<Navigate to="/agent" replace />} />
+          <Route path="/agent" element={<AgentWorkspacePage />} />
+          <Route path="/agent/:sessionId" element={<AgentWorkspacePage />} />
           <Route element={<AppLayout />}>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/console" element={<Dashboard />} />
             <Route path="/repos" element={<RepoList />} />
             <Route path="/analysis" element={<AnalysisList />} />
             <Route path="/analysis/:taskId" element={<TaskDetail />} />
@@ -46,10 +48,8 @@ export default function App() {
             <Route path="/background/analysis" element={<BackgroundAnalysisPage />} />
             <Route path="/background/tasks" element={<BackgroundTasksPage />} />
             <Route path="/business-testing/repository-analysis" element={<LegacyBackgroundRedirect />} />
-            <Route path="/business-testing/regressions" element={<RegressionPage />} />
-            <Route path="/business-testing/dsl" element={<DslWorkbench />} />
-            <Route path="/business-testing/extensions" element={<ExtensionsPage />} />
-            <Route path="/business-testing/:area?" element={<BusinessTestingPage />} />
+            <Route path="/business-testing/:area?" element={<TestingConsole />} />
+            <Route path="/business-testing/results/:runId" element={<RunReportPage />} />
             <Route path="/scenarios/edit" element={<ScenarioEdit />} />
             <Route path="/scenarios/edit/:id" element={<ScenarioEdit />} />
             <Route path="/review" element={<ReviewPage />} />

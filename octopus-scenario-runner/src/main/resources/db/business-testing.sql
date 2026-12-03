@@ -295,3 +295,34 @@ CREATE TABLE IF NOT EXISTS business_probe_environment_history (
     changed_at DATETIME(6) NOT NULL,
     INDEX idx_bt_probe_env_hist (probe_environment_id, revision)
 );
+
+-- Additive: existing chats, flows, tasks and memories remain in their owning stores.
+CREATE TABLE IF NOT EXISTS agent_workspace_session (
+  id VARCHAR(36) PRIMARY KEY,
+  revision BIGINT NOT NULL DEFAULT 0,
+  archived BOOLEAN NOT NULL DEFAULT FALSE,
+  state VARCHAR(24) NOT NULL,
+  updated_at VARCHAR(40) NOT NULL,
+  payload LONGTEXT NOT NULL,
+  INDEX idx_agent_session_history (archived, updated_at),
+  INDEX idx_agent_session_pending (state, archived)
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS agent_workspace_memory (
+  id VARCHAR(36) PRIMARY KEY,
+  scope_hash VARCHAR(64) NOT NULL,
+  state VARCHAR(24) NOT NULL,
+  created_at VARCHAR(40) NOT NULL,
+  payload LONGTEXT NOT NULL,
+  INDEX idx_agent_memory_scope (scope_hash, state, created_at)
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS business_variable_group (
+    id VARCHAR(36) PRIMARY KEY,
+    version BIGINT NOT NULL DEFAULT 0,
+    workspace_id VARCHAR(200) NOT NULL,
+    repository_key VARCHAR(1000) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    variables_encrypted LONGTEXT NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
+    INDEX idx_variable_group_workspace (workspace_id)
+);

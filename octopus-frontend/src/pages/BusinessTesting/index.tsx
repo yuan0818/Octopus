@@ -1,18 +1,20 @@
+import DetailPage from "../../components/DetailPage";
+import CaseLibrary from "./CaseLibrary";
+import CaseSuggestions from "./CaseSuggestions";
+import { executionTargets, executionTargetGroups, setExecutionTarget, readableExecutionError } from "./executionEnvironmentModel";
 import { synchronizeOrdered } from "./orderedFlowModel";
-import { preparationErrors } from "./preparationModel";
+import OperationEvidence from "./OperationEvidence";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
   App,
   Button,
   Checkbox,
-  Drawer,
   Input,
   Modal,
   Select,
   Space,
   Spin,
-  Table,
   Tag,
   Timeline,
 } from "antd";
@@ -34,6 +36,7 @@ import {
 } from "@ant-design/icons";
 import {
   businessTesting as api,
+  caseGeneration,
   type Flow,
   type FlowRevision,
   type Impact,
@@ -42,7 +45,7 @@ import {
   type Run,
   type Scenario,
 } from "../../api/businessTesting";
-import RunTriagePanel from "./RunTriagePanel";
+import AgentEntry from "../AgentWorkspace/AgentEntry";
 import FlowEditor from "./FlowEditor";
 import ApiCatalog from "./ApiCatalog";
 
@@ -67,7 +70,7 @@ import {
   refOf,
   statusLabel,
 } from "./workbenchModel";
-import { Navigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import StartRegressionBatch from "./StartRegressionBatch";
 import useWorkbenchNavigation from "./useWorkbenchNavigation";
 import { readCatalogView, writeCatalogView, readScope, writeScope, readImpactVersion, writeImpactVersion, setQueryValue, type BusinessTestingArea } from "./navigationModel";
@@ -106,6 +109,10 @@ export default function BusinessTestingPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [libraryRefresh,setLibraryRefresh]=useState(0);
+  const [showFlows,setShowFlows]=useState(false);
+  const [suggestionTab,setSuggestionTab]=useState<"cases"|"parameters">(params.has("fillTask")?"parameters":"cases");
+  useEffect(()=>{if(params.get("fillTask"))setSuggestionTab("parameters");},[params.get("fillTask")]);
   const [flow, setFlow] = useState<Flow | null>(null);
   const currentFlow = useRef(flow);
   useLayoutEffect(() => { currentFlow.current = flow; }, [flow]);
@@ -121,12 +128,17 @@ export default function BusinessTestingPage() {
   const setContextScope = (scope: ContextScope) => updateQuery(query => writeScope(query, scope));
   const [runEnvironment, setRunEnvironment] = useState("test");
   const [defaultsLoading, setDefaultsLoading] = useState(false);
-  const defaultsRequest = useRef(0);
+  const [defaultsReload, setDefaultsReload] = useState(0);
+  const [loadedEnvironment, setLoadedEnvironment] = useState("");
+  const [targetDefaults, setTargetDefaults] = useState<Profile['services']>({});
+  const [individualTargets, setIndividualTargets] = useState(false);
+  const executionSeed = useRef<{ scenarioId: string; environment: string; profile: Profile } | null>(null);
   const [exampleOpen, setExampleOpen] = useState(false);
   const [exampleStep, setExampleStep] = useState(0);
   const search = area === "flows" ? params.get("flowSearch") || "" : "";
   const setSearch = (value: string) => updateQuery(query => setQueryValue(query, "flowSearch", value));
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewMode, setReviewMode] = useState<"cases" | "scenario">("cases");
   const [reviewAccepted, setReviewAccepted] = useState(false);
   const [reviewPoint, setReviewPoint] = useState("");
   const [execution, setExecution] = useState<Scenario | null>(null);
@@ -136,7 +148,44 @@ export default function BusinessTestingPage() {
     secretEnvironmentNames: {},
   });
   const [executionError, setExecutionError] = useState("");
-  const [reportId, setReportId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!execution) return;
+    let active = true;
+    const seed = executionSeed.current;
+    const next = seed?.scenarioId === execution.id && seed.environment === runEnvironment
+      ? seed.profile : executionProfile(execution);
+    setProfile(next); setTargetDefaults(next.services); setIndividualTargets(false);
+    setLoadedEnvironment(""); setExecutionError(""); setDefaultsLoading(true);
+    // Debounce typing; cleanup also discards responses for a closed panel or an older environment.
+    const timer = setTimeout(() => {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(runEnvironment)) {
+        setExecutionError("环境标识请使用 1–64 位字母、数字、横线或下划线");
+        setDefaultsLoading(false); return;
+      }
+      void projectContextApi.executionDefaults(execution.id, runEnvironment).then(defaults => {
+        if (!active) return;
+        const services = { ...next.services, ...defaults.services };
+        setProfile({ ...next, services, initialContext: { ...next.initialContext, ...defaults.initialContext } });
+        setTargetDefaults(services); setLoadedEnvironment(runEnvironment);
+        setExecutionError(readableExecutionError(defaults.warnings.join("；"), execution));
+      }).catch(e => { if (active) setExecutionError(errorText(e)); })
+        .finally(() => { if (active) setDefaultsLoading(false); });
+    }, 300);
+    return () => { active = false; clearTimeout(timer); };
+  }, [execution, runEnvironment, defaultsReload]);
+  const routerNavigate = useNavigate();
+  const openReport = (id: string) => routerNavigate(`/business-testing/results/${encodeURIComponent(id)}`);
+  const openedAgentFlow = useRef('');
+  const linkedFlowId = params.get('flowId');
+  const linkedFlowRevision = params.get('flowRevision');
+  const linkedRunId = params.get('runId');
+  useEffect(() => {
+    const key = `${linkedFlowId}:${linkedFlowRevision}`;
+    if (!linkedFlowId || openedAgentFlow.current === key) return;
+    const selected = flows.find(f => f.definition.flowId === linkedFlowId && String(f.definition.revision) === linkedFlowRevision);
+    if (selected) { openedAgentFlow.current = key; setFlow(selected.definition); setSaved(selected); }
+  }, [linkedFlowId, linkedFlowRevision, flows]);
+  useEffect(() => { if (linkedRunId) openReport(linkedRunId); }, [linkedRunId]);
   const [operationDetail, setOperationDetail] = useState<Operation | null>(
     null,
   );
@@ -168,6 +217,7 @@ export default function BusinessTestingPage() {
     const failed = results.find((r) => r.status === "rejected");
     setLoadError(failed?.status === "rejected" ? errorText(failed.reason) : "");
     setLoading(false);
+    setLibraryRefresh(x=>x+1);
   }, []);
   useEffect(() => {
     void refresh();
@@ -224,7 +274,6 @@ export default function BusinessTestingPage() {
       (p) => p.id === s.testPointId,
     )?.title || s.testPointId;
   const runScenario = (r: Run) => scenarios.find((s) => s.id === r.scenarioId);
-  const report = runs.find((r) => r.id === reportId);
   const issues = flow ? flowIssues(flow, operations) : [];
   const resolveCode = async (item: CatalogItem, method: string) => {
     const reference = await codeOperation(item, method);
@@ -274,9 +323,9 @@ export default function BusinessTestingPage() {
       navigate("flows");
     });
   const openExecution = (s: Scenario) => {
-    defaultsRequest.current++;
     const preset = fillPresets[s.flowId];
-    setRunEnvironment(preset?.environment || "test");
+    const environment = preset?.environment || params.get("environment") || "test";
+    setRunEnvironment(environment);
     setExecution(s);
     const next = executionProfile(s);
     const variables = scenarioIR(s).initialContext;
@@ -284,6 +333,8 @@ export default function BusinessTestingPage() {
       if (variables[key] && !variables[key].sensitive && variables[key].type === preset.variables[key]?.type) next.initialContext[key] = value;
     });
     setProfile(next);
+    executionSeed.current = { scenarioId: s.id, environment, profile: next };
+    setDefaultsLoading(true);
     setExecutionError("");
   };
   const save = () =>
@@ -294,8 +345,25 @@ export default function BusinessTestingPage() {
       setSaved(result);
       message.success("流程草稿已保存");
     });
-  const review = () => {
-    setReviewPoint(flow?.testPoints[0]?.id || "");
+  const startCaseGeneration = async (current: FlowRevision, pointId: string) => {
+    const task = await caseGeneration.create({
+      requestId: crypto.randomUUID(), flowId: current.definition.flowId, flowRevision: current.definition.revision,
+      testPointId: pointId, strategies: ["RULE", "MODEL"], coverage: [], limit: 20, model: null,
+      goal: "基于当前版本源码与已有测试设计，生成正常、异常和边界测试用例。覆盖默认值、业务拒绝和可观察结果；保留已有配置，不编造运行环境数据。", rejection: null,
+      probe: { mode: "OFF", environment: null, initialContext: null, secretEnvironmentNames: null, services: null },
+    });
+    setReviewOpen(false);
+    updateQuery(query => { setQueryValue(query, "flowId", current.definition.flowId); setQueryValue(query, "flowRevision", String(current.definition.revision)); setQueryValue(query, "caseTaskId", task.id); });
+    message.success("正在生成正常与异常用例，完成后可审阅并加入草稿");
+  };
+  const review = (mode: "cases" | "scenario" = "cases", pointId?: string) => {
+    const point = pointId || flow?.testPoints[0]?.id || "";
+    if (mode === "cases" && saved?.status === "CONFIRMED" && JSON.stringify(saved.definition) === JSON.stringify(flow)) {
+      void perform(() => startCaseGeneration(saved, point));
+      return;
+    }
+    setReviewMode(mode);
+    setReviewPoint(point);
     setReviewAccepted(false);
     setReviewOpen(true);
   };
@@ -313,21 +381,25 @@ export default function BusinessTestingPage() {
         setSaved(current);
         setFlow(current.definition);
       }
+      if (reviewMode === "cases") {
+        await startCaseGeneration(current, reviewPoint);
+        return;
+      }
       const scenario = await api.generate({
         flowId: current.definition.flowId,
         flowRevision: current.definition.revision,
         testPointId: reviewPoint,
       });
       setReviewOpen(false);
-      openExecution(scenario);
+      setScenarios(old => [scenario, ...old.filter(item => item.id !== scenario.id)]);
       navigate("scenarios");
       message.success("流程已确认，测试场景已生成");
     });
   const runTest = async (compile = false) => {
-    if (!execution) return;
+    if (!execution || defaultsLoading) return;
     const errors = profileIssues(profile);
     if (errors.length) {
-      setExecutionError(errors.join("；"));
+      setExecutionError(readableExecutionError(errors.join("；"), execution));
       return;
     }
     setBusy(true);
@@ -345,34 +417,13 @@ export default function BusinessTestingPage() {
         runSubmission.current=null;
         setRuns((old) => [result, ...old.filter((r) => r.id !== result.id)]);
         setExecution(null);
-        setReportId(result.id);
-        navigate("runs");
+        openReport(result.id);
       }
       await refresh();
     } catch (e) {
       setExecutionError(errorText(e));
     } finally {
       setBusy(false);
-    }
-  };
-  const summaryReport = (r: Run) => {
-    try {
-      return JSON.parse(r.reportJson || "{}") as {
-        samples?: {
-          label: string;
-          success: boolean;
-          responseCode: string;
-          elapsed: number;
-          failure?: string;
-        }[];
-        error?: string;
-        executionComplete?: boolean;
-        cleanupStatus?: string;
-        gatePassed?: boolean;
-        calls?: {callId:string;status:string;cleanup:boolean}[];
-      };
-    } catch {
-      return {};
     }
   };
   const sectionHeading = (
@@ -389,9 +440,7 @@ export default function BusinessTestingPage() {
     </div>
   );
   const emptyAction = (
-    <Button type="primary" icon={<PlusOutlined />} onClick={newFlow}>
-      创建业务流程
-    </Button>
+    <Space wrap><AgentEntry primary task="CREATE_FLOW" label="让 Agent 创建用例" context={{repository:contextScope.repositoryKey ? contextScope : null}} /><Button icon={<PlusOutlined />} onClick={newFlow}>手动编写</Button></Space>
   );
   const flowList = () =>
     latestFlows.length ? (
@@ -458,7 +507,7 @@ export default function BusinessTestingPage() {
         <div><h1>{page?.title}</h1><p>{page?.description}</p></div>
         <Space wrap>
           {area !== "flows" && flow && !saved && <Button onClick={() => navigate("flows")}>继续编辑流程</Button>}
-          {area !== "tasks" && <Button onClick={() => navigate("tasks")}>AI 补全任务</Button>}
+          {area !== 'flows' && <AgentEntry context={{ repository: contextScope.repositoryKey ? contextScope : null, flowId: flow?.flowId, flowRevision: flow?.revision }} draft={flow || undefined} />}
           <Button type="text" icon={<ReloadOutlined />} loading={loading || busy}
             onClick={() => void refresh()} aria-label="刷新工作台数据" />
         </Space>
@@ -673,7 +722,9 @@ export default function BusinessTestingPage() {
                 key={flow.flowId}
                 active={area === "flows"}
                 flow={flow}
-                initialScope={generationSeed?.scope}
+                initialPointId={params.get("pointId")||undefined}
+                onAdopted={(next,pointId)=>{setFlow(next.definition);setSaved(next);setFlows(old=>[next,...old.filter(f=>f.definition.flowId!==next.definition.flowId||f.definition.revision!==next.definition.revision)]);setLibraryRefresh(x=>x+1);updateQuery(q=>{q.set("flowId",next.definition.flowId);q.set("flowRevision",String(next.definition.revision));if(pointId)q.set("pointId",pointId);q.delete("caseTaskId");});}}
+                initialScope={generationSeed?.scope || contextScope}
                 saved={saved}
                 operations={operations}
                 busy={busy}
@@ -684,7 +735,8 @@ export default function BusinessTestingPage() {
                 onBack={() =>
                   discardGuard(() => {
                     setFlow(null);
-                    setSaved(null);
+                    setSaved(null);setShowFlows(false);openedAgentFlow.current="";
+                    updateQuery(q=>{q.delete("flowId");q.delete("flowRevision");q.delete("pointId");q.delete("caseTaskId");});
                   })
                 }
                 onSave={save}
@@ -693,15 +745,14 @@ export default function BusinessTestingPage() {
                 onOperation={setOperationDetail}
                 onResolveCode={resolveCode}
                 onConfigure={configure}
-                onGenerate={() => { setChainTaskId(undefined); setChainGeneratorOpen(true); }}
-                onGenerateStep={() => setGeneratorOpen(true)}
               />
-            ) : (
+            ) : showFlows ? (
               <section className="bt-panel">
+                <Button onClick={()=>setShowFlows(false)}>返回用例库</Button>
                 {sectionHeading(
                   "业务流程",
                   "用业务动作命名步骤，把请求数据、步骤依赖和预期结果放在同一张画布上。",
-                  emptyAction,
+                  latestFlows.length > 0 ? emptyAction : undefined,
                 )}
                 {latestFlows.length > 0 && (
                   <Input.Search
@@ -714,15 +765,19 @@ export default function BusinessTestingPage() {
                 )}
                 {flowList()}
               </section>
-            )}
+            ) : <CaseLibrary active={area==="flows"} refreshKey={libraryRefresh} params={params} updateQuery={updateQuery} createAction={emptyAction} onFlows={()=>setShowFlows(true)}
+              onEdit={(f,pointId)=>discardGuard(()=>{setFlow(structuredClone(f.definition));setSaved(f);updateQuery(q=>{q.set("flowId",f.definition.flowId);q.set("flowRevision",String(f.definition.revision));q.set("pointId",pointId);q.delete("caseTaskId");});})}
+              onResult={openReport}
+              onGenerate={row=>void perform(async()=>{const scenario=await api.generate({flowId:row.flowId,flowRevision:row.flowRevision,testPointId:row.pointId});setScenarios(old=>[scenario,...old.filter(s=>s.id!==scenario.id)]);openExecution(scenario);})}/>}
           </WorkbenchArea>
           <WorkbenchArea name="tasks" active={area}>
-            <ChainTaskCenter active={area === "tasks"} params={params} updateQuery={updateQuery} operations={operations}
+            <Space style={{marginBottom:20}}><Button type={suggestionTab==="cases"?"primary":"default"} onClick={()=>setSuggestionTab("cases")}>用例建议</Button><Button type={suggestionTab==="parameters"?"primary":"default"} onClick={()=>setSuggestionTab("parameters")}>参数与预期</Button></Space>
+            {suggestionTab==="cases"?<CaseSuggestions active={area==="tasks"} onOpen={task=>discardGuard(()=>{setFlow(null);setSaved(null);openedAgentFlow.current="";updateQuery(q=>{q.set("flowId",task.flowId);q.set("flowRevision",String(task.flowRevision));q.set("caseTaskId",task.taskId);q.delete("pointId");});navigate("flows");})}/>:<ChainTaskCenter active={area === "tasks"} params={params} updateQuery={updateQuery} operations={operations}
               onFlows={() => navigate("flows")} onOpenFlow={task => discardGuard(() => {
                 setOperations(current => [...current.filter(o => !task.operations.some(next => refOf(next) === refOf(o))), ...task.operations]);
                 setFlow(structuredClone(task.state === "ACCEPTED" ? task.candidate : task.original)); setSaved(null);
                 setGenerationSeed(undefined); setChainTaskId(task.id); setChainGeneratorOpen(task.state === "READY"); navigate("flows");
-              })} />
+              })} />}
           </WorkbenchArea>
           <WorkbenchArea name="impact" active={area}>
             <section className="bt-panel">
@@ -925,19 +980,14 @@ export default function BusinessTestingPage() {
                         <p>
                           {pointName(s)} <span>·</span> 流程版本{" "}
                           {s.flowRevision} <span>·</span>{" "}
-                          {scenarioIR(s).steps.length} 个步骤
+                          {scenarioIR(s).executionSteps && `${scenarioIR(s).executionSteps!.length} 步 · `}{scenarioIR(s).steps.length} 次调用
                         </p>
                       </div>
                       <Button onClick={() => setRawDetail(scenarioIR(s))}>
                         查看固定定义
                       </Button>
-                      <Button
-                        type="primary"
-                        icon={<PlayCircleOutlined />}
-                        onClick={() => openExecution(s)}
-                      >
-                        运行测试
-                      </Button>
+                      <AgentEntry primary task="RUN_SCENARIO" label="交给 Agent 运行" context={{scenarioId:s.id,flowId:s.flowId,flowRevision:s.flowRevision,testPointId:s.testPointId,repository:contextScope.repositoryKey ? contextScope : null}} />
+                      <Button onClick={() => openExecution(s)}>导出测试文件</Button>
                     </div>
                   ))}
                 </div>
@@ -945,7 +995,7 @@ export default function BusinessTestingPage() {
                 <EmptyState
                   icon={<ExperimentOutlined />}
                   title="确认一条流程，就能生成测试"
-                  description="先配置业务步骤和检查项，点击「检查并生成测试」。生成后在这里选择环境并运行。"
+                  description="先配置业务步骤和检查项，生成并采纳用例后点击「生成运行版本」。随后在这里选择环境并运行。"
                   action={emptyAction}
                 />
               )}
@@ -965,7 +1015,7 @@ export default function BusinessTestingPage() {
                       <button
                         className="bt-run-row"
                         key={r.id}
-                        onClick={() => setReportId(r.id)}
+                        onClick={() => openReport(r.id)}
                       >
                         <span
                           className={`bt-result-icon ${r.verdict.toLowerCase()}`}
@@ -1009,13 +1059,13 @@ export default function BusinessTestingPage() {
                 <EmptyState
                   icon={<FileSearchOutlined />}
                   title="你的第一份测试结果会出现在这里"
-                  description="先生成测试场景，填写测试环境并运行，即可看到每个步骤的状态和业务验证结论。"
+                  description="选择已确认的运行版本，交给 Agent 执行后，在这里查看每个步骤的状态和验证结论。"
                   action={
                     <Button
                       type="primary"
                       onClick={() => navigate("scenarios")}
                     >
-                      选择测试场景
+                      选择运行版本
                     </Button>
                   }
                 />
@@ -1071,7 +1121,7 @@ export default function BusinessTestingPage() {
           setFillPresets(current => ({ ...current, [filled.flowId]: { environment, values: contextValues, variables: prepared.initialContext } }));
           message.success("当前步骤已应用，步骤记忆已保存；流程草稿仍需保存");
         }} />
-      <Drawer
+      <DetailPage
         title="两分钟看懂业务流程测试"
         width={640}
         open={exampleOpen}
@@ -1167,19 +1217,19 @@ export default function BusinessTestingPage() {
             下一步 <ArrowRightOutlined />
           </Button>
         )}
-      </Drawer>
+      </DetailPage>
       <Modal
-        title="确认业务预期，再生成测试"
+        title={reviewMode === "cases" ? "确认基础流程，生成正常与异常用例" : "确认用例，生成运行版本"}
         open={reviewOpen}
         onCancel={() => setReviewOpen(false)}
         width={700}
-        okText="确认并生成测试"
+        okText={reviewMode === "cases" ? "确认并生成用例" : "生成运行版本"}
         onOk={generate}
         confirmLoading={busy}
         okButtonProps={{ disabled: !reviewAccepted || issues.length > 0 }}
       >
         <p className="bt-lead">
-          这一步会固定流程和预期结果。请确认下面的检查规则符合你要验证的业务。
+          {reviewMode === "cases" ? "以当前流程为基线，读取源码并生成正常、异常和边界用例，完成后逐项审阅。" : "将选中的测试点及预期结果固定为可运行版本。"}
         </p>
         {flow && (
           <>
@@ -1204,6 +1254,7 @@ export default function BusinessTestingPage() {
                   <span className="bt-review-number">{i + 1}</span>
                   <div>
                     <strong>{n.label}</strong>
+                    <OperationEvidence operation={operations.find(operation => refOf(operation) === n.operationRef)} />
                     {Object.keys(flow.testPoints.find(p=>p.id===reviewPoint)?.inputOverrides[n.id]||{}).length>0 && <p>此用例单独覆盖输入：{Object.keys(flow.testPoints.find(p=>p.id===reviewPoint)!.inputOverrides[n.id]).join("、")}；请在调用详情核对实际值。</p>}
                     {(
                       flow.testPoints.find((p) => p.id === reviewPoint)
@@ -1247,7 +1298,7 @@ export default function BusinessTestingPage() {
           </>
         )}
       </Modal>
-      <Drawer
+      <DetailPage
         title="运行测试"
         width={660}
         open={!!execution}
@@ -1257,18 +1308,12 @@ export default function BusinessTestingPage() {
             <Button
               icon={<DownloadOutlined />}
               loading={busy}
+              disabled={defaultsLoading}
               onClick={() => void runTest(true)}
             >
               下载 JMeter 文件
             </Button>
-            <Button
-              type="primary"
-              icon={<PlayCircleOutlined />}
-              loading={busy}
-              onClick={() => void runTest()}
-            >
-              开始运行
-            </Button>
+            {execution && <AgentEntry disabled={defaultsLoading} task="RUN_SCENARIO" label="交给 Agent 运行" context={{scenarioId:execution.id,flowId:execution.flowId,flowRevision:execution.flowRevision,environment:runEnvironment}} />}
           </div>
         }
       >
@@ -1277,49 +1322,36 @@ export default function BusinessTestingPage() {
             <Tag color="green">已确认的流程版本 {execution.flowRevision}</Tag>
             <h2>{scenarioName(execution)}</h2>
             <p>
-              {pointName(execution)} · {scenarioIR(execution).steps.length}{" "}
-              个步骤
+              {pointName(execution)} · {scenarioIR(execution).executionSteps && `${scenarioIR(execution).executionSteps!.length} 步 · `}{scenarioIR(execution).steps.length} 次调用
             </p>
             <section className="bt-inspector-section">
               <h3>在哪个环境执行？</h3>
-              <p>测试地址用于接口调用。数据库、Redis、Kafka 检查使用下方环境标识对应的已保存连接与凭据。</p>
+              <p>自动加载所选环境的服务地址与变量。数据库、Redis、Kafka 检查使用该环境已保存的连接与凭据。</p>
               <div className="bt-inline" style={{ marginBottom: 16 }}>
                 <Input aria-label="已配置环境标识" placeholder="环境标识，例如 test" value={runEnvironment}
-                  disabled={defaultsLoading} onChange={e => { setRunEnvironment(e.target.value); setProfile(executionProfile(execution)); }} />
-                <Button loading={defaultsLoading} onClick={async () => {
-                  const request = ++defaultsRequest.current;
-                  setDefaultsLoading(true); setExecutionError("");
-                  try {
-                    const defaults = await projectContextApi.executionDefaults(execution.id, runEnvironment);
-                    if (request !== defaultsRequest.current) return;
-                    setProfile(p => ({ ...p, services: { ...p.services, ...defaults.services }, initialContext: { ...p.initialContext, ...defaults.initialContext } }));
-                    if (defaults.warnings.length) setExecutionError(defaults.warnings.join("；"));
-                    else message.success("已加载服务地址和环境变量");
-                  } catch (e) { if (request === defaultsRequest.current) setExecutionError(errorText(e)); }
-                  finally { setDefaultsLoading(false); }
-                }}>加载环境配置与变量</Button>
+                  onChange={e => setRunEnvironment(e.target.value)} />
+                <Button loading={defaultsLoading} onClick={() => setDefaultsReload(r => r + 1)}>重新加载</Button>
               </div>
-              {Object.entries(profile.services).map(([key, value]) => (
-                <Field
-                  key={key}
-                  label={`${key} 测试地址`}
-                  hint="例如 https://staging.example.com"
-                >
-                  <Input
-                    placeholder="https://staging.example.com"
-                    value={value.baseUrl}
-                    onChange={(e) =>
-                      setProfile((p) => ({
-                        ...p,
-                        services: {
-                          ...p.services,
-                          [key]: { baseUrl: e.target.value },
-                        },
-                      }))
-                    }
-                  />
-                </Field>
-              ))}
+              {defaultsLoading ? <p><Spin size="small" /> 正在加载环境配置…</p> : <>
+                {loadedEnvironment && !executionError && <p className="bt-muted">已加载 {loadedEnvironment} 环境配置。</p>}
+                <Checkbox checked={individualTargets} onChange={e => setIndividualTargets(e.target.checked)} style={{marginBottom:16}}>按接口分别设置地址</Checkbox>
+                {individualTargets ? executionTargets(execution).map(target => <Field key={target.key} label={`${target.label} 测试地址`}>
+                  <Input aria-label={`${target.label} 测试地址`} placeholder="填写完整 HTTP / HTTPS 服务地址" value={profile.services[target.key]?.baseUrl || ''}
+                    onChange={e => setProfile(p => setExecutionTarget(p, [target.key], e.target.value))} />
+                </Field>) : executionTargetGroups(execution, targetDefaults).map(group => {
+                  const values = [...new Set(group.keys.map(key => profile.services[key]?.baseUrl || ''))];
+                  const single = group.keys.length === 1 && scenarioIR(execution).executionSteps
+                    ? executionTargets(execution).find(target => target.key === group.keys[0]) : undefined;
+                  const label = `${group.service}${single ? ` · ${single.label}` : ''} 测试地址`;
+                  return <div key={group.keys.join('|')}>
+                    <Field label={label} hint={scenarioIR(execution).executionSteps ? `用于 ${group.keys.length} 次调用` : '用于该服务的所有接口调用'}>
+                    <Input aria-label={label} placeholder={values.length > 1 ? '已按接口分别设置，填写可统一覆盖' : '填写完整 HTTP / HTTPS 服务地址'} value={values.length === 1 ? values[0] : ''}
+                      onChange={e => setProfile(p => setExecutionTarget(p, group.keys, e.target.value))} />
+                    </Field>
+                    {!!group.apis.length && <details className="bt-case-meta"><summary>适用接口（{group.apis.length}）</summary>{group.apis.map(api => <div key={api} className="bt-case-api">{api}</div>)}</details>}
+                  </div>;
+                })}
+              </>}
             </section>
             {Object.keys(profile.initialContext).length > 0 && (
               <section className="bt-inspector-section">
@@ -1401,138 +1433,8 @@ export default function BusinessTestingPage() {
             )}
           </>
         )}
-      </Drawer>
-      <Drawer
-        title="业务测试报告"
-        width={780}
-        open={!!report}
-        onClose={() => setReportId(null)}
-      >
-        {report && (
-          <>
-            <div
-              className={`bt-report-summary ${report.verdict.toLowerCase()}`}
-            >
-              <span className="bt-result-icon">
-                {report.verdict === "PASS" ? (
-                  <CheckCircleOutlined />
-                ) : (
-                  <FileSearchOutlined />
-                )}
-              </span>
-              <div>
-                <h2>
-                  {["RUNNING", "QUEUED"].includes(report.state)
-                    ? statusLabel(report.state)
-                    : statusLabel(report.verdict)}
-                </h2>
-                <p>
-                  {runScenario(report)
-                    ? scenarioName(runScenario(report)!)
-                    : "业务测试"}{" "}
-                  · {statusLabel(report.state)}
-                </p>
-              </div>
-            </div>
-            {report.error && (
-              <Alert type="warning" showIcon message={report.error} />
-            )}
-            <RunTriagePanel runId={report.id} verdict={report.verdict} state={report.state} />
-            {["RUNNING", "QUEUED"].includes(report.state) ? (
-              <div className="bt-running">
-                <Spin />
-                <p>正在按顺序执行步骤，结果将自动更新。</p>
-                <Button
-                  danger
-                  onClick={() =>
-                    void perform(async () => {
-                      await api.cancel(report.id);
-                    })
-                  }
-                >
-                  取消本次执行
-                </Button>
-              </div>
-            ) : (
-              <>
-                {summaryReport(report).executionComplete===false && <Alert type="warning" showIcon message="执行未完整结束" description="保留已取得的业务结论；未派发或结果未知的调用不计为通过。" />}
-                {summaryReport(report).cleanupStatus && summaryReport(report).cleanupStatus!=="NOT_REQUIRED" && <Alert type={summaryReport(report).gatePassed?"success":"warning"}
-                  message={`清理结果：${summaryReport(report).cleanupStatus} · 门禁${summaryReport(report).gatePassed?"通过":"未通过"}`} />}
-                <h3>步骤执行明细</h3>
-                {summaryReport(report).calls?.length ? <Table rowKey="callId" pagination={false} size="small" style={{marginBottom:20}} dataSource={summaryReport(report).calls} columns={[
-                  {title:"调用",dataIndex:"callId",render:(id:string)=>{
-                    const scenario=runScenario(report);const flow=scenario && flowRevision(scenario.flowId,scenario.flowRevision)?.definition;
-                    return flow?.nodes.find(c=>c.id===id)?.label || flow?.cleanup?.find(c=>c.call.id===id)?.call.label || id;
-                  }},
-                  {title:"用途",dataIndex:"cleanup",render:(cleanup:boolean)=>cleanup?"固定收尾":"业务调用"},
-                  {title:"结果",dataIndex:"status",render:(status:string)=><Tag color={status==="PASS"?"green":status==="FAIL"?"red":"orange"}>{({PASS:"通过",FAIL:"业务失败",ERROR:"执行异常",UNKNOWN:"结果未知",BLOCKED:"前序失败，已阻断",NOT_RUN:"未执行",NOT_APPLICABLE:"不适用"} as Record<string,string>)[status]||status}</Tag>},
-                ]}/>:null}
-                {summaryReport(report).samples?.length ? (
-                  <Table
-                    rowKey="label"
-                    pagination={false}
-                    size="small"
-                    scroll={{ x: 520 }}
-                    dataSource={summaryReport(report).samples}
-                    columns={[
-                      {
-                        title: "执行步骤",
-                        dataIndex: "label",
-                        render: (label: string) => {
-                          const s = runScenario(report);
-                          const f =
-                            s &&
-                            flowRevision(s.flowId, s.flowRevision)?.definition;
-                          const [phase, nodeId, checkId] = label.split(":");
-                          const n = f?.nodes.find((n) => n.id === nodeId) || f?.cleanup?.find(c=>c.call.id===nodeId)?.call;
-                          const check = f?.testPoints.find(p => p.id === s?.testPointId)?.assertions[nodeId]?.find(a => a.id === checkId);
-                          const description = check?.kind === "DATASTORE_VERIFY" ? (check.expected as { description: string }).description : "";
-                          return n ? (
-                            <>
-                              <strong>{n.label}</strong>
-                              <small className="bt-block">
-                                {phase === "prepare" ? `请求预处理 · ${checkId === "request" ? "组装并校验最终请求" : n.preparation?.tools.find(t => t.id === checkId)?.tool || checkId}` : phase === "complete" ? "调用完成与输出汇总" : phase === "guard" ? "执行前校验" : phase === "observe" ? "Kafka 消息观察起点"
-                                  : phase === "verify" ? description || "数据验证" : "接口请求与响应检查"}
-                              </small>
-                            </>
-                          ) : (
-                            label
-                          );
-                        },
-                      },
-                      {
-                        title: "结果",
-                        dataIndex: "success",
-                        render: (v: boolean, row: { responseCode: string }) => (
-                          <Tag color={v ? "green" : "red"}>
-                            {v ? "通过" : row.responseCode === "FLOW_BLOCKED" ? "受阻，未派发" : row.responseCode.startsWith("PREPARE_") ? "执行失败" : "未通过"}
-                          </Tag>
-                        ),
-                      },
-                      { title: "结果码", dataIndex: "responseCode" },
-                      {
-                        title: "耗时",
-                        dataIndex: "elapsed",
-                        render: (v: number) => `${v} ms`,
-                      },
-                      { title: "说明", dataIndex: "failure", render: (v: string, row: { responseCode: string }) => preparationErrors[row.responseCode] || v },
-                    ]}
-                  />
-                ) : (
-                  <p className="bt-muted">
-                    没有产生完整的步骤结果，请查看执行状态和错误说明。
-                  </p>
-                )}
-                <details className="bt-advanced">
-                  <summary>查看原始报告</summary>
-                  <pre>{JSON.stringify(summaryReport(report), null, 2)}</pre>
-                </details>
-              </>
-            )}
-          </>
-        )}
-      </Drawer>
-      <Drawer
+      </DetailPage>
+      <DetailPage
         title="接口详情"
         width={600}
         open={!!operationDetail}
@@ -1583,7 +1485,7 @@ export default function BusinessTestingPage() {
             </details>
           </>
         )}
-      </Drawer>
+      </DetailPage>
       <Modal
         open={rawDetail !== null}
         onCancel={() => setRawDetail(null)}

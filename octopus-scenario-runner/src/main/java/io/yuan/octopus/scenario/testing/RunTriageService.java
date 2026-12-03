@@ -15,8 +15,9 @@ import java.util.*;
  * 边界（与流程补全一致）：
  * <ul>
  *   <li><b>只作建议</b>：结果单独保存在 {@code business_run_triage}，从不修改运行的 state / verdict。</li>
- *   <li><b>最小输入</b>：只发送采样摘要（标签、状态码、耗时、断言 id / Schema 违规路径）、已确认的断言定义、
- *       步骤绑定的来源类型（不含字面值）与变更证据；不发送请求/响应正文、初始上下文实际值或凭据。</li>
+ *   <li><b>有界的完整证据</b>：失败步骤及为其提供输入的前序步骤发送已脱敏的实际请求、响应与检查值；
+ *       其余采样只发送摘要。总量受 {@code scenario.testing.evidence.triage-context-chars} 限制，
+ *       被截断或省略的证据以 evidenceCompleteness 与 EVIDENCE_INCOMPLETE 信号标明。不发送凭据或初始上下文实际值。</li>
  *   <li><b>严格输出</b>：模型输出必须符合固定 JSON 结构，引用的 stepId / assertionId 必须真实存在，否则拒绝并不保存。</li>
  *   <li><b>确定性信号先行</b>：平台先按规则给出信号（基础设施错误、非 HTTP 状态码、5xx、被阻断步骤等）一并提供给模型和用户。</li>
  * </ul>
@@ -28,6 +29,24 @@ public class RunTriageService {
             "PRODUCT_DEFECT", "TEST_DATA", "ENVIRONMENT", "ORACLE_OUTDATED", "TEST_DEFINITION", "FLAKY", "UNKNOWN");
     public static final Set<String> CONFIDENCE = Set.of("LOW", "MEDIUM", "HIGH");
     private static final int MAX_EVIDENCE_CHARS = 30_000;
+    /** Room kept for deterministic signals added after the samples are budgeted. */
+    private static final int SIGNAL_RESERVE_CHARS = 4_000;
+    /** Sized exactly as the review-agent gateway serializes the context (default Gson HTML escaping). */
+    private static final com.google.gson.Gson GATEWAY_JSON = new com.google.gson.Gson();
+    private static final List<String> COMPLETENESS_ORDER = List.of("COMPLETE", "SUMMARY_ONLY", "TRUNCATED", "TYPE_EXCLUDED", "BUDGET_EXCLUDED", "UNAVAILABLE");
+
+    @org.springframework.beans.factory.annotation.Value("${scenario.testing.evidence.triage-context-chars:200000}")
+    private int triageContextChars = io.yuan.octopus.infra.common.ModelContextLimits.DEFAULT_TRIAGE_CONTEXT_CHARS;
+
+    @jakarta.annotation.PostConstruct
+    void validateTriageBudget() {
+        require(triageContextChars >= io.yuan.octopus.infra.common.ModelContextLimits.MIN_TRIAGE_CONTEXT_CHARS
+                && triageContextChars <= io.yuan.octopus.infra.common.ModelContextLimits.MAX_TRIAGE_CONTEXT_CHARS,
+                "scenario.testing.evidence.triage-context-chars 必须在 "
+                        + io.yuan.octopus.infra.common.ModelContextLimits.MIN_TRIAGE_CONTEXT_CHARS + "–"
+                        + io.yuan.octopus.infra.common.ModelContextLimits.MAX_TRIAGE_CONTEXT_CHARS + " 之间");
+    }
+    void triageContextChars(int chars) { triageContextChars = chars; validateTriageBudget(); }
 
     public record FailedCheck(String stepId, String assertionId, String explanation) {}
 
@@ -62,7 +81,8 @@ public class RunTriageService {
         });
     }
 
-    public View triage(String runId, String model) {
+    public View triage(String runId,String model) {return triage(runId,model,null);}
+    public View triage(String runId, String model,String skillGuidance) {
         BusinessTestRun run = runs.findById(runId).orElseThrow(() -> new IllegalArgumentException("Unknown run"));
         require(!Set.of("QUEUED", "RUNNING").contains(run.state), "运行尚未结束");
         require(Set.of("FAIL", "INCONCLUSIVE").contains(run.verdict), "只分析 FAIL / INCONCLUSIVE 的运行");
@@ -83,10 +103,14 @@ public class RunTriageService {
         }
         context.put("run", runInfo);
         context.put("steps", steps(ir));
-        context.put("samples", report == null ? List.of() : report.samples().stream().limit(500).toList());
+        context.put("samples", List.of());
         context.put("calls", report == null ? List.of() : report.calls());
         context.put("deterministicSignals", signals);
         context.put("changeEvidence", evidence(ir));
+        if(skillGuidance!=null)context.put("taskGuidance",skillGuidance);
+        var budgeted = budgetSamples(report, ir, context, triageContextChars);
+        context.put("samples", budgeted.samples());
+        signals.addAll(budgeted.signals());
 
         long started = System.nanoTime();
         FlowModelClient.Response response;
@@ -119,6 +143,180 @@ public class RunTriageService {
     }
 
     // ------------------------------------------------------------------ context
+
+    record BudgetedSamples(List<Map<String, Object>> samples, List<String> signals) {}
+
+    /**
+     * Allocates the triage budget: (a) samples of failed steps and (b) samples of steps feeding their inputs get the full
+     * redacted request, response and check values, cut to fit when needed; (c) all others get a summary. The list keeps
+     * execution order. Samples that do not fit at all are omitted and reported.
+     */
+    static BudgetedSamples budgetSamples(JmeterProcessExecutor.Result report, TestIR ir, Map<String, Object> context, int budget) {
+        List<JmeterProcessExecutor.Sample> samples = report == null || report.samples() == null ? List.of()
+                : report.samples().stream().limit(500).toList();
+        int remaining = budget - size(context) - SIGNAL_RESERVE_CHARS;
+        Set<String> failedSteps = new LinkedHashSet<>();
+        samples.stream().filter(sample -> !sample.success()).map(sample -> stepId(sample.label())).filter(Objects::nonNull).forEach(failedSteps::add);
+        Set<String> feeding = feedingSteps(ir, failedSteps);
+        List<Integer> order = new ArrayList<>();
+        // a: failing samples first, then the other samples of failed steps; latest attempts first.
+        for (int i = samples.size() - 1; i >= 0; i--) if (!samples.get(i).success()) order.add(i);
+        for (int i = samples.size() - 1; i >= 0; i--) if (samples.get(i).success() && failedSteps.contains(stepId(samples.get(i).label()))) order.add(i);
+        int detailed = order.size();
+        // b: steps that produced the failed steps' context inputs, nearest first.
+        for (int i = samples.size() - 1; i >= 0; i--) if (!order.contains(i) && feeding.contains(stepId(samples.get(i).label()))) order.add(i);
+        int withEvidence = order.size();
+        for (int i = 0; i < samples.size(); i++) if (!order.contains(i)) order.add(i);
+
+        Map<Integer, Map<String, Object>> rows = new HashMap<>();
+        int omitted = 0;
+        for (int rank = 0; rank < order.size(); rank++) {
+            int index = order.get(rank);
+            var row = summary(samples.get(index), rank < withEvidence ? "BUDGET_EXCLUDED" : "SUMMARY_ONLY");
+            int cost = size(row) + 1;
+            if (cost <= remaining) { rows.put(index, row); remaining -= cost; } else omitted++;
+        }
+        List<String> signals = new ArrayList<>();
+        for (int rank = 0; rank < withEvidence; rank++) {
+            int index = order.get(rank);
+            var summary = rows.get(index);
+            if (summary == null) continue;
+            var sample = samples.get(index);
+            var full = full(sample, summary, remaining);
+            if (full != null) {
+                remaining -= size(full) - size(summary);
+                rows.put(index, full);
+            }
+            String completeness = (String) rows.get(index).get("evidenceCompleteness");
+            if (!"COMPLETE".equals(completeness) && !completeness.equals(captureCompleteness(sample)) && rank < detailed && signals.size() < 10)
+                signals.add("EVIDENCE_INCOMPLETE: " + sample.label() + " → " + completeness + "（诊断上下文预算）");
+        }
+        if (omitted > 0) signals.add("EVIDENCE_INCOMPLETE: " + omitted + " 个采样因诊断上下文预算未发送");
+        List<Map<String, Object>> ordered = new ArrayList<>();
+        for (int i = 0; i < samples.size(); i++) if (rows.containsKey(i)) ordered.add(rows.get(i));
+        return new BudgetedSamples(ordered, signals);
+    }
+
+    private static Map<String, Object> summary(JmeterProcessExecutor.Sample sample, String completeness) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("label", sample.label());
+        row.put("success", sample.success());
+        row.put("responseCode", sample.responseCode());
+        row.put("elapsed", sample.elapsed());
+        row.put("failure", sample.failure());
+        if (sample.checks() != null) row.put("checks", sample.checks().stream().map(check -> {
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("id", check.id()); view.put("kind", check.kind()); view.put("path", check.path()); view.put("result", check.result());
+            String detail = check.detail() == null ? "" : check.detail();
+            view.put("detail", detail.length() > 300 ? detail.substring(0, 300) + "…" : detail);
+            return view;
+        }).toList());
+        row.put("evidenceCompleteness", completeness);
+        return row;
+    }
+
+    /** Full evidence within the remaining budget; bodies are cut (response first) when the whole sample does not fit. */
+    private static Map<String, Object> full(JmeterProcessExecutor.Sample sample, Map<String, Object> summary, int remaining) {
+        var request = sample.request();
+        var response = sample.response();
+        var checks = sample.checks();
+        boolean cut = false;
+        for (int attempt = 0; attempt < 6; attempt++) {
+            Map<String, Object> row = new LinkedHashMap<>(summary);
+            row.put("request", request);
+            row.put("response", response);
+            if (checks != null) row.put("checks", checks);
+            String completeness = captureCompleteness(sample);
+            if (cut) completeness = worst(completeness, "TRUNCATED");
+            row.put("evidenceCompleteness", completeness);
+            int over = size(row) - size(summary) - remaining;
+            if (over <= 0) return row;
+            cut = true;
+            if (response != null && response.body() != null && !response.body().isEmpty()) {
+                response = withBody(response, shorten(response.body(), over));
+            } else if (request != null && request.body() != null && !request.body().isEmpty()) {
+                request = withBody(request, shorten(request.body(), over));
+            } else if (checks != null) {
+                checks = null;
+            } else return null;
+        }
+        return null;
+    }
+    /** Removes about {@code over} serialized characters; escaped characters count several times in the gateway's JSON. */
+    private static String shorten(String body, int over) {
+        int serialized = size(body) - 2;
+        if (serialized <= over + 64) return "";
+        int keep = (int) ((long) body.length() * (serialized - over - 64) / serialized);
+        if (keep > 0 && Character.isHighSurrogate(body.charAt(keep - 1))) keep--;
+        return body.substring(0, Math.max(0, keep));
+    }
+    private static JmeterProcessExecutor.ResponseEvidence withBody(JmeterProcessExecutor.ResponseEvidence r, String body) {
+        return new JmeterProcessExecutor.ResponseEvidence(r.status(), r.headers(), body.isEmpty() ? null : body, r.bodyEncoding(), r.contentType(),
+                r.bodyBytes(), r.redacted(), true, r.captureStatus(), r.sha256());
+    }
+    private static JmeterProcessExecutor.RequestEvidence withBody(JmeterProcessExecutor.RequestEvidence r, String body) {
+        return new JmeterProcessExecutor.RequestEvidence(r.method(), r.url(), r.headers(), body.isEmpty() ? null : body, r.bodyBytes(),
+                r.redacted(), true, r.captureStatus(), r.contentType(), r.sha256());
+    }
+
+    /** How complete the captured evidence is, before any triage budget. A missing response because none arrived is complete. */
+    static String captureCompleteness(JmeterProcessExecutor.Sample sample) {
+        String result = "COMPLETE";
+        boolean http = sample.label().startsWith("step:");
+        if (http && (sample.request() == null || sample.response() == null)) return "UNAVAILABLE";
+        if (!http && sample.checks() == null) return "UNAVAILABLE";
+        if (http) {
+            result = worst(result, bodyCompleteness(sample.request().captureStatus(), sample.request().truncated()));
+            result = worst(result, bodyCompleteness(sample.response().captureStatus(), sample.response().truncated()));
+        }
+        if (sample.checks() != null) for (var check : sample.checks()) {
+            if ("RUN_BUDGET_EXCEEDED".equals(check.valueCapture())) result = worst(result, "BUDGET_EXCLUDED");
+            else if ("TRUNCATED".equals(check.valueCapture())) result = worst(result, "TRUNCATED");
+        }
+        return result;
+    }
+    private static String bodyCompleteness(String captureStatus, boolean truncated) {
+        if ("TYPE_EXCLUDED".equals(captureStatus)) return "TYPE_EXCLUDED";
+        if ("RUN_BUDGET_EXCEEDED".equals(captureStatus)) return "BUDGET_EXCLUDED";
+        return truncated ? "TRUNCATED" : "COMPLETE";
+    }
+    private static String worst(String a, String b) {
+        return COMPLETENESS_ORDER.indexOf(a) >= COMPLETENESS_ORDER.indexOf(b) ? a : b;
+    }
+    private static int size(Object value) { return GATEWAY_JSON.toJson(value).length(); }
+
+    /** Step id from sample labels such as step:s1, verify:s1:a1 or complete:s1. */
+    static String stepId(String label) {
+        if (label == null) return null;
+        String[] parts = label.split(":");
+        return parts.length >= 2 && Set.of("step", "guard", "verify", "observe", "prepare", "complete", "dispatch").contains(parts[0]) ? parts[1] : null;
+    }
+
+    /** Steps whose outputs feed (transitively) the context inputs of the failed steps. */
+    static Set<String> feedingSteps(TestIR ir, Set<String> failedSteps) {
+        if (ir == null) return Set.of();
+        List<Step> all = new ArrayList<>(ir.steps());
+        if (ir.cleanup() != null) ir.cleanup().forEach(c -> all.add(c.call()));
+        Map<String, Step> byId = new HashMap<>();
+        Map<String, String> producers = new HashMap<>();
+        for (Step step : all) {
+            byId.put(step.id(), step);
+            step.outputs().forEach(output -> producers.putIfAbsent(output.key(), step.id()));
+        }
+        Set<String> seen = new HashSet<>(failedSteps);
+        Set<String> result = new LinkedHashSet<>();
+        Deque<String> queue = new ArrayDeque<>(failedSteps);
+        while (!queue.isEmpty()) {
+            Step step = byId.get(queue.poll());
+            if (step == null) continue;
+            step.inputs().values().forEach(binding -> {
+                if (!"context".equals(binding.source())) return;
+                String producer = producers.get(String.valueOf(binding.value()));
+                if (producer != null && seen.add(producer)) { result.add(producer); queue.add(producer); }
+            });
+        }
+        return result;
+    }
 
     private static JmeterProcessExecutor.Result report(BusinessTestRun run) {
         if (run.reportJson == null || run.reportJson.isBlank()) return null;
@@ -201,6 +399,12 @@ public class RunTriageService {
             else if (sample.failure() != null && sample.failure().contains("| schema:")) signals.add("SCHEMA_VIOLATION: " + sample.label());
             if (signals.size() >= 30) break;
         }
+        Set<String> failedSteps = new HashSet<>();
+        report.samples().stream().filter(sample -> !sample.success()).map(sample -> stepId(sample.label())).filter(Objects::nonNull).forEach(failedSteps::add);
+        report.samples().stream().filter(sample -> failedSteps.contains(stepId(sample.label())))
+                .filter(sample -> sample.label().startsWith("step:") || sample.checks() != null)
+                .filter(sample -> !"COMPLETE".equals(captureCompleteness(sample))).limit(10)
+                .forEach(sample -> signals.add("EVIDENCE_INCOMPLETE: " + sample.label() + " → " + captureCompleteness(sample)));
         if (report.calls() != null) report.calls().stream().filter(c -> "BLOCKED".equals(c.status())).limit(10)
                 .forEach(c -> signals.add("BLOCKED: " + c.callId()));
         if ("FAIL".equals(report.cleanupStatus())) signals.add("CLEANUP_FAILED: 清理步骤失败，后续运行可能受残留数据影响");

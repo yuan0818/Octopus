@@ -8,7 +8,62 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class EndpointContractServiceTest {
+    @Test void recordRequiredFieldsComeFromAnnotationsAndUnconditionalConstructorGuardsOnly() {
+        var c=add("app.Api","package app; class Api { Req create(@RequestBody Req req){return req;} }");
+        add("app.Req","""
+                package app; record Req(String projectPath, String projectName, String conditional, @NotBlank String annotated) {
+                  public Req {
+                    if(projectPath==null || projectPath.isBlank()) throw new IllegalArgumentException();
+                    if(projectName==null) projectName="default";
+                    if(projectName==null) throw new IllegalArgumentException();
+                    if(strict() && conditional==null) throw new IllegalArgumentException();
+                  }
+                }
+                """);sources();
+        var result=service.new Reader(snapshot,COMMIT).read(c,MethodInfo.builder().methodName("create").methodSignature("sig").parameterTypes("[\"app.Req\"]").build(),"POST","/local","feature");
+        assertTrue(result.inputs().get("body.projectPath").required());
+        assertTrue(result.inputs().get("body.annotated").required());
+        assertFalse(result.inputs().get("body.projectName").required());
+        assertFalse(result.inputs().get("body.conditional").required());
+    }
     static final String COMMIT = "a".repeat(40);
+    @Test void responseReferencesAreNullableButPrimitivesAndProvenNonNullMembersStayStrict() {
+        var c=add("app.Api","package app; class Api { Task get(){return null;} }");
+        add("app.Task","""
+                package app; record Task(Long repoConfigId, String errorMessage, java.util.List<Step> steps,
+                  int count, boolean success, @NotNull String requiredName, @NonNull String token,
+                  @Schema(nullable=false) String strict, String guarded, State state, Step[] retries) {
+                  public Task { if(guarded==null) throw new IllegalArgumentException(); }
+                }
+                """);
+        add("app.Step","package app; class Step extends Base { String errorMessage; @NotBlank String name; long duration; }");
+        add("app.Base","package app; class Base { java.time.LocalDateTime completedAt; }");
+        add("app.State","package app; enum State { PENDING, DONE }");sources();
+        var result=service.new Reader(snapshot,COMMIT).read(c,MethodInfo.builder().methodName("get").methodSignature("sig").parameterTypes("[]").build(),"GET","/tasks","feature");
+        var properties=(Map<?,?>)((Map<?,?>)result.responseSchema().get("200")).get("properties");
+        for(var key:List.of("repoConfigId","errorMessage","steps","state","retries"))
+            assertEquals(true,((Map<?,?>)properties.get(key)).get("nullable"),key);
+        for(var key:List.of("count","success","requiredName","token","strict","guarded"))
+            assertNotEquals(true,((Map<?,?>)properties.get(key)).get("nullable"),key);
+        assertEquals("integer",((Map<?,?>)properties.get("repoConfigId")).get("type"));
+        var step=(Map<?,?>)((Map<?,?>)((Map<?,?>)properties.get("steps")).get("items")).get("properties");
+        assertEquals(true,((Map<?,?>)step.get("errorMessage")).get("nullable"));
+        assertEquals(true,((Map<?,?>)step.get("completedAt")).get("nullable"));
+        assertNotEquals(true,((Map<?,?>)step.get("name")).get("nullable"));
+        assertNotEquals(true,((Map<?,?>)step.get("duration")).get("nullable"));
+        assertEquals(Arrays.asList("PENDING","DONE",null),((Map<?,?>)properties.get("state")).get("enum"));
+    }
+    @Test void responseNullabilityDoesNotRelaxRequestFieldsOrRequiredInputRules() {
+        var c=add("app.Api","package app; class Api { Req create(@RequestBody Req req){return req;} }");
+        add("app.Req","package app; record Req(String name, @NotNull Long id) {}");sources();
+        var result=service.new Reader(snapshot,COMMIT).read(c,MethodInfo.builder().methodName("create").methodSignature("sig").parameterTypes("[\"app.Req\"]").build(),"POST","/tasks","feature");
+        var request=(Map<?,?>)result.requestSchema().get("properties");
+        var response=(Map<?,?>)((Map<?,?>)result.responseSchema().get("200")).get("properties");
+        assertNotEquals(true,((Map<?,?>)request.get("name")).get("nullable"));
+        assertEquals(true,((Map<?,?>)response.get("name")).get("nullable"));
+        assertTrue(result.inputs().get("body.id").required());
+        assertNotEquals(true,((Map<?,?>)response.get("id")).get("nullable"));
+    }
     final ClassInfoRepository classes = mock(ClassInfoRepository.class);
     final MethodInfoRepository methods = mock(MethodInfoRepository.class);
     final AnalyzedProjectRepository projects = mock(AnalyzedProjectRepository.class);
@@ -65,7 +120,8 @@ class EndpointContractServiceTest {
         var result=service.new Reader(snapshot,COMMIT).read(c,MethodInfo.builder().methodName("login").methodSignature("sig")
                 .parameterTypes("[\"app.Req\"]").build(),"POST","/login","feature");
         var schema=(Map<?,?>)result.responseSchema().get("200");
-        assertTrue(schema.toString().contains("token={type=string}"));
+        var data=(Map<?,?>)((Map<?,?>)schema.get("properties")).get("data");
+        assertEquals("string",((Map<?,?>)((Map<?,?>)data.get("properties")).get("token")).get("type"));
         assertFalse(result.inputs().containsKey("body.value"));
         assertTrue(result.warnings().stream().anyMatch(w->w.contains("Unknown")));
         assertTrue(result.warnings().stream().anyMatch(w->w.contains("其他分支")));

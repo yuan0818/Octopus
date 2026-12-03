@@ -8,6 +8,22 @@ import org.mockito.ArgumentCaptor;
 import java.util.*;
 
 class StepSuggestionServiceTest {
+    @Test void chainConsumesStoredTestDesignSourcesAndCitesThemInItsMemory() {
+        service.agentEvidence=mock(AgentEvidenceService.class);
+        var reference=new AgentEvidenceService.Reference("session","design","digest");
+        var extra=new RepositoryCatalogClient.SourceEvidence("service-proof",7,"a".repeat(40),"Service.java",10,20,"SOURCE_FILE","return repository.save(task);",false);
+        var design=new ApiTestPlanningService.Result("DRAFT","已核实落库",null,List.of(),List.of(),List.of(extra),List.of());
+        when(service.agentEvidence.resolve(eq(reference),any())).thenReturn(design);
+        var r=request("create");
+        var response=fixture.llm.step("fixture",Map.of(),null).content().replace("source-1","service-proof");
+        when(fixture.llm.step(any(),any(),any())).thenReturn(new FlowModelClient.Response(response,"fixture"));
+        clearInvocations(fixture.llm);
+        var result=service.suggest(new StepSuggestionService.Request(r.flow(),r.nodeId(),r.environment(),r.goal(),r.model(),r.contextValues(),r.editableInputs(),reference));
+        var payload=ArgumentCaptor.forClass(Map.class);verify(fixture.llm).step(any(),payload.capture(),any());
+        assertTrue(canonical(payload.getValue().get("sources")).contains("repository.save(task)"));
+        assertTrue(canonical(payload.getValue().get("testDesign")).contains("已核实落库"));
+        assertTrue(canonical(result.memory()).contains("service-proof"));
+    }
     @Test void modelReceivesToolsAndCanAddAnExecutablePreparationPlanWithoutChangingOtherNodes() {
         var plan=new io.yuan.octopus.preparation.PreparationPlan(List.of(
             new io.yuan.octopus.preparation.PreparationPlan.Call("clock","time.now","1",Map.of()),
@@ -194,6 +210,19 @@ class StepSuggestionServiceTest {
         assertTrue(canonical(payload.getValue().get("formatFeedback")).contains("JSON_SYNTAX"));
         assertFalse(canonical(payload.getValue()).contains("private-secret"));
         assertEquals(payload.getAllValues().getFirst().get("path"),payload.getValue().get("path"));
+        verify(memories).propose(any(),any(),any(),any(),any(),any());
+    }
+    @Test void missingEvidenceIdsRequiresModelCorrectionBeforeSavingMemory() {
+        var good=fixture.llm.step("fixture",Map.of(),null); clearInvocations(fixture.llm);
+        var missing=new FlowModelClient.Response(good.content().replace("\"evidenceIds\":[\"source-1\"]", "\"evidenceIds\":null"),"fixture");
+        assertNotEquals(good.content(),missing.content());
+        when(fixture.llm.step(any(),any(),any())).thenReturn(missing,good);
+        var result=service.suggest(request("create"));
+        var payload=ArgumentCaptor.forClass(Map.class); verify(fixture.llm,times(2)).step(any(),payload.capture(),any());
+        var format=(Map<?,?>)payload.getValue().get("memoryFormat");
+        assertEquals(List.of("source-1"),format.get("allowedEvidenceIds"));
+        assertTrue(canonical(payload.getValue().get("formatFeedback")).contains("Patch.memory.evidenceIds"));
+        assertTrue(canonical(result.memory()).contains("source-1"));
         verify(memories).propose(any(),any(),any(),any(),any(),any());
     }
     @Test void wrongNestedMapShapeReportsSafeSchemaPathAndStopsAfterTwoCorrections() {

@@ -25,7 +25,7 @@ class ProjectContextExecutionDefaultsTest {
         for (var entry : Map.of("auth", firstUrl, "other", secondUrl).entrySet())
             when(service.resolve("repo:1", entry.getKey(), "test")).thenReturn(new ProjectContextService.Resolved(null,
                     new ProjectContextService.Definition("", "", entry.getValue(), List.of(), entry.getKey().equals("auth") ? firstVariables : secondVariables), Map.of(), true, true));
-        return new ProjectContextController(service, new ExecutionDefaultsService(service, catalog, execution));
+        return new ProjectContextController(service, new ExecutionDefaultsService(service, catalog, execution), mock(VariableGroupService.class));
     }
     @Test void usesSavedModuleOrInheritedUrlsForThePinnedOperations() {
         var result = controller("https://test.example.com", "https://test.example.com").defaults(new ExecutionDefaultsService.DefaultsRequest("scenario", "test"));

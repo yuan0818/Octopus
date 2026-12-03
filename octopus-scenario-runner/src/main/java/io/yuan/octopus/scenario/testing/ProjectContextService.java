@@ -18,8 +18,14 @@ public class ProjectContextService {
     }
     public record EnvironmentVariable(String key, String type, Object value) {}
     public record Definition(String description, String businessRules, String baseUrl, List<Connection> connections,
-                             List<EnvironmentVariable> variables) {
-        public Definition { variables = variables == null ? List.of() : List.copyOf(variables); }
+                             List<EnvironmentVariable> variables, List<String> variableGroupIds) {
+        public Definition {
+            variables = variables == null ? List.of() : List.copyOf(variables);
+            variableGroupIds = variableGroupIds == null ? List.of() : List.copyOf(variableGroupIds);
+        }
+        public Definition(String description, String businessRules, String baseUrl, List<Connection> connections, List<EnvironmentVariable> variables) {
+            this(description,businessRules,baseUrl,connections,variables,List.of());
+        }
         public Definition(String description, String businessRules, String baseUrl, List<Connection> connections) {
             this(description, businessRules, baseUrl, connections, List.of());
         }
@@ -47,8 +53,9 @@ public class ProjectContextService {
     private final ProjectContextRepository repository;
     private final RepositoryCatalogClient catalog;
     private final ContextCredentialCipher cipher;
-    public ProjectContextService(ProjectContextRepository repository, RepositoryCatalogClient catalog, ContextCredentialCipher cipher) {
-        this.repository = repository; this.catalog = catalog; this.cipher = cipher;
+    private final VariableGroupService groups;
+    public ProjectContextService(ProjectContextRepository repository, RepositoryCatalogClient catalog, ContextCredentialCipher cipher, VariableGroupService groups) {
+        this.repository = repository; this.catalog = catalog; this.cipher = cipher; this.groups=groups;
     }
     public static Definition empty() { return new Definition("", "", "", List.of()); }
     public static String module(String module) { return module == null ? "" : module; }
@@ -64,9 +71,8 @@ public class ProjectContextService {
     public static String id(String key, String module, String environment) { return hash(List.of(key, module(module), environment)); }
     public static void environment(String name) { require(name != null && name.matches("[A-Za-z0-9_-]{1,64}"), "环境标识请使用 1–64 位字母、数字、横线或下划线"); }
     public List<String> environments(String key) {
-        catalog.scope(key);
         Set<String> names = new LinkedHashSet<>(List.of("test", "staging", "production"));
-        repository.findByRepositoryKey(key).forEach(row -> names.add(row.environment));
+        if(key!=null && !key.isBlank()) {catalog.scope(key);repository.findByRepositoryKey(key).forEach(row -> names.add(row.environment));}
         repository.findByRepositoryKey(globalKey()).forEach(row -> names.add(row.environment));
         return List.copyOf(names);
     }
@@ -88,15 +94,14 @@ public class ProjectContextService {
         for (var layer : layers) {
             String origin=layer.repositoryKey().equals(globalKey()) ? "工作空间全局" : layer.modulePath().isEmpty() ? "项目默认" : "模块配置";
             layer.definition().connections().forEach(c -> {connections.put(c.id(),c);origins.put(c.id(),origin);});
-            mergeVariables(variables,layer.definition().variables());
-            layer.definition().variables().forEach(v -> variableOrigins.put(v.key(),origin));
+            mergeVariables(variables,groups.resolve(layer.repositoryKey(),layer.definition(),origin,variableOrigins));
             if (!layer.definition().baseUrl().isBlank()) url=layer.definition().baseUrl();
             description=join(description,layer.definition().description());rules=join(rules,layer.definition().businessRules());
         }
         return new Resolved(own,new Definition(description,rules,url,List.copyOf(connections.values()),List.copyOf(variables.values())),
                 origins,own.definition().baseUrl().isBlank() && !url.isBlank(),cipher.available(),variableOrigins);
     }
-    private static void mergeVariables(Map<String,EnvironmentVariable> target,List<EnvironmentVariable> values) {
+    static void mergeVariables(Map<String,EnvironmentVariable> target,List<EnvironmentVariable> values) {
         for(var value:values) {
             var previous=target.get(value.key());
             require(previous==null || previous.type().equals(value.type()),"环境变量覆盖不能隐式改变类型："+value.key());
@@ -122,10 +127,12 @@ public class ProjectContextService {
         if(!request.repositoryKey().equals(globalKey())) catalog.validate(request.repositoryKey(), module);
         environment(request.environment());
         validate(request.definition());
+        groups.lockBindings(request.definition().variableGroupIds());
         Map<String,EnvironmentVariable> types = new LinkedHashMap<>();
-        if(!request.repositoryKey().equals(globalKey())) mergeVariables(types,view(globalKey(),"",request.environment()).definition().variables());
-        if(!module.isEmpty()) mergeVariables(types,view(request.repositoryKey(),"",request.environment()).definition().variables());
-        mergeVariables(types,request.definition().variables());
+        if(!request.repositoryKey().equals(globalKey())) mergeVariables(types,groups.resolve(globalKey(),view(globalKey(),"",request.environment()).definition(),"",new HashMap<>()));
+        if(!module.isEmpty()) mergeVariables(types,groups.resolve(request.repositoryKey(),view(request.repositoryKey(),"",request.environment()).definition(),"",new HashMap<>()));
+        mergeVariables(types,groups.resolve(request.repositoryKey(),request.definition(),"",new HashMap<>()));
+        validateDescendantVariables(request.repositoryKey(),module,request.environment(),types);
         String id = id(request.repositoryKey(), module, request.environment());
         var row = repository.findById(id).orElseGet(ProjectContext::new);
         if(row.definitionJson != null) {
@@ -154,6 +161,18 @@ public class ProjectContextService {
         row.updatedAt = Instant.now();
         repository.saveAndFlush(row);
         return resolve(row.repositoryKey, module, row.environment);
+    }
+    private void validateDescendantVariables(String key,String module,String environment,Map<String,EnvironmentVariable> parent) {
+        if(!module.isEmpty())return;
+        boolean global=key.equals(globalKey());
+        for(var row:repository.findAll()) {
+            if(!row.environment.equals(environment) || row.repositoryKey.startsWith("workspace:"))continue;
+            if(!global && (!row.repositoryKey.equals(key) || row.modulePath.isEmpty()))continue;
+            var variables=new LinkedHashMap<>(parent);
+            if(global && !row.modulePath.isEmpty())
+                mergeVariables(variables,groups.resolve(row.repositoryKey,view(row.repositoryKey,"",environment).definition(),"",new HashMap<>()));
+            mergeVariables(variables,groups.resolve(row.repositoryKey,read(row.definitionJson,Definition.class),"",new HashMap<>()));
+        }
     }
     private Map<String, Credential> credentials(ProjectContext row) {
         if (row.credentialsEncrypted == null || row.credentialsEncrypted.isBlank()) return Map.of();
@@ -189,6 +208,8 @@ public class ProjectContextService {
         require(d != null && d.connections() != null && d.connections().size() <= 30, "请提供背景和连接信息，最多 30 个连接");
         bounded(d.description(), 12000); bounded(d.businessRules(), 12000); bounded(d.baseUrl(), 2000);
         require(d.variables().size() <= 100, "每个配置最多 100 个环境变量");
+        require(d.variableGroupIds().size()<=20 && new HashSet<>(d.variableGroupIds()).size()==d.variableGroupIds().size()
+            && d.variableGroupIds().stream().allMatch(id->id!=null && id.matches("[a-f0-9-]{36}")),"每个环境最多绑定 20 个不同的变量组");
         Set<String> variableKeys = new HashSet<>();
         for (var v : d.variables()) {
             require(v != null && v.key() != null && v.key().matches("[A-Za-z_][A-Za-z0-9_.-]{0,119}") && variableKeys.add(v.key()), "环境变量 key 必须唯一，使用字母开头或下划线及字母、数字、点、横线");

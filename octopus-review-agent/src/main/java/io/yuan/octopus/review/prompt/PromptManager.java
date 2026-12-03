@@ -55,7 +55,11 @@ public class PromptManager {
         entity.setUserPrompt(template.userPrompt());
         entity.setOutputSchema(template.outputSchema());
         repository.save(entity);
-        cache.put(template.id(), template);
+        if(org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                @Override public void afterCommit() {cache.put(template.id(),template);}
+            });
+        } else cache.put(template.id(),template);
         log.debug("Registered prompt template: {} ({})", template.id(), template.name());
     }
 

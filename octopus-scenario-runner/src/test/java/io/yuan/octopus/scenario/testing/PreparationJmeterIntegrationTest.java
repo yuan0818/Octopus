@@ -88,6 +88,10 @@ class PreparationJmeterIntegrationTest {
             assertNull(serverFailure.get(),String.valueOf(serverFailure.get()));
             assertEquals("PASS",result.verdict(),TestingJson.canonical(result));
             assertEquals(6,result.samples().stream().filter(s -> s.label().startsWith("prepare:")).count());
+            var request=result.samples().stream().filter(s->s.label().equals("step:login")).findFirst().orElseThrow().request();
+            assertNotNull(request,TestingJson.canonical(result));
+            assertEquals(ciphertexts.getLast(),json.readTree(request.body()).get("cipher").asText());
+            assertTrue(request.headers().contains("sign: [REDACTED]"),request.headers());
         }
         assertEquals(2,calls.get()); assertEquals(2,downstream.get()); assertNotEquals(ciphertexts.get(0),ciphertexts.get(1));
     }

@@ -58,6 +58,20 @@ public class ReviewFinding {
     @Column(name = "model_used", length = 50)
     private String modelUsed;
 
+    /** Human disposition is independent of the model's finding and pass/fail result. */
+    @Column(name = "decision", length = 20)
+    private String decision = "PENDING";
+
+    @Column(name = "decision_reason", length = 2000)
+    private String decisionReason;
+
+    @Column(name = "decided_at")
+    private LocalDateTime decidedAt;
+
+    @Version
+    @Column(name = "decision_version", nullable = false, columnDefinition = "bigint not null default 0")
+    private long decisionVersion;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 
@@ -109,6 +123,15 @@ public class ReviewFinding {
 
     public String getModelUsed() { return modelUsed; }
     public void setModelUsed(String modelUsed) { this.modelUsed = modelUsed; }
+
+    public String getDecision() { return decision == null ? "PENDING" : decision; }
+    public void setDecision(String decision) { this.decision = decision; }
+    public String getDecisionReason() { return decisionReason; }
+    public void setDecisionReason(String decisionReason) { this.decisionReason = decisionReason; }
+    public LocalDateTime getDecidedAt() { return decidedAt; }
+    public void setDecidedAt(LocalDateTime decidedAt) { this.decidedAt = decidedAt; }
+    public long getDecisionVersion() { return decisionVersion; }
+    public void setDecisionVersion(long decisionVersion) { this.decisionVersion = decisionVersion; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
 }
