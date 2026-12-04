@@ -11,7 +11,7 @@ import java.util.*;
 
 /**
  * Planner 的确定性规则来源（ADR-CG-02）：由原 CaseCandidateService 的变体规则改写，产出统一的 {@link TestIntent}。
- * 预期只引用已确认测试点的断言（HUMAN）或请求中提供的拒绝依据；缺失的预期记为 MISSING。
+ * 继承测试点断言的真实来源；旧断言缺少来源时保留为 BASELINE。人工拒绝依据使用 HUMAN，缺失预期使用 MISSING。
  */
 public final class RuleIntentSource {
     private RuleIntentSource() {}
@@ -83,12 +83,17 @@ public final class RuleIntentSource {
         return included;
     }
 
-    /** 已确认测试点中的断言作为 HUMAN 来源的预期；included 为 null 时保留全部。 */
+    /** Preserve provenance. Copying a point is not a human decision. Legacy values stay BASELINE. */
     static List<Expectation> humanExpectations(TestPoint base, Set<String> included) {
         List<Expectation> result = new ArrayList<>();
         new TreeMap<>(base.assertions()).forEach((callId, list) -> {
             if (included != null && !included.contains(callId)) return;
-            for (var a : list) result.add(new Expectation(callId, a, SourceType.HUMAN, "point/" + base.id() + "/" + a.id(), null, null));
+            for (var a : list) {
+                var inherited=base.generatedFrom()==null || base.generatedFrom().expectationSources()==null?null:base.generatedFrom().expectationSources().get(callId+"/"+a.id());
+                SourceType type=SourceType.BASELINE;
+                if(inherited!=null)try {type=SourceType.valueOf(inherited.type());}catch(IllegalArgumentException ignored){type=SourceType.MISSING;}
+                result.add(new Expectation(callId,a,type,inherited==null?"point/"+base.id()+"/"+a.id():inherited.ref(),null,inherited==null?"沿用基础断言，原始来源未知；不代表人工输入":null));
+            }
         });
         return result;
     }

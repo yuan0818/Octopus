@@ -155,7 +155,7 @@ public class GoProjectAnalyzer implements ProjectAnalyzer {
         List<AnalyzedProjectEntity> entities = new ArrayList<>(projects.size());
         for (DiscoveredProject project : projects) {
             var entity = findOrCreateEntity(project, ctx);
-            entity.setRepositoryRootPath(io.yuan.octopus.service.RepositoryIdentity.root(ctx.projectRoot().toString()));
+            entity.setRepositoryRootPath(io.yuan.octopus.service.RepositoryIdentity.root(ctx.originalRoot().toString()));
             analyzedProjectRepository.save(entity);
             entities.add(entity);
         }
@@ -184,8 +184,8 @@ public class GoProjectAnalyzer implements ProjectAnalyzer {
             DiscoveredProject project = projects.get(i);
             AnalyzedProjectEntity entity = entities.get(i);
 
-            CallGraph moduleGraph = filterGraphForModule(fullGraph, project);
-            ParseResult moduleMetadata = filterMetadataForModule(fullMetadata, project);
+            CallGraph moduleGraph = ctx.sourcePaths(filterGraphForModule(fullGraph, project));
+            ParseResult moduleMetadata = ctx.sourcePaths(filterMetadataForModule(fullMetadata, project));
 
             graphStoreService.clearProjectGraph(entity.getId(), ctx.branch(), ctx.commitId());
             graphStoreService.storeNodes(entity.getId(), ctx.branch(), ctx.commitId(), moduleGraph.nodes());
@@ -263,7 +263,7 @@ public class GoProjectAnalyzer implements ProjectAnalyzer {
 
     private AnalyzedProjectEntity findOrCreateEntity(DiscoveredProject project, AnalysisContext ctx) {
         if (ctx.repoConfigId() == null) {
-            String canonicalPath = project.projectPath().toAbsolutePath().normalize().toString();
+            String canonicalPath = ctx.sourcePath(project.projectPath().toAbsolutePath().normalize().toString());
             // 身份 = 路径（同仓库一个 project）；branch 是最近一次分析的展示字段，
             // 多分支数据按 branch 列共存，版本枚举由元数据查询提供
             return analyzedProjectRepository.findByRepoConfigIdIsNullAndProjectPath(canonicalPath)
@@ -290,7 +290,7 @@ public class GoProjectAnalyzer implements ProjectAnalyzer {
                             .repoConfigId(ctx.repoConfigId())
                             .branch(ctx.branch())
                             .projectName(project.projectName())
-                            .projectPath(project.projectPath().toString())
+                            .projectPath(ctx.sourcePath(project.projectPath().toString()))
                             .build();
                     return analyzedProjectRepository.save(entity);
                 });
@@ -300,7 +300,7 @@ public class GoProjectAnalyzer implements ProjectAnalyzer {
         LocalDateTime now = LocalDateTime.now();
         for (DiscoveredProject project : projects) {
             if (ctx.repoConfigId() == null) {
-                String canonicalPath = project.projectPath().toAbsolutePath().normalize().toString();
+                String canonicalPath = ctx.sourcePath(project.projectPath().toAbsolutePath().normalize().toString());
                 analyzedProjectRepository.findByRepoConfigIdIsNullAndProjectPath(canonicalPath)
                         .ifPresent(entity -> {
                             entity.setCommitId(ctx.commitId());

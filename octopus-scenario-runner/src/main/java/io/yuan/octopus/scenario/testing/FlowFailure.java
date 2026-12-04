@@ -7,7 +7,7 @@ import java.util.*;
 public class FlowFailure extends IllegalStateException {
     public enum Code {
         MODEL_TIMEOUT, MODEL_RATE_LIMIT, MODEL_AUTH, MODEL_CONFIG, MODEL_UNAVAILABLE,
-        MODEL_RESPONSE_INVALID, MODEL_PATCH_INVALID, CONTEXT_STALE, CONTEXT_UNAVAILABLE,
+        MODEL_REQUEST_INVALID, MODEL_RESPONSE_INVALID, MODEL_PATCH_INVALID, CONTEXT_STALE, CONTEXT_UNAVAILABLE,
         WORKER_INTERRUPTED, QUEUE_BUSY, STORAGE_UNAVAILABLE, UNKNOWN
     }
     public record BindingIssue(String code, String input, String expectedType, String actualType,
@@ -64,6 +64,7 @@ public class FlowFailure extends IllegalStateException {
         case MODEL_AUTH -> "模型服务拒绝认证或访问权限";
         case MODEL_CONFIG -> "所选模型未配置、已停用或连接配置无效";
         case MODEL_UNAVAILABLE -> "无法连接模型服务，或模型服务暂时不可用";
+        case MODEL_REQUEST_INVALID -> "模型请求的内容或大小未通过服务校验";
         case MODEL_RESPONSE_INVALID -> "模型返回内容不是符合约定的 JSON";
         case MODEL_PATCH_INVALID -> "模型建议未通过契约与流程校验";
         case CONTEXT_STALE -> "候选记忆已过期，背景、接口版本或上游配置发生变化";
@@ -77,6 +78,7 @@ public class FlowFailure extends IllegalStateException {
         case MODEL_AUTH, MODEL_CONFIG -> "在 Agent 配置中检查模型是否启用、密钥和访问权限，修复后重试当前节点。";
         case MODEL_RATE_LIMIT -> "等待限流解除或检查模型额度后重试，已完成节点无需重做。";
         case MODEL_TIMEOUT, MODEL_UNAVAILABLE -> "检查模型服务连接，恢复后重试当前节点；不会重复应用已完成节点。";
+        case MODEL_REQUEST_INVALID -> "检查请求结构与上下文大小，修正后重试当前阶段；已完成结果保留。";
         case MODEL_RESPONSE_INVALID -> "返回格式修正后仍未通过校验，请根据字段类型或输出不完整提示检查模型输出，重试当前节点；已完成节点保留。";
         case MODEL_PATCH_INVALID -> "可重试当前节点；若持续失败，检查模型和接口契约，或取消后调整业务目标再生成。";
         case CONTEXT_STALE -> "从最早发生变化的节点重新生成后续链路，再统一应用。";
@@ -86,5 +88,5 @@ public class FlowFailure extends IllegalStateException {
         case STORAGE_UNAVAILABLE -> "等待数据库恢复后重新连接任务，以服务端已保存状态为准。";
         case UNKNOWN -> "可重试当前节点；若仍失败，请提供诊断编号排查。";
     }; }
-    private static boolean retryable(Code code) { return !Set.of(Code.MODEL_AUTH,Code.MODEL_CONFIG,Code.CONTEXT_STALE).contains(code); }
+    private static boolean retryable(Code code) { return !Set.of(Code.MODEL_AUTH,Code.MODEL_CONFIG,Code.MODEL_REQUEST_INVALID,Code.CONTEXT_STALE).contains(code); }
 }

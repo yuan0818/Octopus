@@ -11,7 +11,7 @@ import ProjectScopeFields from '../BusinessTesting/ProjectScopeFields';
 import { emptyContextScope, projectContextApi } from '../../api/projectContext';
 import { errorText, refOf } from '../BusinessTesting/workbenchModel';
 import { PLANNING_FILE_ACCEPT, PLANNING_MAX_FILES, PLANNING_MAX_TEXT, planningFileError } from '../BusinessTesting/planningChatModel';
-import { actionLabels, activeStates, contextReady, currentTurn, currentArtifacts, currentTestDesign, emptyAgentContext, flowChanges, phaseLabels, stateLabels, taskLink } from './workspaceModel';
+import { actionLabels, activeStates, contextReady, currentTurn, currentArtifacts, currentTestDesign, emptyAgentContext, flowChanges, phaseLabels, workspacePhases, stateLabels, taskLink } from './workspaceModel';
 import { builtinTaskLabel, builtinTaskRequirement, capabilityOptions, capabilityRequirement, skillRequiresModel } from './builtinTasks';
 import { readAgentEntry } from './entryModel';
 import TaskComposer from './TaskComposer';
@@ -188,13 +188,26 @@ function Workspace({ sessionId }: { sessionId?: string }) {
               {!!session?.draft?.repository?.warnings.length && <Alert type="info" message="分析范围" description={<ul>{session.draft.repository.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>} />}
               {session?.draft && <Button type="primary" block disabled={working || busy} icon={<CheckOutlined />} onClick={() => void perform(async () => { const next = session.applied ? session : await agentWorkspace.apply(session.id, session.revision); setSession(next); navigate(`/business-testing/flows?flowId=${encodeURIComponent(next.applied!.definition.flowId)}&flowRevision=${next.applied!.definition.revision}`); })}>{session.applied ? '打开已保存草稿' : '采用用例草稿并进入编辑器'}</Button>}
             </>;
-  const renderArtifact = (a: AgentArtifact) => <details className="aw-artifact" key={a.id}><summary>{a.title}<span>{new Date(a.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></summary>{a.kind === 'API_DOCUMENTATION' ? <ApiDocumentation key={String(a.data.digest || a.id)} data={a.data} /> : a.kind === 'CASES' && Array.isArray(a.data.testItems) ? <ApiTestDesign data={a.data} /> : a.kind === 'IMPACT' ? <ImpactPreview data={a.data} flows={flows} /> : <pre>{JSON.stringify(a.data, null, 2)}</pre>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft === true && outputIds.has(a.id) && currentFlow?.flowId === a.data.flowId && <Button type="link" onClick={() => openPanel('flow')}>审阅用例草稿</Button>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft !== true && <Button type="link" onClick={() => navigate(`/business-testing/flows?flowId=${encodeURIComponent(a.data.flowId as string)}&flowRevision=${a.data.flowRevision}&caseTaskId=${encodeURIComponent(a.data.taskId as string)}`)}>审阅并采用用例候选</Button>}{a.kind === 'REVIEW' && typeof a.data.sessionId === 'string' && <Button type="link" onClick={() => navigate(`/review?session=${encodeURIComponent(a.data.sessionId as string)}`)}>查看审查结果与建议</Button>}{typeof a.data.batchId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/results?view=batches&id=${encodeURIComponent(a.data.batchId as string)}`)}>查看回归结果</Button>}{typeof a.data.runId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/runs?runId=${encodeURIComponent(a.data.runId as string)}`)}>查看运行详情</Button>}</details>;
+  const caseSet = (data: Record<string, unknown>) => <section aria-label="独立用例集合">
+    <p>{String(data.reviewable || 0)} / {String(data.total || 0)} 项可审阅 · 尚未执行</p>
+    {(Array.isArray(data.cases) ? data.cases : []).map((row: { designItemId: string; title: string; flowId?: string; state: string; questions?: string[]; preconditions?: string[]; issues?: { message: string }[] }) => <article className="aw-flow-step" key={row.designItemId}>
+      <header><strong>{row.designItemId} · {row.title}</strong><Tag color={row.state === 'REVIEWABLE' ? 'blue' : 'orange'}>{row.state === 'REVIEWABLE' ? '待审阅' : row.state === 'NOT_AUTOMATED' ? '设计待补全' : '配置待补全'}</Tag></header>
+      {!!row.preconditions?.length && <details><summary>执行前条件 · 运行时验证</summary><ul>{row.preconditions.map((text, i) => <li key={i}>{text}</li>)}</ul></details>}
+      {!!row.questions?.length && <ul>{row.questions.map((text, i) => <li key={i}>{text}</li>)}</ul>}
+      {!!row.issues?.length && <ul>{row.issues.map((issue, i) => <li key={i}>{issue.message}</li>)}</ul>}
+      {row.flowId && session?.drafts?.some(c => c.flow.flowId === row.flowId) && <Button disabled={working || busy} onClick={() => void perform(async () => {
+        const next = session.appliedCases?.[row.flowId!] ? session : await agentWorkspace.apply(session.id, session.revision, row.flowId); setSession(next);
+        const saved = next.appliedCases![row.flowId!]; navigate(`/business-testing/flows?flowId=${encodeURIComponent(saved.definition.flowId)}&flowRevision=${saved.definition.revision}`);
+      })}>{session.appliedCases?.[row.flowId] ? '打开已保存用例' : '审阅此用例'}</Button>}
+    </article>)}
+  </section>;
+  const renderArtifact = (a: AgentArtifact) => <details className="aw-artifact" key={a.id}><summary>{a.title}<span>{new Date(a.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></summary>{a.data.format === 'CASE_SET' ? caseSet(a.data) : a.kind === 'CHECK' ? <ValidationReport data={a.data} /> : a.kind === 'API_DOCUMENTATION' ? <ApiDocumentation key={String(a.data.digest || a.id)} data={a.data} /> : a.kind === 'CASES' && Array.isArray(a.data.testItems) ? <ApiTestDesign data={a.data} /> : a.kind === 'IMPACT' ? <ImpactPreview data={a.data} flows={flows} /> : <pre>{JSON.stringify(a.data, null, 2)}</pre>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft === true && outputIds.has(a.id) && currentFlow?.flowId === a.data.flowId && <Button type="link" onClick={() => openPanel('flow')}>审阅用例草稿</Button>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft !== true && <Button type="link" onClick={() => navigate(`/business-testing/flows?flowId=${encodeURIComponent(a.data.flowId as string)}&flowRevision=${a.data.flowRevision}&caseTaskId=${encodeURIComponent(a.data.taskId as string)}`)}>审阅并采用用例候选</Button>}{a.kind === 'REVIEW' && typeof a.data.sessionId === 'string' && <Button type="link" onClick={() => navigate(`/review?session=${encodeURIComponent(a.data.sessionId as string)}`)}>查看审查结果与建议</Button>}{typeof a.data.batchId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/results?view=batches&id=${encodeURIComponent(a.data.batchId as string)}`)}>查看回归结果</Button>}{typeof a.data.runId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/runs?runId=${encodeURIComponent(a.data.runId as string)}`)}>查看运行详情</Button>}</details>;
   const inspector = <div className="aw-inspector-content" id="aw-inspector">
           <Segmented block value={view} onChange={setView} options={[{ value: 'tasks', label: '任务进展' }, { value: 'flow', label: '用例草稿' }, { value: 'memory', label: '记忆' }]} />
           <div className="aw-inspector-body">
-            {view === 'tasks' && <>{!turn ? <div className="aw-inspector-empty"><RobotOutlined /><h3>从目标到可检查的结果</h3><p>这里会展示委派任务、执行状态和观察证据。</p></div> : <>
-              <div className="aw-phase-track">{['PLANNING', 'EXECUTING', 'OBSERVING'].map(p => <span key={p} className={turn.phase === p ? 'is-active' : ''}>{phaseLabels[p]}</span>)}</div>
-              <div className="aw-task-status"><Tag color={turn.state === 'READY' ? 'success' : turn.state === 'FAILED' ? 'error' : 'processing'}>{stateLabels[turn.state] || turn.state}</Tag>
+            {view === 'tasks' && <>{!turn ? <div className="aw-inspector-empty"><RobotOutlined /><h3>从目标到可检查的结果</h3><p>这里会展示任务进度、校验结果和相关证据。</p></div> : <>
+              <div className="aw-phase-track">{workspacePhases(turn).map(p => <span key={p} className={(turn.state === 'READY' ? 'COMPLETED' : turn.phase) === p ? 'is-active' : ''}>{phaseLabels[p]}</span>)}</div>
+              <div className="aw-task-status"><Tag color={turn.state === 'READY' ? 'success' : turn.state === 'FAILED' ? 'error' : 'processing'}>{turn.state === 'READY' && turn.delivery ? (turn.delivery.state === 'COMPLETE' ? '设计已交付 · 未执行' : '编排结束 · 部分交付') : stateLabels[turn.state] || turn.state}</Tag>
                 {['PAUSED', 'FAILED', 'NEEDS_INPUT'].includes(turn.state) && <Button size="small" icon={<PlayCircleOutlined />} disabled={busy || session?.archived} onClick={() => command('resume')}>继续任务</Button>}</div>
               {turn.tasks.map((task, i) => <article className="aw-task" key={task.id}><header><span>{String(i + 1).padStart(2, '0')}</span><strong>{actionLabels[task.plan.action] || task.plan.action}</strong><Tag>{stateLabels[task.state] || task.state}</Tag></header><p>{task.plan.goal}</p><small>{task.plan.reason}</small>{task.result && <p className="aw-task-result">{task.result}</p>}{taskLink(task) && <Button type="link" size="small" onClick={() => navigate(taskLink(task)!)}>查看专业任务 <ArrowRightOutlined /></Button>}</article>)}
               {!!turn.events.length && <details className="aw-details"><summary>本轮工作记录</summary>{turn.events.map((event, i) => <p key={i}><time>{new Date(event.at).toLocaleTimeString('zh-CN')}</time> {event.message}</p>)}</details>}
@@ -220,7 +233,7 @@ function Workspace({ sessionId }: { sessionId?: string }) {
     <aside className="aw-history">{historyPanel}</aside>
     <main className="aw-work" data-detail-page-root>
       <header className="aw-header"><div className="aw-heading"><Button className="aw-history-trigger" type="text" icon={<HistoryOutlined />} aria-label="打开会话历史" onClick={() => setHistoryOpen(true)} /><span className="aw-logo"><RobotOutlined /></span>
-        <div><h1>{session?.title || 'Agent 工作区'}</h1><p>描述目标，一起完成分析、规划、执行与观察</p></div></div>
+        <div><h1>{session?.title || 'Agent 工作区'}</h1><p>描述目标，逐步完成任务并检查产物与证据</p></div></div>
         <div className="aw-header-actions">{session && <><Button type="text" icon={<EditOutlined />} aria-label="重命名会话" onClick={() => setRename(session.title)} /><Button type="text" disabled={working || waiting || busy} onClick={() => command('archive', { archived: !session.archived })}>{session.archived ? '恢复会话' : '归档'}</Button></>}
           <Button id="aw-panel-toggle" icon={<FolderOpenOutlined />} aria-expanded={panelOpen} aria-controls="aw-inspector" onClick={() => { if (!panelOpen) setView(testDesign ? 'flow' : 'tasks'); setPanelOpen(open => !open); }}>任务与产物{session?.artifacts.length ? ` · ${session.artifacts.length}` : ''}</Button>
           <Link className="aw-console-link" to="/console"><ControlOutlined /> 专业控制台</Link></div>
@@ -246,9 +259,9 @@ function Workspace({ sessionId }: { sessionId?: string }) {
             {turn?.error && <Alert type="error" showIcon message="本轮任务未完成" description={turn.error} action={<Button size="small" disabled={busy || working || session?.archived} onClick={() => command('resume')}>继续重试</Button>} />}
             {waiting && <Alert type="warning" showIcon message="即将发送业务请求" description={`${turn!.tasks.some(t=>t.plan.action==='RUN_REGRESSION') ? '变更回归；' : `场景：${turn!.context.scenarioId || '未选择'}；`}环境：${turn!.context.environment || '未选择'}。${turn!.tasks.some(t=>t.plan.action==='RUN_REGRESSION') ? `版本：${turn!.context.baseCommitId?.slice(0,8)} → ${turn!.context.repository?.commitId.slice(0,8)}；目标版本需已部署到该环境。` : '本次执行使用已确认的场景版本。'}`} action={<Button type="primary" size="small" disabled={busy} onClick={() => command('execute', { taskId: turn!.tasks.find(t => ['RUN_SCENARIO','RUN_REGRESSION'].includes(t.plan.action) && t.state !== 'COMPLETED')?.id })}>执行测试</Button>} />}
             {turn && <section className="aw-task-summary" aria-label="本轮任务进度">
-              <header><strong>{stateLabels[turn.state] || turn.state}</strong><span>{turn.tasks.length ? `${completedTasks} / ${turn.tasks.length} 项任务` : '尚未生成计划'}</span><Button type="link" size="small" onClick={() => openPanel('tasks')}>查看详情 <ArrowRightOutlined /></Button></header>
-              <div className="aw-phase-track">{['PLANNING', 'EXECUTING', 'OBSERVING'].map(phase => <span key={phase} className={turn.phase === phase ? 'is-active' : ''}>{phaseLabels[phase]}</span>)}</div>
-              <p>{activeTask?.plan.goal || (turn.state === 'READY' ? '本轮已完成，可以审阅结果或继续补充目标。' : turn.error || '正在准备本轮计划。')}</p>
+              <header><strong>{turn.state === 'READY' && turn.delivery ? (turn.delivery.state === 'COMPLETE' ? '设计已交付 · 未执行' : '编排结束 · 部分交付') : stateLabels[turn.state] || turn.state}</strong><span>{turn.delivery ? `${turn.delivery.reviewable} / ${turn.delivery.total} 项设计可审阅` : turn.tasks.length ? `${completedTasks} / ${turn.tasks.length} 项任务` : '尚未生成计划'}</span><Button type="link" size="small" onClick={() => openPanel('tasks')}>查看详情 <ArrowRightOutlined /></Button></header>
+              <div className="aw-phase-track">{workspacePhases(turn).map(phase => <span key={phase} className={(turn.state === 'READY' ? 'COMPLETED' : turn.phase) === phase ? 'is-active' : ''}>{phaseLabels[phase]}</span>)}</div>
+              <p>{activeTask?.plan.goal || (turn.state === 'READY' ? (turn.delivery ? '各项用例、执行前条件与未完成目标见产物详情；尚未执行。' : '本轮已完成，可以审阅结果或继续补充目标。') : turn.error || '正在准备本轮计划。')}</p>
               {['PAUSED', 'NEEDS_INPUT'].includes(turn.state) && <Button size="small" icon={<PlayCircleOutlined />} disabled={busy || session?.archived} onClick={() => command('resume')}>继续任务</Button>}
             </section>}
             {(currentFlow || !!session?.artifacts.length) && <div className="aw-output-links" aria-label="会话产物">
@@ -300,5 +313,13 @@ function Workspace({ sessionId }: { sessionId?: string }) {
     <Modal title={memoryDraft?.replaces ? '纠正长期记忆' : '保存长期记忆'} open={!!memoryDraft} onCancel={() => setMemoryDraft(null)} confirmLoading={busy} onOk={() => void perform(async () => { if (!session || !memoryDraft) return; await agentWorkspace.remember(session.id, memoryDraft); setMemories(await agentWorkspace.memories(session.id, true)); setMemoryDraft(null); message.success('已保存，后续同范围任务可引用'); })}>
       <p className="aw-muted">检查结论是否准确。记忆绑定来源消息的仓库版本和链路，修订后旧记忆保留记录并停止引用。</p><Input.TextArea aria-label="长期记忆内容" value={memoryDraft?.content || ''} maxLength={2000} rows={6} onChange={e => setMemoryDraft(m => m ? { ...m, content: e.target.value } : null)} />
     </Modal>
+  </div>;
+}
+
+
+function ValidationReport({ data }: { data: Record<string, unknown> }) {
+  const issues = Array.isArray(data.issues) ? data.issues as { code: string; path: string; message: string }[] : [];
+  return <div><p>{String(data.message || '静态检查结果')}</p>
+    {!!issues.length && <ul>{issues.map((issue, index) => <li key={`${issue.path}:${index}`}><code>{issue.path}</code>：{issue.message}</li>)}</ul>}
   </div>;
 }

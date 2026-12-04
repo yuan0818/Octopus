@@ -9,6 +9,36 @@ import org.mockito.ArgumentCaptor;
 import java.util.*;
 
 class BusinessFlowSuggestionServiceTest {
+    @Test void unspecifiedOutputUsesTheSameDefaultAsContextBuilders() {
+        var registry = mock(ModelRegistry.class); var llm = mock(LLMIntegrationService.class);
+        var model = new ModelConfig("configured", "openai", "fixture", "https://model.example.com", null, 0.2);
+        model.setApiKey("fixture"); model.setContextWindowTokens(256000);
+        when(registry.getAllConfigs()).thenReturn(Map.of("configured", model));
+        when(llm.callOnce(any(), any(), any())).thenReturn(new LLMAdapter.LLMResponse("{}", "fixture", 1, 1));
+        new BusinessFlowSuggestionService(registry,llm).apiTestPlan(new BusinessFlowSuggestionService.VerificationRequest("configured", Map.of("operations", List.of())));
+        var config = ArgumentCaptor.forClass(LLMConfig.class); verify(llm).callOnce(any(), any(), config.capture());
+        assertEquals(16384, config.getValue().getMaxTokens());
+    }
+    @Test void gatewayAcceptsLargeInputsAccordingToSelectedWindowAndKeepsOutputBounded() {
+        for (int window : List.of(256000, 512000, 1000000)) {
+            var registry = mock(ModelRegistry.class); var llm = mock(LLMIntegrationService.class);
+            var model = new ModelConfig("configured", "openai", "fixture", "https://model.example.com", 32768, 0.2);
+            model.setApiKey("fixture"); model.setContextWindowTokens(window);
+            when(registry.getAllConfigs()).thenReturn(Map.of("configured", model));
+            when(llm.callOnce(any(), any(), any())).thenReturn(new LLMAdapter.LLMResponse("{}", "fixture", 1, 1));
+            var service = new BusinessFlowSuggestionService(registry, llm);
+            // Beyond the former 240K-character gateway limit, still comfortably within each window.
+            service.apiTestPlan(new BusinessFlowSuggestionService.VerificationRequest("configured", Map.of("operations", List.of(), "source", "x".repeat(window))));
+            var config = ArgumentCaptor.forClass(LLMConfig.class);
+            verify(llm).callOnce(any(), any(), config.capture());
+            assertEquals(32000, config.getValue().getMaxTokens());
+            assertEquals(window, service.models().getFirst().contextWindowTokens());
+            // 600K estimated tokens of Chinese text: only the 1M model can fit.
+            var chinese = new BusinessFlowSuggestionService.VerificationRequest("configured", Map.of("operations", List.of(), "source", "汉".repeat(300000)));
+            if (window == 1000000) assertDoesNotThrow(() -> service.apiTestPlan(chinese));
+            else assertThrows(IllegalArgumentException.class, () -> service.apiTestPlan(chinese));
+        }
+    }
     @Test void apiTestDesignAllowsReasoningAndFullTestItemsWithinModelLimit() {
         for(int limit:List.of(8000,1000000)) {
             var registry=mock(ModelRegistry.class);var llm=mock(LLMIntegrationService.class);

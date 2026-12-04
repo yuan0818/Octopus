@@ -6,6 +6,9 @@ import org.springframework.web.bind.annotation.*;
 public class RepositoryExplorationController {
     private final RepositoryExplorationService service;
     public RepositoryExplorationController(RepositoryExplorationService service){this.service=service;}
+    @org.springframework.beans.factory.annotation.Autowired private io.yuan.octopus.service.RepositorySymbolService symbols;
+    @PostMapping("/symbols") public Result<?> symbols(@RequestBody RepositoryExplorationService.ExploreRequest request){return Result.success(symbols.symbols(request));}
+    @PostMapping("/references") public Result<?> references(@RequestBody RepositoryExplorationService.ExploreRequest request){return Result.success(symbols.references(request));}
     @GetMapping public Result<?> inventory(@RequestParam String key,@RequestParam String branch,@RequestParam String commitId,@RequestParam(required=false) String environment){return Result.success(service.inventory(key,branch,commitId,environment));}
     @PostMapping("/tree") public Result<?> tree(@RequestBody RepositoryExplorationService.ExploreRequest request){return Result.success(service.tree(request));}
     @PostMapping("/search") public Result<?> search(@RequestBody RepositoryExplorationService.ExploreRequest request){return Result.success(service.search(request));}

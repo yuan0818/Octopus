@@ -12,6 +12,7 @@ public class ModelConfig {
     private String apiUrl;          // API 端点 URL
     private String apiKey;          // API Key
     private Integer maxTokens;      // 默认输出上限
+    private Integer contextWindowTokens; // 输入与输出合计的上下文窗口
     private Double temperature;     // 默认温度
     private boolean enabled;        // 是否启用
     private int weight = 100;       // 路由权重（同 provider 多模型时按权重分配）
@@ -55,6 +56,8 @@ public class ModelConfig {
 
     public Integer getMaxTokens() { return maxTokens; }
     public void setMaxTokens(Integer maxTokens) { this.maxTokens = maxTokens; }
+    public Integer getContextWindowTokens() { return contextWindowTokens; }
+    public void setContextWindowTokens(Integer contextWindowTokens) { this.contextWindowTokens = contextWindowTokens; }
 
     public Double getTemperature() { return temperature; }
     public void setTemperature(Double temperature) { this.temperature = temperature; }

@@ -141,7 +141,7 @@ final class FlowFillValidator {
                 require(!"$.status".equals(a.path()), "状态码请使用 STATUS_EQUALS 检查");
                 var types = responseTypes(operation, a.path()); require(!types.isEmpty(), "断言路径未在响应契约中定义");
                 require("JSON_EXISTS".equals(a.kind()) && Boolean.TRUE.equals(a.expected()) || "JSON_EQUALS".equals(a.kind())
-                        && types.stream().anyMatch(type -> matches(a.expected(), type)), "不支持的候选断言或预期类型");
+                        && (a.expected()==null || types.stream().anyMatch(type -> matches(a.expected(), type))), "不支持的候选断言或预期类型");
             }
             checks.add(a);
         }

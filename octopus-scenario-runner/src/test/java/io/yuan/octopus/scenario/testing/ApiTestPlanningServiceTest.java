@@ -36,14 +36,28 @@ class ApiTestPlanningServiceTest {
             return new FlowModelClient.Response(canonical(d),"fixture");
         });
         var result=service.generate(scope,"/api/analysis/local 生成测试用例",null,List.of());
-        assertEquals("DRAFT",result.state());assertEquals(2,result.reads().size());assertEquals(2,result.sources().size());
+        assertEquals("DRAFT",result.state());assertEquals(2,result.reads().stream().filter(r->!r.action().equals("MODEL_DIAGNOSTIC")).count());
+assertEquals(2,result.sources().size());
         assertEquals(List.of("service"),result.testItems().getFirst().evidenceIds());
         verify(catalog).readFiles(any(),eq(List.of("api/Service.java")));
+    }
+    @Test void savedBatchSurvivesLaterInvalidJsonAndResumesWithoutRereadingSources() {
+        setup();when(catalog.readFiles(any(),anyList())).thenReturn(List.of(evidence("service","api/Service.java",commit)));
+        var read=new ApiTestPlanningService.Decision("READ_FILES",List.of(),List.of("api/Service.java"),"读实现",List.of(),List.of());
+        var item=done("service");var batch=new ApiTestPlanningService.Decision("SAVE_ITEMS",List.of(),List.of(),"保存首批",item.testItems(),List.of());
+        when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(read),"fixture"),new FlowModelClient.Response(canonical(batch),"fixture"),new FlowModelClient.Response("{","fixture"));
+        var checkpoints=new ArrayList<ApiTestPlanningService.Result>();
+        assertThrows(FlowFailure.class,()->service.generate(scope,"/api/analysis/local",null,List.of(),Map.of(),null,checkpoints::add));
+        var checkpoint=checkpoints.getLast();assertEquals(1,checkpoint.testItems().size());assertEquals("T01",checkpoint.testItems().getFirst().id());
+        assertEquals(3,checkpoint.reads().stream().filter(r->r.action().equals("MODEL_DIAGNOSTIC")).count());
+        reset(model);when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(new ApiTestPlanningService.Decision("DONE",List.of(),List.of(),"继续已保存设计",List.of(),List.of())),"fixture"));
+        var resumed=service.generate(scope,"/api/analysis/local",null,List.of(),Map.of(),checkpoint,r->{});
+        assertEquals(checkpoint.testItems(),resumed.testItems());verify(catalog,times(1)).readFiles(any(),anyList());
     }
     @Test void rejectsCrossVersionEvidenceBeforeCallingModel() {
         setup();var c=new RepositoryCatalogClient.Contract(1,"main",commit,operation.implementations().getFirst().signature(),"POST","/api/analysis/local",Map.of(),Map.of(),Map.of(),List.of());
         when(catalog.sourceContext(any(),anyString(),anyString())).thenReturn(new RepositoryCatalogClient.SourceContext(c,List.of(evidence("entry","api/Api.java","b".repeat(40))),List.of()));
-        assertThrows(IllegalArgumentException.class,()->service.generate(scope,"/api/analysis/local",null,List.of()));verifyNoInteractions(model);
+        assertThrows(IllegalArgumentException.class,()->service.generate(scope,"/api/analysis/local",null,List.of()));verify(model,never()).apiTestPlan(any(),anyMap(),any());
     }
     @Test void rejectsInventedEvidenceAndFilesWithoutReadingThem() {
         setup();when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(done("invented")),"fixture"));
@@ -66,7 +80,7 @@ class ApiTestPlanningServiceTest {
         var result=service.generate(scope,"/api/analysis/local",null,List.of());
         assertEquals(List.of("READ_API","SEARCH_FILES","READ_FILES"),result.reads().stream().map(ApiTestPlanningService.ReadEvent::action).toList());
         var original=new RepositoryCatalogClient.SourceEvidence("big",1,commit,"Service.java",1,4000,"REPOSITORY_CODE","x".repeat(210000),false);
-        var context=new LinkedHashMap<String,Object>();context.put("sources",List.of(original));context.put("catalog","a".repeat(40000));
+        var context=new LinkedHashMap<String,Object>();context.put("contextTokenBudget",60000);context.put("sources",List.of(original));context.put("catalog","a".repeat(40000));
         ApiTestPlanningService.fitContext(context);
         assertTrue(canonical(context).length()<220000);
         var compact=((List<RepositoryCatalogClient.SourceEvidence>)context.get("sources")).getFirst();
@@ -86,7 +100,8 @@ class ApiTestPlanningServiceTest {
         assertEquals(2,checkpoints.getLast().sources().size());
         reset(model);when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(done("service")),"fixture"));
         var result=service.generate(scope,"/api/analysis/local",null,List.of(),Map.of(),checkpoints.getLast(),r->{});
-        assertEquals("DRAFT",result.state());assertEquals(2,result.reads().size());
+        assertEquals("DRAFT",result.state());assertEquals(2,result.reads().stream().filter(r->!r.action().equals("MODEL_DIAGNOSTIC")).count());
+        assertTrue(result.reads().stream().anyMatch(r->r.action().equals("MODEL_DIAGNOSTIC")),"恢复必须保留失败诊断");
         verify(catalog,times(1)).readFiles(any(),anyList());
         assertNull(ApiTestPlanningService.resolveFile("../Service.java",List.of("api/Service.java")));
         assertNull(ApiTestPlanningService.resolveFile("Service.java",List.of("api/Service.java","other/Service.java")));
@@ -158,14 +173,30 @@ class ApiTestPlanningServiceTest {
         assertEquals("DRAFT",result.state());assertEquals("READ_METHODS",result.reads().getLast().action());
         verify(catalog,never()).readFiles(any(),anyList());assertEquals(List.of("finish"),result.testItems().getFirst().evidenceIds());
     }
+    @Test void rereadingEvictedMethodRestoresEvidenceWithoutDuplicatingCheckpoint() {
+        setup();
+        var method=new RepositoryCatalogClient.SourceEvidence("method",1,commit,"api/Service.java",40,50,"METHOD_CODE","void finish(){ task.setStatus(\"COMPLETED\"); }",false);
+        var checkpoint=new ApiTestPlanningService.Result("ANALYZING","取证中",scope,List.of(),List.of(),List.of(method),
+                List.of(new ApiTestPlanningService.ReadEvent("READ_METHODS",List.of("api/Service.java#finish"),1)));
+        when(catalog.readMethods(scope,List.of("api/Service.java#finish"))).thenReturn(List.of(method));
+        var request=new ApiTestPlanningService.Decision("READ_METHODS",List.of(),List.of("api/Service.java#finish"),"补读被压缩的正文",List.of(),List.of());
+        when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(request),"fixture"),
+                new FlowModelClient.Response(canonical(done("method")),"fixture"));
+        var result=service.generate(scope,"/api/analysis/local",null,List.of(),Map.of(),checkpoint,r->{});
+        assertEquals("DRAFT",result.state());
+        assertEquals(1,result.sources().stream().filter(s->s.id().equals("method")).count());
+        assertEquals("method",result.sources().getLast().id());
+        assertEquals(2,result.reads().stream().filter(r->r.action().equals("READ_METHODS")).count());
+    }
     @Test void contextCompactionPreservesFocusedMethodIncludingItsTerminalTransition() {
         var preview=new RepositoryCatalogClient.SourceEvidence("preview",1,commit,"api/Large.java",1,4000,"REPOSITORY_CODE","x".repeat(150000),true);
         var method=new RepositoryCatalogClient.SourceEvidence("terminal",1,commit,"api/Large.java",600,900,"METHOD_CODE","work();\n".repeat(2000)+"task.setStatus(\"COMPLETED\");",false);
-        var context=new LinkedHashMap<String,Object>();context.put("sources",List.of(preview,method));context.put("other","x".repeat(70000));
+        var context=new LinkedHashMap<String,Object>();context.put("contextTokenBudget",60000);context.put("sources",List.of(preview,method));context.put("other","x".repeat(70000));
         ApiTestPlanningService.fitContext(context);
         var compact=(List<RepositoryCatalogClient.SourceEvidence>)context.get("sources");
-        assertEquals(method,compact.get(1));assertTrue(compact.getFirst().text().length()<preview.text().length());
-        assertTrue(canonical(context).length()<200000);assertTrue(compact.get(1).text().endsWith("task.setStatus(\"COMPLETED\");"));
+        assertEquals(method,compact.stream().filter(s->s.id().equals("terminal")).findFirst().orElseThrow());
+        assertTrue(compact.stream().filter(s->s.id().equals("preview")).allMatch(s->s.text().length()<preview.text().length()));
+        assertTrue(canonical(context).length()<200000);assertTrue(compact.stream().anyMatch(s->s.text().endsWith("task.setStatus(\"COMPLETED\");")));
     }
     @Test void longChainContractsLeaveImplementationBudgetAndRestoreOnRetry() {
         setup();

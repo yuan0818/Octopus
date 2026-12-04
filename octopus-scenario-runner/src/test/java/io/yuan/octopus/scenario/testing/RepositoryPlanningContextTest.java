@@ -23,6 +23,14 @@ class RepositoryPlanningContextTest {
         when(catalog.versions(selected.repositoryKey(),"main")).thenReturn(List.of(new RepositoryCatalogClient.Version(COMMIT,available,List.of())));
         when(catalog.endpoints("main",COMMIT)).thenReturn(endpoints);
     }
+    @Test void explicitModuleSelectionWinsAndExactGoalNamesNarrowOnlyTargets() {
+        repository(List.of(module(1,"api","main"),module(2,"gateway","main")),List.of(1L,2L),List.of());
+        var focused=RepositoryPlanningContext.focus(catalog,selected,"分析 api 的接口契约");
+        assertEquals(List.of("api"),focused.modulePaths());assertEquals(COMMIT,focused.commitId());
+        assertEquals(selected,RepositoryPlanningContext.focus(catalog,selected,"分析 apis 和 unrelated-api"));
+        assertEquals(focused,RepositoryPlanningContext.focus(catalog,focused,"同时探索 gateway 的 Filter"));
+        verify(catalog,never()).inventory(any(),any(),any(),any());
+    }
     @Test void discoversOnlyTheSelectedRepositoryBranchCommitAndAnalyzedModules() {
         repository(List.of(module(1,"orders","main"),module(2,"payments","main"),module(3,"orders","dev")),List.of(1L),List.of(
             endpoint(1,"main",COMMIT,"POST","/orders"), endpoint(2,"main",COMMIT,"POST","/payments"),

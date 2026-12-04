@@ -42,7 +42,7 @@ class LocalAnalysisLanguagesTest {
                 mock(CodeParseService.class), mock(CallGraphBuildService.class), mock(GraphStoreService.class),
                 mock(MetadataStoreService.class), tasks, mock(AnalyzedProjectRepository.class),
                 mock(BackendProjectFlagService.class), mock(PSIExecutor.class), git, dispatcher,
-                new LocalPathPolicy(root.toString()), 1);
+                new LocalPathPolicy(root.toString()), new LocalAnalysisSnapshots(root.resolve("snapshots").toString()), 1);
     }
 
     private ProjectAnalyzer adapter(String language) {

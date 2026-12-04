@@ -97,6 +97,12 @@ class FlowSuggestionServiceTest {
             assertThrows(IllegalStateException.class, () -> service.suggest(request()));
         }
     }
+    @Test void explicitNullCanBeAddedForADeclaredResponseFieldWithoutOverwritingAnOracle() {
+        respond(new FlowSuggestionService.Patch(patch().nodes(),List.of(new FlowSuggestionService.AssertionFill("normal","query",new Assertion("nullField","JSON_EQUALS","$.body.status",null))),List.of(),List.of()));
+        var result=service.suggest(request());
+        assertNull(result.flow().testPoints().getFirst().assertions().get("query").getFirst().expected());
+        assertEquals(flow.testPoints().getFirst().assertions().get("create"),result.flow().testPoints().getFirst().assertions().get("create"));
+    }
     @Test void cannotOverrideOrDuplicateExistingStatusAssertions() {
         for (String id : List.of("status", "another_status")) {
             respond(new FlowSuggestionService.Patch(patch().nodes(), List.of(new FlowSuggestionService.AssertionFill("normal", "create", new Assertion(id, "STATUS_EQUALS", null, 201))), List.of(), List.of()));

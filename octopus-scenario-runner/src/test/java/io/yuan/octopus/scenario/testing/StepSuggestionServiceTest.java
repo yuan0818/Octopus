@@ -152,7 +152,7 @@ class StepSuggestionServiceTest {
         assertFalse(canonical(result.memory()).contains("fixture-user")); assertTrue(result.memory().memory().summary().contains("测试值已省略"));
         var context=ArgumentCaptor.forClass(Map.class); verify(fixture.llm).step(any(),context.capture(),any());
         var text=canonical(context.getValue()); assertTrue(text.contains("ENTRY_METHOD")); assertTrue(text.contains("projectBackground")); assertTrue(text.contains("moduleBackground"));
-        assertTrue(text.contains("此版本尚未进行仓库背景分析")); assertTrue(result.memory().memory().questions().contains(StepSuggestionService.COVERAGE_LIMIT));
+        assertTrue(text.contains("此版本尚无已采用的仓库背景")); assertTrue(result.memory().memory().questions().contains(StepSuggestionService.COVERAGE_LIMIT));
         assertTrue(text.contains("fixture-user")); assertFalse(text.contains("private-environment")); assertEquals(fixture.operation,context.getValue().get("operation"));
         verify(memories,never()).confirm(any(),any(),any(),any()); verify(fixture.store,never()).saveDraft(any()); verify(fixture.catalog,never()).endpoints(any(),any());
     }

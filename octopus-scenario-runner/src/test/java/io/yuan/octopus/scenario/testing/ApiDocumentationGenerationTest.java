@@ -41,7 +41,7 @@ class ApiDocumentationGenerationTest {
                 List.of(new ApiDocumentationExploration.Finding("签名","X-Signature 校验","仅网关访问路径生效",List.of(operation.ref()),List.of("S1"))),List.of("部署启用条件未确认"),
                 List.of(new RepositoryCatalogClient.SourceEvidence("S1",2,scope.commitId(),"gateway/Policy.java",10,20,"SOURCE_LINES","class Policy {}",false)),List.of());
         when(knowledge.operation(operation.ref())).thenReturn(operation);when(knowledge.saveOperation(any())).thenAnswer(i->i.getArgument(0));when(snapshots.saveDocument(any())).thenAnswer(i->i.getArgument(0));
-        when(service.exploration.investigate(eq(scope),anyList(),eq("文档"),isNull(),any(),isNull())).thenReturn(report);
+        when(service.exploration.investigate(eq(scope),anyList(),eq("文档"),isNull(),any(),isNull(),anyList())).thenReturn(report);
         var document=service.generate(new ApiDocumentationService.GenerateRequest(null,List.of(operation.ref()),null,"文档",scope));
         assertEquals(operation,document.entries().getFirst().operation());assertEquals(report,document.exploration());assertFalse(document.warnings().isEmpty());
         var openApi=document.documents().get("account/auth").openApi();assertEquals(ApiDocumentationService.exportContracts("account/auth",List.of(operation)).openApi().get("paths"),openApi.get("paths"));
@@ -55,4 +55,19 @@ class ApiDocumentationGenerationTest {
         assertThrows(IllegalArgumentException.class,()->service.generate(new ApiDocumentationService.GenerateRequest(scope,List.of("api@1"))));
         verifyNoInteractions(catalog,snapshots,knowledge);
     }
+    @Test void oneMissingSourceDoesNotBlockOtherContractsOrTheInvestigation() {
+        var valid=TestingFixtures.login();
+        var absent=CodeOperationFactory.create(new RepositoryCatalogClient.Endpoint(1,"main","a".repeat(40),"Missing.api():String","GET","/missing"),"app","api");
+        var scope=new RepositoryPlanningContext.Scope("repo",List.of("api"),"main","a".repeat(40));
+        when(knowledge.operation(valid.ref())).thenReturn(valid);when(knowledge.operation(absent.ref())).thenReturn(absent);
+        when(catalog.contractSnapshot(any(),eq("GET"),eq("/missing"))).thenThrow(new SourceToolIssue("CONTRACT_SOURCE_MISSING","GET /missing",false,"源码不存在于提交",List.of("SEARCH_TEXT")));
+        when(knowledge.saveOperation(any())).thenAnswer(i->i.getArgument(0));when(snapshots.saveDocument(any())).thenAnswer(i->i.getArgument(0));
+        service.exploration=mock(ApiDocumentationExploration.class);
+        when(service.exploration.investigate(eq(scope),anyList(),any(),any(),any(),any(),anyList())).thenReturn(new ApiDocumentationExploration.Report("PARTIAL","已定位缺口",scope,List.of(),List.of("需更新索引"),List.of(),List.of()));
+        var result=service.generate(new ApiDocumentationService.GenerateRequest(null,List.of(absent.ref(),valid.ref()),null,"docs",scope));
+        assertEquals(2,result.entries().size());assertEquals(1,result.entries().stream().filter(e->e.failure()!=null).count());
+        assertTrue(result.documents().containsKey("account/auth"));assertFalse(result.documents().containsKey("app/api"));
+        verify(knowledge,never()).saveOperation(absent);verify(service.exploration).investigate(eq(scope),anyList(),eq("docs"),isNull(),any(),isNull(),argThat(g->g.size()==1));
+    }
+
 }

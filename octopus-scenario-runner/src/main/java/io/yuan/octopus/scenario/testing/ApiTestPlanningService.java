@@ -11,10 +11,20 @@ public class ApiTestPlanningService {
     private static final int API_READ_LIMIT=12, FILE_READ_LIMIT=6, METHOD_READ_LIMIT=6, SEARCH_LIMIT=4, EXPLORATION_LIMIT=24, REPAIR_LIMIT=2;
     public record Item(String id, String title, String category, List<String> preconditions,
                        List<String> steps, List<String> expected, List<String> evidenceIds,
-                       String automation, List<String> missing) {}
+                       String automation, List<String> missing,CaseDesign execution,List<Gap> gaps) {
+        public Item(String id,String title,String category,List<String> preconditions,List<String> steps,List<String> expected,List<String> evidenceIds,String automation,List<String> missing,CaseDesign execution){this(id,title,category,preconditions,steps,expected,evidenceIds,automation,missing,execution,null);}
+        public List<String> blockingGaps(){return gaps==null?missing:gaps.stream().filter(g->!Set.of("PRE_EXECUTION","OPTIONAL").contains(g.kind())).map(Gap::description).toList();}
+        public List<String> runtimeConditions(){var conditions=new ArrayList<>(preconditions);if(gaps!=null)gaps.stream().filter(g->"PRE_EXECUTION".equals(g.kind())).map(Gap::description).forEach(conditions::add);return conditions.stream().distinct().toList();}
+
+        public Item(String id,String title,String category,List<String> preconditions,List<String> steps,List<String> expected,List<String> evidenceIds,String automation,List<String> missing) {
+            this(id,title,category,preconditions,steps,expected,evidenceIds,automation,missing,null);
+        }
+    }
+    public record Gap(String kind,String description) {}
     public record Decision(String action, List<String> operationRefs, List<String> files,
                            String reply, List<Item> testItems, List<String> questions,
-                           io.yuan.octopus.infra.common.SourceExploration.Options exploration) {
+                           io.yuan.octopus.infra.common.SourceExploration.Options exploration,List<io.yuan.octopus.infra.common.SourceExploration.Call> calls) {
+        public Decision(String action,List<String> operationRefs,List<String> files,String reply,List<Item> testItems,List<String> questions,io.yuan.octopus.infra.common.SourceExploration.Options exploration) {this(action,operationRefs,files,reply,testItems,questions,exploration,List.of());}
         public Decision(String action,List<String> operationRefs,List<String> files,String reply,List<Item> testItems,List<String> questions) {this(action,operationRefs,files,reply,testItems,questions,null);}
     }
     public record ReadEvent(String action, List<String> targets, int sourceCount,
@@ -23,10 +33,13 @@ public class ApiTestPlanningService {
     }
     public record Result(String state, String reply, RepositoryPlanningContext.Scope scope,
                          List<Item> testItems, List<String> questions,
-                         List<RepositoryCatalogClient.SourceEvidence> sources, List<ReadEvent> reads) {}
+                         List<RepositoryCatalogClient.SourceEvidence> sources, List<ReadEvent> reads,List<ExplorationAgenda.Gap> pendingExploration) {
+        public Result(String state,String reply,RepositoryPlanningContext.Scope scope,List<Item> testItems,List<String> questions,List<RepositoryCatalogClient.SourceEvidence> sources,List<ReadEvent> reads){this(state,reply,scope,testItems,questions,sources,reads,ExplorationAgenda.pending(reads));}
+    }
     private final RepositoryPlanningContext repositories;
     private final RepositoryCatalogClient catalog;
     private final FlowModelClient model;
+    @org.springframework.beans.factory.annotation.Value("${scenario.testing.investigation-context-tokens:0}") private int contextTokens;
     public ApiTestPlanningService(RepositoryPlanningContext repositories, RepositoryCatalogClient catalog, FlowModelClient model) {
         this.repositories=repositories; this.catalog=catalog; this.model=model;
     }
@@ -41,6 +54,7 @@ public class ApiTestPlanningService {
     public Result generate(RepositoryPlanningContext.Scope scope, String goal, String selectedModel,
                            List<PlanningDocuments.Document> documents,Map<String,Object> taskContext,
                            Result checkpoint,java.util.function.Consumer<Result> progress) {
+        int inputBudget=investigationBudget(model.inputTokenBudget(selectedModel),contextTokens);
         var resolved=repositories.resolve(scope,goal,Set.of());
         require(!resolved.operations().isEmpty(),"此版本没有可读取的 API，请先完成代码索引或调整模块范围");
         var inventory=catalog.inventory(scope.repositoryKey(),scope.branch(),scope.commitId(),null);
@@ -55,20 +69,20 @@ public class ApiTestPlanningService {
         var allowedProjects=inventory.modules().stream().map(RepositoryCatalogClient.Module::projectId).collect(java.util.stream.Collectors.toSet());
         if(checkpoint!=null) {
             require(canonical(scope).equals(canonical(checkpoint.scope())),"取证检查点与本轮版本不一致");
-            addSources(checkpoint.sources(),scope,allowedProjects,sources);reads.addAll(checkpoint.reads());
+            addSources(checkpoint.sources(),scope,allowedProjects,sources,inputBudget);reads.addAll(checkpoint.reads());
             reads.stream().filter(r->r.action().equals("READ_FILES")).forEach(r->readFiles.addAll(r.targets()));
         }
         var modelTaskContext=new LinkedHashMap<String,Object>(taskContext);
         if(taskContext.get("apiDocumentationExploration") instanceof ApiDocumentationExploration.Report report && report.scope()!=null) {
             require(scope.repositoryKey().equals(report.scope().repositoryKey()) && scope.branch().equals(report.scope().branch()) && scope.commitId().equals(report.scope().commitId()),"文档探索证据与目标版本不一致");
             if(checkpoint==null) {
-                addSources(report.sources(),scope,allowedProjects,sources);
+                addSources(report.sources(),scope,allowedProjects,sources,inputBudget);
                 if(!report.sources().isEmpty())reads.add(new ReadEvent("REUSE_DOCUMENTATION",report.sources().stream().map(RepositoryCatalogClient.SourceEvidence::filePath).distinct().toList(),report.sources().size()));
             }
-            modelTaskContext.put("apiDocumentationExploration",Map.of("state",report.state(),"summary",report.summary(),"findings",report.findings(),"questions",report.questions()));
+            modelTaskContext.put("apiDocumentationExploration",Map.of("state",report.state(),"summary",report.summary(),"findings",report.findings(),"questions",report.questions(),"checks",report.checks()==null?List.of():report.checks()));
         }
         var context=new LinkedHashMap<String,Object>();
-        context.put("goal",goal);context.put("repository",scope);context.put("documents",documents);
+        context.put("contextTokenBudget",inputBudget);context.put("goal",goal);context.put("repository",scope);context.put("documents",documents);
         context.put("taskContext",modelTaskContext);
         if(checkpoint!=null && checkpoint.testItems()!=null && !checkpoint.testItems().isEmpty())
             context.put("previousDesign",Map.of("testItems",checkpoint.testItems(),"questions",checkpoint.questions(),"instruction","上一稿仅供复核，行为结论须重新对照当前源码证据，已查明的事实不能继续列为待确认"));
@@ -78,25 +92,34 @@ public class ApiTestPlanningService {
         if(!reads.isEmpty() && reads.getLast().result()!=null)context.put("toolResult",reads.getLast().result());
         // An explicitly named route is always investigated, before asking any model to plan tests.
         for(var operation:resolved.operations()) if((mentionsRoute(goal,operation.path()) || reads.stream().anyMatch(r->r.action().equals("READ_API") && r.targets().contains(operation.method()+" "+operation.path()))) && contracts.size()<API_READ_LIMIT)
-            readApi(operation,scope,allowedProjects,contracts,sources,reads);
-        int repairs=0,searches=(int)reads.stream().filter(r->r.action().equals("SEARCH_FILES")).count();
+            readApi(operation,scope,allowedProjects,contracts,sources,reads,inputBudget);
+        int explorationStart=(int)reads.stream().filter(r->RepositoryExplorationTools.ACTIONS.contains(r.action())).mapToInt(RepositoryExplorationTools::cost).sum();
+        int explorationEnd=Math.min(96,explorationStart+EXPLORATION_LIMIT);
+        if(!reads.isEmpty() && "READ_API_ERROR".equals(reads.getLast().action()))context.put("toolResult",reads.getLast().result());
+        context.put("contractGaps",reads.stream().filter(r->"READ_API_ERROR".equals(r.action())).map(ReadEvent::result).toList());
+        int initialReadCount=reads.size();
+        var stage=new ModelStage("API_TEST_DESIGN",reads);
+        var items=new LinkedHashMap<String,Item>();
+        if(checkpoint!=null && checkpoint.testItems()!=null)checkpoint.testItems().forEach(i->items.put(i.id(),i));
+        int searches=(int)reads.stream().filter(r->r.action().equals("SEARCH_FILES")).count();
         var deadline=ModelDeadline.after(java.time.Duration.ofSeconds(900));
         for(int round=0;round<API_READ_LIMIT+FILE_READ_LIMIT+METHOD_READ_LIMIT+SEARCH_LIMIT+EXPLORATION_LIMIT+REPAIR_LIMIT+1;round++) {
-            progress.accept(new Result("ANALYZING","正在根据 API 实现设计测试项",scope,List.of(),List.of(),List.copyOf(sources.values()),List.copyOf(reads)));
+            if(reads.size()>initialReadCount && RepositoryExplorationTools.stalled(reads))return new Result("NEEDS_INPUT","连续查询未带来新证据，已保留检查点",scope,List.copyOf(items.values()),List.of("需要调整检索范围或补查路径；源码结论尚未查明"),List.copyOf(sources.values()),List.copyOf(reads));
+            progress.accept(new Result("ANALYZING","正在根据 API 实现设计测试项",scope,List.copyOf(items.values()),List.of(),List.copyOf(sources.values()),List.copyOf(reads)));
             context.put("sources",List.copyOf(sources.values()));
             context.put("reads",reads.stream().map(r->Map.of("action",r.action(),"targets",r.targets(),"sourceCount",r.sourceCount())).toList());
-            int remainingExploration=Math.max(0,EXPLORATION_LIMIT-(int)reads.stream().filter(r->RepositoryExplorationTools.ACTIONS.contains(r.action())).count());
+            int remainingExploration=Math.max(0,explorationEnd-(int)reads.stream().filter(r->RepositoryExplorationTools.ACTIONS.contains(r.action())).mapToInt(RepositoryExplorationTools::cost).sum());
             context.put("remainingExploration",remainingExploration);
             var evidenceIds=sources.values().stream().filter(s->!Set.of("SOURCE_INDEX","UNSUPPORTED").contains(s.kind())).map(RepositoryCatalogClient.SourceEvidence::id).collect(java.util.stream.Collectors.toSet());
             context.put("allowedEvidenceIds",evidenceIds);
             // Contracts and implementation batches have independent budgets. Older checkpoints may
             // have spent every file read without a contract: reserve access to the missing prerequisite.
-            boolean withinSourceBudget=sources.values().stream().mapToInt(s->s.text().length()).sum()<120000;
+            boolean withinSourceBudget=sources.values().stream().mapToLong(s->s.text().length()).sum()<Math.max(240000L,(long)inputBudget*12);
             int remainingApiReads=withinSourceBudget || contracts.isEmpty()?Math.max(0,API_READ_LIMIT-contracts.size()):0;
             long remainingFileReads=withinSourceBudget || readFiles.isEmpty()
-                    ?Math.max(0,FILE_READ_LIMIT-reads.stream().filter(r->r.action().equals("READ_FILES")).count()):0;
-            long remainingMethodReads=Math.max(0,METHOD_READ_LIMIT-reads.stream().filter(r->r.action().equals("READ_METHODS")).count());
-            boolean hasImplementation=!readFiles.isEmpty() || reads.stream().anyMatch(r->Set.of("READ_METHODS","READ_FILE","REUSE_DOCUMENTATION").contains(r.action()) && r.sourceCount()>0);
+                    ?Math.max(0,FILE_READ_LIMIT-reads.stream().filter(r->r.action().startsWith("READ_FILES")).count()):0;
+            long remainingMethodReads=Math.max(0,METHOD_READ_LIMIT-reads.stream().filter(r->r.action().startsWith("READ_METHODS")).count());
+            boolean hasImplementation=!readFiles.isEmpty() || reads.stream().anyMatch(r->Set.of("READ_METHODS","READ_FILE","BATCH","REUSE_DOCUMENTATION").contains(r.action()) && r.sourceCount()>0);
             context.put("remainingApiReads",remainingApiReads);
             context.put("remainingFileReads",remainingFileReads);
             context.put("remainingMethodReads",remainingMethodReads);
@@ -105,26 +128,48 @@ public class ApiTestPlanningService {
             context.put("requiredAction","");
             context.put("completionRequirements",Map.of("needsApiContract",contracts.isEmpty(),"needsImplementation",!hasImplementation));
             fitContext(context);
-            var response=model.apiTestPlan(selectedModel,context,deadline.next(java.time.Duration.ofSeconds(240)));
+            context.put("savedDesignItems",List.copyOf(items.values()));
+            context.put("pendingExploration",ExplorationAgenda.pending(reads));
+            FlowModelClient.Response response;
+            try {response=stage.call(()->model.apiTestPlan(selectedModel,context,deadline.next(java.time.Duration.ofSeconds(240))));}
+            catch(RuntimeException error) {progress.accept(new Result("PAUSED",error.getMessage(),scope,List.copyOf(items.values()),List.of(),List.copyOf(sources.values()),List.copyOf(reads)));throw error;}
+            String action="";
             try {
-                require(!response.outputTruncated() && response.content()!=null && response.content().length()<=100000,"测试规划输出不完整");
-                Decision decision;
-                try {decision=read(response.content().strip().replaceFirst("^```(?:json)?\\s*","").replaceFirst("\\s*```$",""),Decision.class);}
-                catch(com.google.gson.JsonParseException malformed) {throw new IllegalArgumentException("JSON 结构不符合约定："+malformed.getMessage());}
-                require(decision!=null && decision.action()!=null,"测试规划缺少动作");
-                if("DONE".equals(decision.action())) {
+                Decision decision=stage.parse(response,Decision.class);
+                require(decision!=null && decision.action()!=null,"测试规划缺少动作");action=decision.action();
+                if(Set.of("DONE","SAVE_ITEMS").contains(action)) {
+                    var merged=new LinkedHashMap<>(items);
+                    if(decision.testItems()!=null)decision.testItems().forEach(i->merged.put(i.id(),i));
+                    require(!"SAVE_ITEMS".equals(action) || decision.testItems()!=null && !decision.testItems().isEmpty() && decision.testItems().size()<=3,"每批保存 1–3 项完整设计");
+                    decision=new Decision(action,decision.operationRefs(),decision.files(),decision.reply(),List.copyOf(merged.values()),decision.questions(),decision.exploration(),decision.calls());
                     require(!contracts.isEmpty(),"必须先通过 READ_API 读取目标 API 契约；直接读取 Controller 文件不能替代契约取证");
                     require(hasImplementation,"必须继续读取入口所委托的实现文件，再决定测试项；不能只凭接口契约结束");
                     validate(decision,evidenceIds,!contracts.isEmpty());
+                    for(var item:decision.testItems()) {
+                        if(item.gaps()!=null) {
+                            require(item.gaps().stream().allMatch(g->g!=null && Set.of("SOURCE_CONTINUATION","PRE_EXECUTION","BUSINESS_DECISION","EXTERNAL_UNAVAILABLE","TOOL_UNSUPPORTED","BUDGET_EXHAUSTED","OPTIONAL").contains(g.kind()) && g.description()!=null && !g.description().isBlank()),"缺口需要明确分类");
+                        }
+                        if(item.execution()!=null) {
+                            CaseDesign.validate(item.execution(),operations.keySet(),evidenceIds);
+                            DesignedCaseCompiler.materialize(item,operations,hash(scope));
+                        }
+                        else if(Boolean.TRUE.equals(taskContext.get("structuredCaseDesign")) && "API".equals(item.automation()))
+                            require(!item.missing().isEmpty(),"API 设计 "+item.id()+" 缺少结构化 execution；请填写调用、绑定、响应分支与断言");
+                    }
+                    items.clear();items.putAll(merged);stage.accepted();
+                    progress.accept(new Result("ANALYZING",decision.reply(),scope,List.copyOf(items.values()),decision.questions(),List.copyOf(sources.values()),List.copyOf(reads)));
+                    if("SAVE_ITEMS".equals(action)){context.remove("correction");continue;}
                     return new Result(decision.testItems().isEmpty()?"NEEDS_INPUT":"DRAFT",decision.reply(),scope,
                             decision.testItems(),decision.questions(),List.copyOf(sources.values()),List.copyOf(reads));
                 }
                 if(RepositoryExplorationTools.ACTIONS.contains(decision.action())) {
                     require(remainingExploration>0,"源码探索预算已用完，请保留具体未读范围");
-                    var output=RepositoryExplorationTools.execute(catalog,scope,decision.action(),decision.exploration());
-                    addSources(output.sources(),scope,allowedProjects,sources);
+                    var output="BATCH".equals(decision.action())?RepositoryExplorationTools.batch(catalog,scope,decision.calls(),remainingExploration):ApiDocumentationExploration.repeated(reads,decision.action(),decision.exploration())
+                            ?new RepositoryExplorationTools.Output(Map.of("status","NO_PROGRESS","message","相同查询已执行，请翻页、调整范围或按行补读"),List.of())
+                            :RepositoryExplorationTools.attempt(catalog,scope,decision.action(),decision.exploration());
+                    addSources(output.sources(),scope,allowedProjects,sources,inputBudget);
                     context.put("toolResult",output.feedback());
-                    reads.add(new ReadEvent(decision.action(),List.of(Objects.toString(decision.exploration().path(),"")),output.sources().size(),decision.exploration(),output.feedback()));
+                    reads.add(new ReadEvent(decision.action(),"BATCH".equals(decision.action())?decision.calls().stream().map(c->c.action()+":"+Objects.toString(c.options().path(),"")).toList():List.of(Objects.toString(decision.exploration()==null?null:decision.exploration().path(),"")),output.sources().size(),decision.exploration(),output.feedback()));
                 } else if("READ_API".equals(decision.action())) {
                     require(decision.operationRefs()!=null && !decision.operationRefs().isEmpty() && decision.operationRefs().size()<=3,"每次选择一至三个真实 API");
                     require(operations.keySet().containsAll(decision.operationRefs()),"API 不属于所选版本候选");
@@ -132,7 +177,8 @@ public class ApiTestPlanningService {
                     require(!unread.isEmpty(),"这些 API 已读取，请继续检查实现或交付");
                     require(unread.size()<=remainingApiReads,"API 契约读取预算不足，请减少选择数量或基于已有证据交付并说明缺口");
                     for(String ref:unread)
-                        readApi(operations.get(ref),scope,allowedProjects,contracts,sources,reads);
+                        readApi(operations.get(ref),scope,allowedProjects,contracts,sources,reads,inputBudget);
+                    if(!reads.isEmpty())context.put("toolResult",reads.getLast().result());
                 } else if("SEARCH_FILES".equals(decision.action())) {
                     require(searches<SEARCH_LIMIT && decision.files()!=null && !decision.files().isEmpty() && decision.files().size()<=6
                             && decision.files().stream().allMatch(q->q!=null && !q.isBlank() && q.length()<=160),"按一至六个文件名或路径关键词检索");
@@ -155,10 +201,13 @@ public class ApiTestPlanningService {
                             "instruction","notFoundOrAmbiguous 不在当前版本目录或存在歧义，请检索真实路径；不得将缺失文件当已读取。已读文件无需重复。"));
                     var files=resolvedFiles.stream().limit(6).toList();
                     if(files.isEmpty()) {context.put("correction","本轮没有新文件可读，使用检索结果中的真实路径，或依据已有证据交付并注明缺口");continue;}
-                    var evidence=catalog.readFiles(new RepositoryAnalysisService.Request(scope.repositoryKey(),scope.branch(),scope.commitId(),null,null),files);
-                    require(evidence.stream().allMatch(s->files.contains(s.filePath())),"源码文件与读取请求不一致");
-                    addSources(evidence,scope,allowedProjects,sources);readFiles.addAll(files);
-                    reads.add(new ReadEvent("READ_FILES",files,evidence.size()));
+                    try {
+                        var evidence=catalog.readFiles(new RepositoryAnalysisService.Request(scope.repositoryKey(),scope.branch(),scope.commitId(),null,null),files);
+                        require(evidence.stream().allMatch(s->files.contains(s.filePath())),"源码文件与读取请求不一致");
+                        addSources(evidence,scope,allowedProjects,sources,inputBudget);
+                        evidence.stream().filter(s->!Set.of("UNSUPPORTED","SOURCE_INDEX").contains(s.kind()) && !s.text().isBlank()).forEach(s->readFiles.add(s.filePath()));
+                        reads.add(new ReadEvent("READ_FILES",files,evidence.size()));
+                    } catch(IllegalArgumentException | FlowFailure e) {toolFailure(context,reads,"READ_FILES",files,e);}
                 } else if("READ_METHODS".equals(decision.action())) {
                     require(remainingMethodReads>0,"定向方法读取预算已用完，请说明具体取证缺口");
                     require(decision.files()!=null && !decision.files().isEmpty() && decision.files().size()<=3,"每次选择一至三个 文件路径#方法名");
@@ -169,47 +218,79 @@ public class ApiTestPlanningService {
                         require(file!=null,"方法文件不属于当前版本目录");
                         targets.add(file+target.substring(target.lastIndexOf('#')));
                     }
-                    targets.removeAll(reads.stream().filter(r->r.action().equals("READ_METHODS")).flatMap(r->r.targets().stream()).toList());
-                    require(!targets.isEmpty(),"这些方法已读取，请使用已有证据");
-                    var evidence=catalog.readMethods(scope,List.copyOf(targets));
-                    require(evidence.stream().anyMatch(s->"METHOD_CODE".equals(s.kind())) && evidence.stream().allMatch(s->Set.of("METHOD_CODE","FIELD_CODE").contains(s.kind()) && targets.stream().anyMatch(t->t.startsWith(s.filePath()+"#"))),"方法源码与读取请求不一致");
-                    addSources(evidence,scope,allowedProjects,sources);
-                    reads.add(new ReadEvent("READ_METHODS",List.copyOf(targets),evidence.size()));
+                    // A prior body may have been evicted from the model packet. Re-reading it
+                    // restores its priority; the shared method-read budget still bounds repeats.
+                    try {
+                        var evidence=catalog.readMethods(scope,List.copyOf(targets));
+                        require(evidence.stream().anyMatch(s->"METHOD_CODE".equals(s.kind())) && evidence.stream().allMatch(s->Set.of("METHOD_CODE","FIELD_CODE").contains(s.kind()) && targets.stream().anyMatch(t->t.startsWith(s.filePath()+"#"))),"方法源码与读取请求不一致");
+                        addSources(evidence,scope,allowedProjects,sources,inputBudget);
+                        reads.add(new ReadEvent("READ_METHODS",List.copyOf(targets),evidence.size()));
+                    } catch(IllegalArgumentException | FlowFailure e) {toolFailure(context,reads,"READ_METHODS",List.copyOf(targets),e);}
                 } else throw new IllegalArgumentException("动作只能为 LIST_TREE、SEARCH_TEXT、READ_FILE、READ_API、SEARCH_FILES、READ_FILES、READ_METHODS 或 DONE");
-                context.remove("correction");
-            } catch(IllegalArgumentException invalid) {
-                if(++repairs>REPAIR_LIMIT)throw invalid;
-                context.put("correction",Objects.toString(invalid.getMessage(),"请按约定结构重新生成"));
+                context.remove("correction");stage.accepted();
+            } catch(IllegalArgumentException | FlowFailure invalid) {
+                model.recordFormatInvalid("API_TEST_DESIGN",selectedModel,"source-exploration@2");
+                boolean retry=stage.repair(response,Decision.class,invalid,Set.of("DONE","SAVE_ITEMS").contains(action)?"SEMANTIC":"TOOL_ARGUMENT",context);
+                progress.accept(new Result("PAUSED",invalid.getMessage(),scope,List.copyOf(items.values()),List.of(),List.copyOf(sources.values()),List.copyOf(reads)));
+                if(!retry)throw invalid;
             }
         }
         throw new FlowFailure(FlowFailure.Code.MODEL_RESPONSE_INVALID,null,"测试规划未能在取证预算内完成，请重试；未执行业务请求");
     }
+    private static void toolFailure(Map<String,Object> context,List<ReadEvent> reads,String action,List<String> targets,RuntimeException error) {
+        if(Thread.currentThread().isInterrupted())throw error;
+        var feedback=Map.of("status","UNRESOLVED","issue",SourceToolIssue.describe(error,String.join(",",targets)));
+        context.put("toolResult",feedback);reads.add(new ReadEvent(action+"_ERROR",targets,0,null,feedback));
+    }
+    static int investigationBudget(int modelBudget,int configuredCap) {
+        int budget=io.yuan.octopus.infra.common.ModelContextLimits.inputTokens(modelBudget);
+        return configuredCap>0?Math.min(budget,configuredCap):budget;
+    }
     /** Keep complete evidence in the artifact, but bound the model packet including catalog and history. */
     static void fitContext(Map<String,Object> context) {
-        int size=canonical(context).length();
-        if(size<=200000)return;
+        int budget=context.get("contextTokenBudget") instanceof Number n?Math.max(1024,n.intValue()):io.yuan.octopus.infra.common.ModelContextLimits.defaultInputTokens();
         var evidence=(List<RepositoryCatalogClient.SourceEvidence>)context.get("sources");
         if(evidence!=null && !evidence.isEmpty()) {
-            int sourceSize=canonical(evidence).length();
-            var compact=new ArrayList<>(evidence.stream().map(s->excerpt(s,0)).toList());
-            int remaining=180000-(size-sourceSize)-canonical(compact).length();
-            // A focused reread must survive compaction. Equal per-file clipping used to erase
-            // the end of the very method requested to resolve a gap, despite storing it in full.
-            var order=java.util.stream.IntStream.range(0,evidence.size()).boxed().sorted(Comparator
-                    .<Integer>comparingInt(i->Set.of("METHOD_CODE","FIELD_CODE","SOURCE_LINES").contains(evidence.get(i).kind())?0:evidence.get(i).truncated()?2:1)
-                    .thenComparingInt(i->evidence.get(i).text().length())).toList();
-            for(int i:order) {
-                var original=evidence.get(i);int low=0,high=original.text().length();
-                while(low<high) {
-                    int middle=(low+high+1)/2;
-                    if(canonical(original.text().substring(0,middle)).length()-2<=remaining)low=middle;else high=middle-1;
+            var index=new ArrayList<>(evidence.stream().map(s->Map.of("id",s.id(),"path",s.filePath(),"startLine",s.lineStart(),"endLine",s.lineEnd(),"kind",s.kind())).toList());
+            int omitted=0;
+            while(index.size()>1 && io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(index)>budget/6) {index.removeFirst();omitted++;}
+            context.put("evidenceIndex",index);
+            context.put("omittedEvidenceIndexEntries",omitted);
+            if(io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(context)>budget) {
+                var compact=new ArrayList<>(evidence.stream().map(s->excerpt(s,0)).toList());
+                context.put("sources",compact);
+                // Empty source envelopes duplicate evidenceIndex and can exhaust the packet by
+                // themselves after several batches. Keep omitted bodies only in that index.
+                boolean sparse=io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(context)>budget*0.6;
+                if(sparse)compact.clear();
+                int remaining=budget-io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(context)-1000;
+                // Keep targeted reads and recent evidence; older full texts remain in the checkpoint.
+                var order=java.util.stream.IntStream.range(0,evidence.size()).boxed().sorted(Comparator
+                        .<Integer>comparingInt(i->Set.of("METHOD_CODE","FIELD_CODE","SOURCE_LINES").contains(evidence.get(i).kind())?0:1)
+                        .thenComparing(Comparator.reverseOrder())).toList();
+                for(int i:order) {
+                    var original=evidence.get(i);int low=0,high=original.text().length();
+                    int envelope=sparse?io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(excerpt(original,0))+1:0;
+                    int available=remaining-envelope;
+                    if(sparse && available<=0)continue;
+                    while(low<high) {
+                        int middle=(low+high+1)/2;
+                        if(io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(original.text().substring(0,middle))<=available)low=middle;else high=middle-1;
+                    }
+                    if(sparse) {if(low==0)continue;compact.add(excerpt(original,low));}
+                    else compact.set(i,excerpt(original,low));
+                    remaining-=envelope+io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(original.text().substring(0,low));
                 }
-                compact.set(i,excerpt(original,low));remaining-=canonical(original.text().substring(0,low)).length()-2;
+                context.put("contextWarning","正文和索引按估算 token 预算优先保留定向和近期证据；完整证据仍在检查点中。evidenceIndex 仅列出本次可展示的近期坐标，旧坐标可能被省略；可用 READ_FILE 或 READ_METHODS 补读。未展示的正文不能凭摘要补造事实。");
             }
-            context.put("sources",compact);
-            context.put("contextWarning","部分文件预览因上下文预算截断，定向读取的方法优先保留；源码实际出现的状态/字段不可声称被脱敏。未提供的部分不能作为已取证依据，可用 READ_METHODS 补读关键方法。");
         }
-        require(canonical(context).length()<=220000,"测试规划上下文超过预算，请缩小 API 范围或参考文件");
+        int estimated=io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(context);
+        require(estimated<=budget,"测试规划上下文超过 token 预算，请缩小目标范围；已读取证据仍保存在检查点");
+        context.put("estimatedInputTokens",estimated);
+    }
+    /** Conservative estimate without assuming a provider-specific tokenizer. */
+    static int estimatedTokens(String value) {
+        return io.yuan.octopus.infra.common.ModelContextLimits.estimateTokens(value);
     }
     private static RepositoryCatalogClient.SourceEvidence excerpt(RepositoryCatalogClient.SourceEvidence source,int length) {
         return new RepositoryCatalogClient.SourceEvidence(source.id(),source.projectId(),source.commitId(),source.filePath(),source.lineStart(),source.lineEnd(),source.kind(),
@@ -219,13 +300,20 @@ public class ApiTestPlanningService {
         return java.util.regex.Pattern.compile("(?<![A-Za-z0-9_/{-])"+java.util.regex.Pattern.quote(path)+"(?![A-Za-z0-9_/}-])").matcher(goal).find();
     }
     private void readApi(TestingModel.Operation operation,RepositoryPlanningContext.Scope scope,Set<Long> projects,
-                         Map<String,RepositoryCatalogClient.Contract> contracts,Map<String,RepositoryCatalogClient.SourceEvidence> sources,List<ReadEvent> reads) {
+                         Map<String,RepositoryCatalogClient.Contract> contracts,Map<String,RepositoryCatalogClient.SourceEvidence> sources,List<ReadEvent> reads,int inputBudget) {
         var impl=operation.implementations().getFirst();
-        var packet=catalog.sourceContext(impl,operation.method(),operation.path());var c=packet.contract();
+        RepositoryCatalogClient.SourceContext packet;
+        try {packet=catalog.sourceContext(impl,operation.method(),operation.path());}
+        catch(IllegalArgumentException | FlowFailure e) {
+            if(Thread.currentThread().isInterrupted())throw e;
+            reads.add(new ReadEvent("READ_API_ERROR",List.of(operation.ref()),0,null,Map.of("status","UNRESOLVED","issue",SourceToolIssue.describe(e,operation.method()+" "+operation.path()))));
+            return;
+        }
+        var c=packet.contract();
         require(c.projectId()==impl.projectId() && scope.commitId().equals(c.commitId()) && scope.branch().equals(c.branch())
                 && impl.signature().replaceAll("\\s+","").equals(c.signature().replaceAll("\\s+",""))
                 && operation.path().equals(c.path()) && operation.method().equals(c.httpMethod()),"API 源码契约与所选版本不一致");
-        addSources(packet.sources(),scope,projects,sources);contracts.put(operation.ref(),c);
+        addSources(packet.sources(),scope,projects,sources,inputBudget);contracts.put(operation.ref(),c);
         var target=List.of(operation.method()+" "+operation.path());
         if(reads.stream().noneMatch(r->r.action().equals("READ_API") && r.targets().equals(target)))
             reads.add(new ReadEvent("READ_API",target,packet.sources().size()));
@@ -237,12 +325,12 @@ public class ApiTestPlanningService {
         return matches.size()==1?matches.getFirst():null;
     }
     private static void addSources(List<RepositoryCatalogClient.SourceEvidence> evidence,RepositoryPlanningContext.Scope scope,
-                                   Set<Long> projects,Map<String,RepositoryCatalogClient.SourceEvidence> sources) {
+                                   Set<Long> projects,Map<String,RepositoryCatalogClient.SourceEvidence> sources,int inputBudget) {
         for(var s:evidence) {
             require(scope.commitId().equals(s.commitId()) && projects.contains(s.projectId()),"源码证据不属于所选仓库版本");
-            if(!"UNSUPPORTED".equals(s.kind()))sources.putIfAbsent(s.id(),s);
+            if(!"UNSUPPORTED".equals(s.kind())) {sources.remove(s.id());sources.put(s.id(),s);}
         }
-        require(sources.values().stream().mapToInt(s->s.text().length()).sum()<=240000,"源码取证已达到大小限制");
+        require(sources.values().stream().mapToInt(s->s.text().length()).sum()<=Math.max(240000L,(long)inputBudget*12),"源码取证已达到检查点存储预算");
     }
     static void validate(Decision d,Set<String> evidence,boolean hasContract) {
         require(hasContract,"必须先通过 READ_API 读取目标 API 契约");

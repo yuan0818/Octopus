@@ -42,6 +42,7 @@ def select = { path ->
     }
     value
 }
+def oracleContext = vars.getObject('oct.context')
 step.assertions.each { assertion ->
     def check = [id: assertion.id, kind: assertion.kind, path: assertion.path,
                  expected: assertion.kind == 'SCHEMA_CONFORMS' ? spec.responseSchemas[assertion.id] : assertion.kind == 'JSON_EXISTS' ? '字段存在（允许 null）' : assertion.expected,
@@ -53,6 +54,17 @@ step.assertions.each { assertion ->
             case 'STATUS_EQUALS': if(check.actual != String.valueOf(assertion.expected.intValue())) check.result = 'FAIL'; break
             case 'JSON_EQUALS': if(check.actual != assertion.expected) check.result = 'FAIL'; break
             case 'JSON_EXISTS': break
+            case 'JSON_EQUALS_CONTEXT':
+            case 'JSON_CONTAINS_CONTEXT':
+                def reference = assertion.expected
+                if(!(reference instanceof Map) || !oracleContext.containsKey(reference.key)) throw new IllegalStateException('断言上下文不可用')
+                check.expected = oracleContext[reference.key]
+                if(assertion.kind == 'JSON_EQUALS_CONTEXT') {
+                    if(check.actual != check.expected) check.result = 'FAIL'
+                } else if(!(check.actual instanceof List) || !check.actual.any { item ->
+                    reference.field ? item instanceof Map && item.containsKey(reference.field) && item[reference.field] == check.expected : item == check.expected
+                }) check.result = 'FAIL'
+                break
             case 'SCHEMA_CONFORMS':
                 def problems = Class.forName('io.yuan.octopus.verification.JsonSchemaSubset').violations(check.expected, check.actual)
                 if(problems) {

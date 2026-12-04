@@ -34,7 +34,7 @@ public class RepositoryCatalogClient {
     }
     public record FileRead(io.yuan.octopus.infra.common.SourceExploration.File file,SourceEvidence evidence) {}
     public <T> T explore(RepositoryPlanningContext.Scope scope,String action,io.yuan.octopus.infra.common.SourceExploration.Options options,Class<T> type) {
-        if(!Set.of("tree","search","file").contains(action))throw new IllegalArgumentException("未知源码工具");
+        if(!Set.of("tree","search","file","symbols","references").contains(action))throw new IllegalArgumentException("未知源码工具");
         var body=Map.of("repositoryKey",scope.repositoryKey(),"branch",scope.branch(),"commitId",scope.commitId(),"options",options);
         return GSON.fromJson(sourceRequest("/"+action,body),type);
     }
@@ -107,7 +107,9 @@ public class RepositoryCatalogClient {
         var context = GSON.fromJson(get("/api/query/endpoint-contract/source-context?projectId=" + implementation.projectId()
                 + "&branch=" + enc(implementation.branch()) + "&commitId=" + enc(implementation.commitId())
                 + "&signature=" + enc(implementation.signature()) + "&httpMethod=" + enc(method) + "&path=" + enc(path)), SourceContext.class);
-        IrValidator.require(context != null && context.sources() != null && !context.sources().isEmpty(), "API 契约缺少源码证据，无法保存既定事实");
+        if(context == null || context.sources() == null || context.sources().isEmpty())
+            throw new SourceToolIssue("CONTRACT_SOURCE_MISSING",method+" "+path,false,
+                    "API 契约缺少源码证据，需核对入口是否存在于指定提交并补读声明；尚未保存契约事实",List.of("SEARCH_TEXT","READ_FILE","READ_API"));
         validateContract(context.contract(), implementation, method, path);
         IrValidator.require(context.sources().stream().allMatch(s -> s.projectId() > 0
                 && implementation.commitId().equals(s.commitId())), "API 契约证据与所选版本不一致");

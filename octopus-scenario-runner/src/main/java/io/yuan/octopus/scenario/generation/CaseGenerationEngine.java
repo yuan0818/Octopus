@@ -149,7 +149,7 @@ public class CaseGenerationEngine {
             case PLANNING -> plan(t, ctx, round);
             case MATERIALIZING -> materializeNext(t, ctx, round);
             case PROBING -> probeNext(t, ctx, round, cancelRequested);
-            case OBSERVING -> observe(t, ctx, round);
+            case VALIDATING, OBSERVING -> validateCandidates(t, ctx, round);
         }
         return !terminal(t.state);
     }
@@ -300,7 +300,7 @@ public class CaseGenerationEngine {
     private void materializeNext(Task t, Ctx c, RoundRecord round) {
         var next = round.plan.intents().stream().filter(i -> !round.candidates.containsKey(i.intentId())).findFirst();
         if (next.isEmpty()) {
-            t.phase = t.request.probe().mode() == ProbeMode.ON ? Phase.PROBING : Phase.OBSERVING;
+            t.phase = t.request.probe().mode() == ProbeMode.ON ? Phase.PROBING : Phase.VALIDATING;
             t.event("MATERIALIZED", "Operator 完成物化与静态校验");
             return;
         }
@@ -316,6 +316,8 @@ public class CaseGenerationEngine {
         }
         var m = IntentMaterializer.materialize(intent, c.revision().hash(), c.base().id(), t.id, round.round, t.request.model(), fills, t.observedDigests);
         issues.addAll(m.issues());
+        if("DRAFT".equals(c.revision().status()) && intent.expectations().stream().anyMatch(e->e.sourceType()==SourceType.BASELINE))
+            issues.add("未确认草稿沿用的预期缺少原始依据，请补充契约、条件源码或明确审阅；不能视为人工预期");
         var checked = checks.check(c.revision(), m.point(), issues, t.request.probe());
         var env = t.request.probe().mode() == ProbeMode.ON ? probes.environment(t.request.probe().environment()) : null;
         String reason = StaticChecks.ineligibility(checked.result(), checked.ir(), c.flow(), env, t.request.probe());
@@ -373,7 +375,7 @@ public class CaseGenerationEngine {
         if (env == null) {
             if (!round.skipped.containsValue("环境探测授权已撤销")) t.event("PROBE_DISABLED", "环境未开启生成探测或授权已撤销，转为纯静态模式");
             for (var intent : round.plan.intents()) if (!round.observations.containsKey(intent.intentId())) round.skipped.putIfAbsent(intent.intentId(), "环境探测授权已撤销");
-            t.phase = Phase.OBSERVING;
+            t.phase = Phase.VALIDATING;
             return;
         }
         Set<String> unknown = unknownIntents(t);
@@ -396,7 +398,7 @@ public class CaseGenerationEngine {
             t.probesPerIntent.merge(id, 1, Integer::sum);
             return;   // 先持久化 runId，再提交
         }
-        t.phase = Phase.OBSERVING;
+        t.phase = Phase.VALIDATING;
     }
 
     private static List<TestIntent> prioritized(List<TestIntent> intents) {
@@ -479,7 +481,7 @@ public class CaseGenerationEngine {
 
     static final String SHARED_PRECONDITION = "正向基线的公共前置失败，本轮跳过";
 
-    private void observe(Task t, Ctx c, RoundRecord round) {
+    private void validateCandidates(Task t, Ctx c, RoundRecord round) {
         var inherited = failedPreconditionFeedback(round);
         for (var intent : round.plan.intents()) {
             if (round.observations.containsKey(intent.intentId())) continue;
@@ -495,7 +497,7 @@ public class CaseGenerationEngine {
             }
             round.observations.put(intent.intentId(), observation);
         }
-        t.roleCalls.add(new RoleCall("OBSERVER", round.round, null, hash(round.observations.keySet()), null, "classifier@1", "OK", now()));
+        t.roleCalls.add(new RoleCall("VALIDATOR", round.round, null, hash(round.observations.keySet()), null, "static-validator@1", "OK", now()));
         var frozen = frozen(round);
         var feedback = plannerFeedback(round, frozen);
         boolean replannable = modelSource != null && t.request.strategies().contains(Strategy.MODEL)

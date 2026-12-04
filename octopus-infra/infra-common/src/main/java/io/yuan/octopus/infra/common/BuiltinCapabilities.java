@@ -5,7 +5,7 @@ import java.util.*;
 /** Code-owned task definitions and playbooks. Historical task snapshots remain immutable. */
 public final class BuiltinCapabilities {
     // Bump when a task's contract or packaged playbook changes.
-    public static final long REVISION = 9;
+    public static final long REVISION = 10;
     public static String canonicalId(String id) {
         return id != null && Set.of("CREATE_FLOW", "EVOLVE_FLOW", "FILL_FLOW").contains(id) ? "GENERATE_CASES" : id;
     }

@@ -138,7 +138,7 @@ public final class PlanGuard {
                 if (!"JSON_EQUALS".equals(a.kind()) || !model.states().contains(String.valueOf(a.expected()))) return "状态规则只能支撑取值为该模型状态的 JSON_EQUALS 断言";
                 return null;
             }
-            case HUMAN -> {
+            case HUMAN, BASELINE -> {
                 if (REJECTION_REF.equals(e.sourceRef())) {
                     if (rejection == null || rejection.status() == null || rejection.evidence() == null || rejection.evidence().isBlank()) return "请求未提供拒绝状态及依据";
                     if (!"STATUS_EQUALS".equals(a.kind()) || !(a.expected() instanceof Number n) || n.intValue() != rejection.status()) return "与请求提供的拒绝状态不一致";

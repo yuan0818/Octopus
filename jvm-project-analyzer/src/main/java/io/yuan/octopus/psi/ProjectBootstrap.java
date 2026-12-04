@@ -11,7 +11,7 @@ import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleManager;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.project.ProjectManager;
+import com.intellij.openapi.project.ex.ProjectManagerEx;
 import com.intellij.openapi.roots.ModuleRootModificationUtil;
 
 import java.nio.file.Path;
@@ -191,7 +191,13 @@ public class ProjectBootstrap {
             return;
         }
         LOG.info("Closing project: " + project.getName());
-        ApplicationManager.getApplication().invokeAndWait(() ->
-                ProjectManager.getInstance().closeAndDispose(project), ModalityState.defaultModalityState());
+        // This service owns the analysis project. Normal close can ask whether to stop an
+        // external build/import and wait forever for UI input, even in headless service mode.
+        // Do not save temporary project settings or invoke interactive close vetoes.
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            if (!ProjectManagerEx.getInstanceEx().forceCloseProject(project, false)) {
+                throw new IllegalStateException("Unable to close analysis project: " + project.getName());
+            }
+        }, ModalityState.defaultModalityState());
     }
 }

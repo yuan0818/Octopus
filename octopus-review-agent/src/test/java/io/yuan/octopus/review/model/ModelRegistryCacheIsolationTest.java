@@ -19,6 +19,29 @@ import static org.mockito.Mockito.*;
  */
 class ModelRegistryCacheIsolationTest {
 
+    @Test void contextWindowIsPersistedCopiedAndPreservedByLegacyEdits() {
+        assertEquals(256000, registry.get("m1").getContextWindowTokens());
+        var edited = registry.get("m1");
+        edited.setContextWindowTokens(1000000);
+        edited.setMaxTokens(32768);
+        registry.register(edited);
+        verify(repository).save(argThat(e -> e.getContextWindowTokens() == 1000000 && e.getMaxTokens() == 32768));
+        edited.setContextWindowTokens(512000);
+        assertEquals(1000000, registry.get("m1").getContextWindowTokens());
+        var legacy = registry.get("m1");
+        legacy.setContextWindowTokens(null);
+        registry.register(legacy);
+        assertEquals(1000000, registry.get("m1").getContextWindowTokens());
+    }
+
+    @Test void invalidOutputBudgetCannotOverwriteStoredModel() {
+        var edited = registry.get("m1");
+        edited.setContextWindowTokens(256000);
+        edited.setMaxTokens(256000);
+        assertThrows(IllegalArgumentException.class, () -> registry.register(edited));
+        verify(repository, never()).save(any());
+    }
+
     private ModelRegistry registry;
     private AgentModelRepository repository;
 

@@ -16,7 +16,7 @@ public class AgentWorkspaceController {
     @GetMapping("/sessions/{id}") public Session session(@PathVariable String id) {return service.get(id);}
     @PostMapping("/sessions/{id}/messages") public Session send(@PathVariable String id,@RequestBody Send request) {return service.send(id,request);}
     @PostMapping("/sessions/{id}/commands/{command}") public Session command(@PathVariable String id,@PathVariable String command,@RequestBody Command request) {return service.command(id,command,request);}
-    @PostMapping("/sessions/{id}/apply") public Session apply(@PathVariable String id,@RequestBody Command request) {return service.apply(id,request.revision());}
+    @PostMapping("/sessions/{id}/apply") public Session apply(@PathVariable String id,@RequestBody Command request) {return service.apply(id,request.revision(),request.taskId());}
     @GetMapping("/sessions/{id}/memories") public List<Memory> memories(@PathVariable String id,@RequestParam(defaultValue="false") boolean all) {return store.memories(store.get(id).context,all);}
     @PostMapping("/sessions/{id}/memories") public Memory remember(@PathVariable String id,@RequestBody Remember request) {return service.remember(id,request);}
     @PostMapping("/sessions/{id}/memories/{memoryId}/retire") public Map<String,Boolean> retire(@PathVariable String id,@PathVariable String memoryId) {

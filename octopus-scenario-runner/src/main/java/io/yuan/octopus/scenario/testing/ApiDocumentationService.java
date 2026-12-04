@@ -21,11 +21,14 @@ public class ApiDocumentationService {
             RepositoryCatalogClient catalog, ApiContractSnapshotStore snapshots, IrValidator validator) {
         this.store=store; this.repositories=repositories; this.catalog=catalog; this.snapshots=snapshots; this.validator=validator;
     }
-    public record GenerateRequest(RepositoryPlanningContext.Scope scope, List<String> operationRefs,String model,String goal,RepositoryPlanningContext.Scope explorationScope) {
+    public record GenerateRequest(RepositoryPlanningContext.Scope scope, List<String> operationRefs,String model,String goal,RepositoryPlanningContext.Scope explorationScope,boolean focusGoal) {
+        public GenerateRequest(RepositoryPlanningContext.Scope scope,List<String> operationRefs,String model,String goal,RepositoryPlanningContext.Scope explorationScope){this(scope,operationRefs,model,goal,explorationScope,false);}
         public GenerateRequest(RepositoryPlanningContext.Scope scope,List<String> operationRefs){this(scope,operationRefs,null,null,null);}
     }
     public record Entry(Operation operation, String snapshotKey, String snapshotDigest, String status,
-                        List<RepositoryCatalogClient.SourceEvidence> sources, List<String> warnings) {}
+                        List<RepositoryCatalogClient.SourceEvidence> sources, List<String> warnings, SourceToolIssue.Detail failure) {
+        public Entry(Operation operation,String key,String digest,String status,List<RepositoryCatalogClient.SourceEvidence> sources,List<String> warnings) {this(operation,key,digest,status,sources,warnings,null);}
+    }
     public record Generated(String digest, RepositoryPlanningContext.Scope scope, int analyzerRevision,
                             List<Entry> entries, Map<String,Document> documents, List<String> warnings,ApiDocumentationExploration.Report exploration) {
         public Generated(String digest,RepositoryPlanningContext.Scope scope,int analyzerRevision,List<Entry> entries,Map<String,Document> documents,List<String> warnings) {this(digest,scope,analyzerRevision,entries,documents,warnings,null);}
@@ -45,8 +48,8 @@ public class ApiDocumentationService {
         List<Operation> operations; var warnings = new ArrayList<String>();
         if (request.scope() != null) {
             var resolved = repositories.resolve(request.scope(), "", Set.of());
-            require(resolved.summary().totalOperations() <= 300, "当前范围超过 300 个 API，请选择更小的模块范围生成文档");
-            operations = resolved.operations();
+            operations = request.focusGoal()?targetOperations(resolved.operations(),request.goal()):resolved.operations();
+            require((operations.size()<resolved.operations().size()?operations.size():resolved.summary().totalOperations()) <= 300, "当前范围超过 300 个 API，请选择更小的模块范围生成文档");
             warnings.addAll(resolved.summary().warnings());
         } else {
             require(refs.size() <= 300, "一次最多生成 300 个 API 的文档");
@@ -54,7 +57,41 @@ public class ApiDocumentationService {
         }
         require(!operations.isEmpty(), "所选版本没有可生成文档的 API，请先完成代码分析");
         var entries = new ArrayList<Entry>();
-        for (var original : operations) {
+        for(var original:operations) {
+            entries.add(resolveEntry(original));
+            progress.accept(entries.size());
+        }
+        entries.sort(Comparator.comparing(e -> e.operation().ref()));
+        var groups = new TreeMap<String,List<Operation>>();
+        entries.stream().filter(e->e.failure()==null).forEach(e -> groups.computeIfAbsent(e.operation().system()+"/"+e.operation().service(), k -> new ArrayList<>()).add(e.operation()));
+        var documents = new TreeMap<String,Document>();
+        groups.forEach((service, apis) -> documents.put(service, exportContracts(service, apis)));
+        var investigationScope=request.scope()!=null?request.scope():request.explorationScope();
+        if(investigationScope==null && exploration!=null)investigationScope=scopeFor(operations);
+        var gaps=entries.stream().filter(e->e.failure()!=null).map(Entry::failure).toList();
+        var report=exploration==null?null:exploration.investigate(investigationScope,entries.stream().map(Entry::operation).toList(),request.goal(),request.model(),explorationProgress,checkpoint,gaps);
+        // Investigations can retry an unavailable contract. Reuse only facts now accepted by the same validator.
+        if(report!=null && report.reads().stream().anyMatch(r->"READ_API".equals(r.action()) && r.sourceCount()>0)) {
+            for(int i=0;i<entries.size();i++)if(entries.get(i).failure()!=null)entries.set(i,resolveEntry(entries.get(i).operation()));
+            groups.clear();documents.clear();
+            entries.stream().filter(e->e.failure()==null).forEach(e->groups.computeIfAbsent(e.operation().system()+"/"+e.operation().service(),k->new ArrayList<>()).add(e.operation()));
+            groups.forEach((service,apis)->documents.put(service,exportContracts(service,apis)));
+        }
+        long unresolved=entries.stream().filter(e->e.failure()!=null).count();
+        if(unresolved>0)warnings.add(unresolved+" 个 API 尚未建立源码契约，已隔离并保留补查原因；其余 API 的文档可独立使用");
+        if(report!=null)groups.forEach((service,apis)->documents.put(service,withExploration(documents.get(service),report,apis)));
+        if(report!=null && !report.state().equals("COMPLETE"))warnings.add("跨模块源码探索尚有缺口，请查看探索记录和未解析项；声明契约与探索覆盖分别记录");
+        var generated = new Generated(null, request.scope(), ApiContractSnapshotStore.ANALYZER_REVISION,
+                List.copyOf(entries), documents, List.copyOf(warnings),report);
+        return snapshots.saveDocument(new Generated(digest(generated), generated.scope(), generated.analyzerRevision(), generated.entries(), generated.documents(), generated.warnings(),report));
+    }
+    static List<Operation> targetOperations(List<Operation> operations,String goal) {
+        if(goal==null || goal.isBlank())return operations;
+        var targets=operations.stream().filter(o->ApiTestPlanningService.mentionsRoute(goal,o.path())).toList();
+        return targets.isEmpty()?operations:targets;
+    }
+    private Entry resolveEntry(Operation original) {
+        try {
             Operation operation = original;
             ApiContractSnapshotStore.Snapshot facts = null;
             var issues = new ArrayList<String>();
@@ -79,30 +116,20 @@ public class ApiDocumentationService {
                     original.method() + " " + original.path() + " 无可用契约，请关联唯一实现版本或导入 API 文档");
             validator.validateOperation(operation); operation = store.saveOperation(operation);
             boolean partial = unresolved(operation.requestSchema()) || unresolved(operation.responseSchema());
-            entries.add(new Entry(operation, facts == null ? null : facts.key(), facts == null ? null : facts.digest(),
-                    partial ? "PARTIAL" : "COMPLETE", facts == null ? List.of() : facts.context().sources(), issues.stream().distinct().toList()));
-            progress.accept(entries.size());
+            return new Entry(operation, facts == null ? null : facts.key(), facts == null ? null : facts.digest(),
+                    partial ? "PARTIAL" : "COMPLETE", facts == null ? List.of() : facts.context().sources(), issues.stream().distinct().toList());
+        } catch(IllegalArgumentException | FlowFailure e) {
+            if(Thread.currentThread().isInterrupted())throw e;
+            var issue=SourceToolIssue.describe(e,original.method()+" "+original.path());
+            return new Entry(original,null,null,"UNRESOLVED",List.of(),List.of(issue.message()),issue);
         }
-        entries.sort(Comparator.comparing(e -> e.operation().ref()));
-        var groups = new TreeMap<String,List<Operation>>();
-        entries.forEach(e -> groups.computeIfAbsent(e.operation().system()+"/"+e.operation().service(), k -> new ArrayList<>()).add(e.operation()));
-        var documents = new TreeMap<String,Document>();
-        groups.forEach((service, apis) -> documents.put(service, exportContracts(service, apis)));
-        var investigationScope=request.scope()!=null?request.scope():request.explorationScope();
-        if(investigationScope==null && exploration!=null)investigationScope=scopeFor(operations);
-        var report=exploration==null?null:exploration.investigate(investigationScope,entries.stream().map(Entry::operation).toList(),request.goal(),request.model(),explorationProgress,checkpoint);
-        if(report!=null)groups.forEach((service,apis)->documents.put(service,withExploration(documents.get(service),report,apis)));
-        if(report!=null && !report.state().equals("COMPLETE"))warnings.add("跨模块源码探索尚有缺口，请查看探索记录和未解析项；声明契约与探索覆盖分别记录");
-        var generated = new Generated(null, request.scope(), ApiContractSnapshotStore.ANALYZER_REVISION,
-                List.copyOf(entries), documents, List.copyOf(warnings),report);
-        return snapshots.saveDocument(new Generated(digest(generated), generated.scope(), generated.analyzerRevision(), generated.entries(), generated.documents(), generated.warnings(),report));
     }
     static Document withExploration(Document document,ApiDocumentationExploration.Report report,List<Operation> operations) {
         var refs=operations.stream().map(Operation::ref).collect(java.util.stream.Collectors.toSet());
         var findings=report.findings().stream().filter(f->f.operationRefs().isEmpty() || f.operationRefs().stream().anyMatch(refs::contains)).toList();
         var value=new LinkedHashMap<>(document.openApi());
         var extension=new LinkedHashMap<String,Object>();extension.put("state",report.state());extension.put("scope",report.scope());extension.put("summary",report.summary());
-        extension.put("findings",findings);extension.put("questions",report.questions());extension.put("sources",report.sources().stream().map(s->Map.of("id",s.id(),"filePath",s.filePath(),"commitId",s.commitId(),"lineStart",s.lineStart(),"lineEnd",s.lineEnd())).toList());
+        extension.put("checks",report.checks()==null?List.of():report.checks());extension.put("findings",findings);extension.put("questions",report.questions());extension.put("sources",report.sources().stream().map(s->Map.of("id",s.id(),"filePath",s.filePath(),"commitId",s.commitId(),"lineStart",s.lineStart(),"lineEnd",s.lineEnd())).toList());
         value.put("x-octopus-repository-exploration",extension);
         return new Document(hash(value),value,document.warnings());
     }

@@ -25,7 +25,7 @@ export const END_REASONS: Record<string, string> = {
   PLAN_REJECTED: "模型修订越界，已沿用上一轮计划", CANCELLED: "已取消",
 };
 
-export const PHASE_LABELS: Record<string, string> = { PLANNING: "Planner 规划", MATERIALIZING: "Operator 物化与静态校验", PROBING: "Operator 探测", OBSERVING: "Observer 观察" };
+export const PHASE_LABELS: Record<string, string> = { PLANNING: "Planner 规划", MATERIALIZING: "Operator 物化与静态校验", PROBING: "Operator 探测", VALIDATING: "静态校验与结果汇总", OBSERVING: "结果判定" };
 
 export function groupCandidates(candidates: GenerationCandidate[]) {
   return GROUPS.map(g => ({ ...g, items: candidates.filter(c => c.group === g.key) })).filter(g => g.items.length > 0);

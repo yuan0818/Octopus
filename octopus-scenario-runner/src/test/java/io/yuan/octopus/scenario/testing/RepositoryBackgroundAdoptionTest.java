@@ -5,6 +5,22 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static io.yuan.octopus.scenario.testing.RepositoryAnalysisService.*;
 class RepositoryBackgroundAdoptionTest {
+    @Test void unadoptedAnalysisDoesNotBlockIndependentStepCompletionOrLeakDraftConclusions() {
+        var fixture=new JpaChainWorkspaceStoreTest();
+        try(var app=fixture.open("optional_background_"+UUID.randomUUID())) {
+            var store=app.getBean(RepositoryAnalysisStore.class);var req=request();
+            var service=new RepositoryAnalysisService(store,mock(RepositoryCatalogClient.class),mock(FlowModelClient.class));
+            try {
+                assertNull(service.reference(req.repositoryKey(),req.branch(),req.commitId(),null));
+                store.start(req);store.claim(id(req),"worker");
+                for(String state:List.of("ANALYZING","FAILED","READY")) {
+                    assertTrue(store.update(id(req),null,r->{r.state=state;r.report=new Report("unadopted",List.of(),List.of(),List.of());}));
+                    assertEquals(state,store.get(id(req)).state);
+                    assertNull(service.reference(req.repositoryKey(),req.branch(),req.commitId(),null));
+                }
+            } finally {service.close();}
+        }
+    }
     Request request(){return new Request("repo:adoption","main","a".repeat(40),null,"fixture",true,"goal");}
     String complete(RepositoryAnalysisStore store, Request request, String summary) {
         var run=store.start(request);store.claim(id(request),"worker");

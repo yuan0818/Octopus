@@ -151,11 +151,16 @@ public class AgentWorkspaceService implements AutoCloseable {
             }
         });dispatch(sessionId);return updated;
     }
-    public Session apply(String sessionId,long revision) {
+    public Session apply(String sessionId,long revision) {return apply(sessionId,revision,null);}
+    public Session apply(String sessionId,long revision,String flowId) {
         get(sessionId); // Reconcile recovered work before comparing the user's reviewed revision.
         // Hold the session row while applying. The flow store compares the immutable base revision as well.
         return store.update(sessionId,s->{version(s,revision);require(!s.archived && !working(s.current()) && (s.current()==null || s.current().owner==null || s.current().leaseUntil<System.currentTimeMillis()),"请等待当前任务完成后应用草稿");
-            if(s.applied!=null)return;s.applied=tools.apply(s);
+            if(flowId!=null) {
+                var candidate=s.drafts.stream().filter(d->d.flow().flowId().equals(flowId)).findFirst().orElseThrow(()->new IllegalArgumentException("用例草稿已变化"));
+                s.draft=candidate;s.applied=s.appliedCases.get(flowId);
+            }
+            if(s.applied!=null)return;s.applied=tools.apply(s);s.appliedCases.put(s.applied.definition().flowId(),s.applied);
             s.artifacts.add(new Artifact(id(),"APPLIED","已保存链路草稿",Map.of("flowId",s.applied.definition().flowId(),"revision",s.applied.definition().revision()),now()));
             var f=s.applied.definition();s.baseline=f;
             s.draft=new OrderedFlowPlanningService.Candidate(f,s.draft.plan(),s.draft.model(),s.draft.searchedOperationRefs(),s.draft.catalogHash(),s.draft.operations(),s.draft.repository());
@@ -197,11 +202,16 @@ public class AgentWorkspaceService implements AutoCloseable {
             if(turnId[0]==null)return;
             var turn=s.current();
             if(turn.plan==null) {
+                if(turn.builtinTask==BuiltinTask.GENERATE_CASES || turn.builtinTask==BuiltinTask.GENERATE_API_DOCS) {
+                    var focused=tools.focus(turn.context,turn.goal);
+                    if(focused!=null)turn.context=focused;
+                }
                 var memories=recall(s,turn);
                 var plan=plan(s,turn,memories);
                 var selectedSkill=turn.skill;
-                store.update(sessionId,current->{var t=owned(current,turnId[0],owner);t.plan=plan;t.skill=selectedSkill;t.recalledMemories=memories;
-                    for(var item:plan.tasks()) {var task=new Task();task.id=id();task.plan=item;t.tasks.add(task);}
+                var selectedContext=turn.context;
+                store.update(sessionId,current->{var t=owned(current,turnId[0],owner);t.plan=plan;t.skill=selectedSkill;t.context=selectedContext;t.recalledMemories=memories;
+                    for(var item:plan.tasks()) {var task=new Task();task.id=id();task.plan=item;task.policy=WorkspaceStagePolicy.of(item.action());t.tasks.add(task);}
                     current.messages.add(new Message(id(),"assistant",plan.reply(),now(),List.of(),t.id));
                     event(t,"PLANNING","已制定 "+plan.tasks().size()+" 项任务");
                 });
@@ -210,6 +220,7 @@ public class AgentWorkspaceService implements AutoCloseable {
                 s=store.get(sessionId);turn=s.current();if(!Objects.equals(turn.id,turnId[0]) || turn.pauseRequested || !working(turn))return;
                 var task=turn.tasks.stream().filter(t->!"COMPLETED".equals(t.state)).findFirst().orElse(null);
                 if(task==null) {finish(sessionId,turnId[0],owner);return;}
+                if(task.retryAfter>System.currentTimeMillis())return;
                 if(Set.of(Action.ANALYZE_IMPACT,Action.RUN_REGRESSION).contains(task.plan.action()) && task.regressionRequest==null) {
                     var request=tools.prepareRegression(s,turn,task); final String regressionTaskId=task.id;
                     s=store.update(sessionId,current->{var t=owned(current,turnId[0],owner);find(t,regressionTaskId).regressionRequest=request;});
@@ -227,7 +238,7 @@ public class AgentWorkspaceService implements AutoCloseable {
                 }
                 final String taskId=task.id;
                 store.update(sessionId,current->{var t=owned(current,turnId[0],owner);var selected=find(t,taskId);
-                    t.phase=Set.of(Action.OBSERVE_RUN,Action.DIAGNOSE_RUN,Action.OBSERVE_REGRESSION).contains(selected.plan.action())?"OBSERVING":"EXECUTING";
+                    selected.policy=WorkspaceStagePolicy.of(selected.plan.action());t.phase=selected.policy.phase();
                     if("PENDING".equals(selected.state))event(t,t.phase,selected.plan.goal());selected.state="RUNNING";
                 });
                 if(turn.skill!=null)WorkspaceSkillPolicy.plan(turn.skill,turn.plan);
@@ -239,6 +250,8 @@ public class AgentWorkspaceService implements AutoCloseable {
                     selected.childId=result.childId();selected.result=result.summary();selected.state=!result.done()?"RUNNING":result.needsInput()?"BLOCKED":"COMPLETED";
                     if(result.artifact()!=null) {current.artifacts.removeIf(a->a.id().equals(result.artifact().id()));current.artifacts.add(result.artifact());}
                     if(result.draft()!=null) {t.draft=result.draft();if(current.current().id.equals(t.id)) {current.draft=result.draft();current.applied=null;}}
+                    if(result.artifact()!=null && result.artifact().data() instanceof Map<?,?> data && "CASE_SET".equals(data.get("format")))t.delivery=new LinkedHashMap<>((Map<String,Object>)data);
+                    if(result.drafts()!=null) {t.drafts=new ArrayList<>(result.drafts());current.drafts=new ArrayList<>(result.drafts());}
                     if(result.done())event(t,t.phase,result.summary());
                     if(result.needsInput()) {t.state="NEEDS_INPUT";current.messages.add(new Message(id(),"assistant",result.summary(),now(),List.of(),t.id));}
                 });
@@ -247,6 +260,12 @@ public class AgentWorkspaceService implements AutoCloseable {
         } catch(RuntimeException e) {
             if(turnId[0]!=null)try {store.update(sessionId,s->{var t=s.turns.stream().filter(x->x.id.equals(turnId[0])).findFirst().orElse(null);if(t==null || !owner.equals(t.owner))return;
                 String error=e instanceof FlowFailure f?f.getMessage():e instanceof IllegalArgumentException?e.getMessage():"任务暂时未完成，可以继续重试；已保存的消息和产物仍然保留";
+                var failed=t.tasks.stream().filter(task->"RUNNING".equals(task.state)).findFirst().orElse(null);
+                if(!t.pauseRequested && failed!=null && WorkspaceStagePolicy.of(failed.plan.action()).automaticRetry()
+                        && WorkspaceStagePolicy.retryable(e) && failed.recoveryAttempts<2) {
+                    failed.recoveryAttempts++;failed.retryAfter=System.currentTimeMillis()+5000L*failed.recoveryAttempts;
+                    failed.state="PENDING";t.state="QUEUED";event(t,"RECOVERING","临时读取或模型故障，保留检查点后自动重试（"+failed.recoveryAttempts+"/2）");return;
+                }
                 t.error=error;if(!t.pauseRequested)t.state="FAILED";event(t,"FAILED",error);
             });}catch(RuntimeException ignored){}
         } finally {
@@ -283,6 +302,10 @@ public class AgentWorkspaceService implements AutoCloseable {
                 if(turn.skill==null && !proposed.tasks().isEmpty()) {
                     require(proposed.skillId()!=null,"委派任务必须匹配目录中的任务标识");
                     turn.skill=catalog.stream().filter(c->c.id().equals(proposed.skillId())).findFirst().orElseThrow(()->new IllegalArgumentException("所选任务不在可用目录中"));
+                    if(Set.of("GENERATE_CASES","GENERATE_API_DOCS").contains(turn.skill.id())) {
+                        var focused=tools.focus(turn.context,turn.goal);
+                        if(focused!=null){turn.context=focused;context.put("context",focused);}
+                    }
                     WorkspaceSkillPolicy.context(turn.skill,turn.context,s.draft==null?s.baseline:s.draft.flow());
                     if(!turn.skill.execution().workflow().isEmpty())return plan(s,turn,memories);
                     continue; // Load only the chosen skill's full instructions before planning its work.
@@ -340,7 +363,7 @@ public class AgentWorkspaceService implements AutoCloseable {
         return candidates.stream().sorted(Comparator.<Memory>comparingLong(m->words.stream().filter(w->m.content().toLowerCase(Locale.ROOT).contains(w)).count()).reversed()).limit(12).toList();
     }
     private void finish(String sessionId,String turnId,String owner) {
-        store.update(sessionId,s->{var t=owned(s,turnId,owner);WorkspaceSkillPolicy.finish(s,t);t.state="READY";t.phase="OBSERVING";event(t,"READY","本轮任务完成，产物与证据已保存");
+        store.update(sessionId,s->{var t=owned(s,turnId,owner);WorkspaceSkillPolicy.finish(s,t);t.state="READY";t.phase="COMPLETED";event(t,"READY",t.delivery==null?"本轮任务完成，产物与证据已保存":"编排结束；"+t.delivery.get("reviewable")+" / "+t.delivery.get("total")+" 项可审阅，尚未执行");
             if(!t.tasks.isEmpty())s.messages.add(new Message(id(),"assistant",String.join("\n\n",t.tasks.stream().map(task->task.result==null?task.plan.goal():task.result).toList()).substring(0,Math.min(6000,String.join("\n\n",t.tasks.stream().map(task->task.result==null?task.plan.goal():task.result).toList()).length())),now(),List.of(),t.id));
         });
     }

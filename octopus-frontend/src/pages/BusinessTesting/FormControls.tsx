@@ -65,6 +65,7 @@ export function ValueInput({
 }) {
   const [newKey, setNewKey] = useState("");
   const [newType, setNewType] = useState("string");
+  if (type === "null") return <Input aria-label={label} value="null" readOnly />;
   if (type === "boolean")
     return (
       <Switch

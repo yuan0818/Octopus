@@ -106,12 +106,12 @@ class PlanGuardTest {
     }
 
     @Test
-    void ruleSourceProducesStableIdsAndHumanExpectations() {
+    void ruleSourceProducesStableIdsAndPreservesUnknownBaselineOrigin() {
         var first = RuleIntentSource.plan(flow, GenerationFixtures.happy(), ops, null, Set.of());
         var second = RuleIntentSource.plan(flow, GenerationFixtures.happy(), ops, null, Set.of());
         assertEquals(first.intents().stream().map(TestIntent::intentId).toList(), second.intents().stream().map(TestIntent::intentId).toList());
         assertTrue(first.intents().getFirst().baseline());
-        assertTrue(first.intents().getFirst().expectations().stream().allMatch(e -> e.sourceType() == SourceType.HUMAN));
+        assertTrue(first.intents().getFirst().expectations().stream().allMatch(e -> e.sourceType() == SourceType.BASELINE));
         var negative = first.intents().stream().filter(i -> "NEGATIVE".equals(i.category())).findFirst().orElseThrow();
         assertEquals("s2", negative.endAtStepRef());
         assertTrue(negative.expectations().stream().anyMatch(e -> e.sourceType() == SourceType.MISSING), "no rejection evidence → missing oracle");

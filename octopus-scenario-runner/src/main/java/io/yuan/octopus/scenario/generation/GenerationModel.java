@@ -16,8 +16,8 @@ public final class GenerationModel {
     public enum Strategy { RULE, MODEL }
     public enum ProbeMode { OFF, ON }
     public enum TaskState { QUEUED, RUNNING, CANCEL_REQUESTED, READY, NEEDS_INPUT, FAILED, CANCELLED }
-    public enum Phase { PLANNING, MATERIALIZING, PROBING, OBSERVING }
-    public enum SourceType { CONTRACT, RULE, HUMAN, CODE, MISSING }
+    public enum Phase { PLANNING, MATERIALIZING, PROBING, VALIDATING, OBSERVING }
+    public enum SourceType { CONTRACT, RULE, HUMAN, CODE, BASELINE, MISSING }
     public enum Route { PLANNER, HUMAN }
 
     /** 断言级观察分类（需求 6.3）。 */

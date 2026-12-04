@@ -9,6 +9,41 @@ import static io.yuan.octopus.scenario.testing.RepositoryAnalysisWorkflow.*;
 import static io.yuan.octopus.scenario.testing.TestingJson.*;
 
 class RepositoryAnalysisWorkflowTest {
+    @Test void batchExceedingRemainingBudgetIsRepairedBeforeAnyRead() {
+        var fixture=new JpaChainWorkspaceStoreTest();var catalog=mock(RepositoryCatalogClient.class);var llm=mock(FlowModelClient.class);
+        var first=new AtomicBoolean(true);
+        try(var app=fixture.open("batch_budget_"+UUID.randomUUID())) {
+            var store=app.getBean(RepositoryAnalysisStore.class);store.start(request);store.claim(id(request),"owner");
+            store.update(id(request),"owner",r->{r.inventory=inventory;r.plan=plan();r.tasks=new ArrayList<>();for(var task:r.plan.tasks()) {var t=new TaskRun(task);t.rounds=10;t.sources.add(new RepositoryCatalogClient.SourceEvidence(task.id(),task.id().equals("billing")?1:2,request.commitId(),task.id()+"/Source.java",1,2,"REPOSITORY_CODE","class Source {}",false));r.tasks.add(t);}});
+            when(llm.repositoryStage(any(),anyMap())).thenAnswer(inv->{Map<String,Object> c=inv.getArgument(1);
+                if(c.get("stage").equals("ANALYZE")) {
+                    var task=(Task)c.get("task");
+                    if(first.getAndSet(false)) {var options=new io.yuan.octopus.infra.common.SourceExploration.Options("identity/Source.java",null,null,null,null,null,null,null,null,1,2);var call=new io.yuan.octopus.infra.common.SourceExploration.Call("READ_FILE",options);return response(new Decision("BATCH",List.of(),null,null,null,null,null,List.of(call,call,call)));}
+                    if(task.id().equals("identity"))assertTrue(c.get("toolFeedback").toString().contains("剩余读取预算"));
+                    return response(new Decision("DONE",null,null,null,null,memory(task.id(),"S1")));
+                }
+                return response(new Synthesis(List.of("identity","billing"),new Report("all",List.of(new ModuleRole("identity","role",List.of("S1")),new ModuleRole("billing","role",List.of("S2"))),List.of(),List.of())));
+            });
+            new RepositoryAnalysisWorkflow(store,catalog,llm).execute(id(request),"owner");
+            assertEquals("READY",store.get(id(request)).state,()->canonical(store.get(id(request)).failure));verifyNoInteractions(catalog);
+        }
+    }
+    @Test void truncatedFileCanIncludeNavigationIndexAlongsideItsSource() {
+        var source=new RepositoryCatalogClient.SourceEvidence("source",1,"a".repeat(40),"api/Large.java",1,1000,"REPOSITORY_CODE","class Large {}",true);
+        var index=new RepositoryCatalogClient.SourceEvidence("index",1,"a".repeat(40),"api/Large.java",1,1000,"SOURCE_INDEX","api/Large.java#finish",false);
+        assertDoesNotThrow(()->validateReadResults(List.of("api/Large.java"),List.of(source,index)));
+        assertThrows(IllegalArgumentException.class,()->validateReadResults(List.of("api/Large.java"),List.of(index)));
+        assertThrows(IllegalArgumentException.class,()->validateReadResults(List.of("api/Large.java"),List.of(source,source)));
+        assertThrows(IllegalArgumentException.class,()->validateReadResults(List.of("api/Large.java"),List.of(source,index,index)));
+        assertThrows(IllegalArgumentException.class,()->validateReadResults(List.of("api/Other.java"),List.of(source,index)));
+    }
+    @Test void navigationIndexCannotSupportBehaviorClaims() {
+        var source=new RepositoryCatalogClient.SourceEvidence("index",2,request.commitId(),"identity/Large.java",1,1000,"SOURCE_INDEX","identity/Large.java#finish",false);
+        var report=memory("identity","index");
+        var packet=packet(inventory,List.of(source));
+        assertThrows(ReportValidationException.class,()->validateReport(report,packet));
+        assertTrue(referenceIssues(report,packet).stream().allMatch(issue->"NAVIGATION_ONLY".equals(issue.get("reason"))));
+    }
     final Request request=new Request("repo:orchestration","main","a".repeat(40),"test","fixture",false,"查明跨模块签名和加密上下文");
     final RepositoryCatalogClient.Inventory inventory=new RepositoryCatalogClient.Inventory(request.repositoryKey(),"Example",request.branch(),request.commitId(),request.environment(),
         List.of(new RepositoryCatalogClient.Module(1,"billing","billing","main",List.of("main")),new RepositoryCatalogClient.Module(2,"identity","identity","main",List.of("main"))),
@@ -308,6 +343,12 @@ class RepositoryAnalysisWorkflowTest {
             if(stage.equals("PLAN"))return response(plan());
             if(stage.equals("ANALYZE")) {
                 var task=(Task)c.get("task");
+                if("COMPACT".equals(c.get("mode"))) {
+                    assertFalse(c.containsKey("sources"));assertFalse(c.containsKey("toolHistory"));
+                    var rejected=(Decision)c.get("candidateToCorrect");assertNotNull(rejected.memory());
+                    var base=rejected.memory();
+                    return response(new Decision("DONE",null,null,null,null,new Report(base.summary(),base.modules(),base.rules(),base.questions().stream().distinct().toList())));
+                }
                 if(task.id().equals("billing") && moduleFailure.getAndSet(false))throw new FlowFailure(FlowFailure.Code.MODEL_TIMEOUT);
                 var sources=(List<RepositoryCatalogClient.SourceEvidence>)c.get("sources");
                 if(sources.isEmpty())return response(new Decision("READ",List.of(task.id()+"/"+(task.id().equals("billing")?"Billing":"Identity")+".java"),null,null,null,null));

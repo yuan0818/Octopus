@@ -10,6 +10,18 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** G1：诊断上下文保留完整的已脱敏证据，但总量受预算约束，省略与截断必须显式标明。 */
 class RunTriageBudgetTest {
+    @Test void selectedWindowKeepsLargeEvidenceWhileSmallWindowCutsChineseEvidence() {
+        String body = "汉".repeat(300000);
+        var report = new JmeterProcessExecutor.Result("COMPLETED", "FAIL", List.of(http("pay", false, "500", body)), null);
+        for (int window : List.of(256000, 512000, 1000000)) {
+            int budget = io.yuan.octopus.infra.common.ModelContextLimits.budget(window, 32768).inputTokens();
+            var context = new LinkedHashMap<String,Object>(Map.of("samples", List.of()));
+            var result = RunTriageService.budgetSamplesForModel(report, ir(), context, budget, 0);
+            context.put("samples", result.samples()); context.put("deterministicSignals", result.signals());
+            assertTrue(io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(context) <= budget);
+            assertEquals(window == 1000000 ? "COMPLETE" : "TRUNCATED", bySample(result, "step:pay").get("evidenceCompleteness"));
+        }
+    }
     private static final Operation OP = new Operation("create", "v1", "shop", "order", "POST", "/orders",
             Map.of(), Map.of(), Map.of(), List.of(), new Source("openapi", "x", "d"), List.of(), null);
 

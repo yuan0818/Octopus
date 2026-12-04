@@ -21,6 +21,25 @@ public class ScenarioPlanner {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PollAuthorizationService pollAuthorizations;
 
+    public record ValidationIssue(String code,String path,String message) {}
+    public record Inspection(boolean valid,List<ValidationIssue> issues) {}
+    /** Collect independent test-point failures in one pass; the normal executable validator stays authoritative. */
+    public Inspection inspect(Flow flow) {
+        var issues=new ArrayList<ValidationIssue>();
+        try {validateFlow(flow);return new Inspection(true,List.of());}
+        catch(IllegalArgumentException e) {issues.add(new ValidationIssue("FLOW_INVALID","flow",e.getMessage()));}
+        if(flow!=null && flow.testPoints()!=null && flow.testPoints().stream().allMatch(Objects::nonNull)
+                && flow.nodes()!=null && flow.dependencies()!=null && flow.stateModels()!=null && flow.initialContext()!=null) {
+            var revision=new FlowRevision(flow,hash(flow),"DRAFT",null,null);
+            for(int i=0;i<flow.testPoints().size();i++) {
+                var point=flow.testPoints().get(i);
+                try {require(point!=null,"Test point required");plan(revision,point.id(),List.of(),false);}
+                catch(IllegalArgumentException e) {issues.add(new ValidationIssue("TEST_POINT_INVALID","testPoints["+i+"]",e.getMessage()));}
+            }
+        }
+        return new Inspection(false,List.copyOf(issues));
+    }
+
     public void validateFlow(Flow flow) {
         require(
                 flow != null && flow.name() != null && !flow.name().isBlank(),
@@ -38,7 +57,9 @@ public class ScenarioPlanner {
                         && flow.initialContext() != null,
                 "Incomplete flow");
         Set<String> pointIds = new HashSet<>();
+        CaseDesign.validateTrace(flow);
         for (var point : flow.testPoints()) {
+            require(point!=null,"Test point required");
             IrValidator.identifier(point.id(), "test point");
             require(pointIds.add(point.id()), "Duplicate test point");
             plan(
@@ -133,6 +154,7 @@ public class ScenarioPlanner {
                 !confirmed || "CONFIRMED".equals(revision.status()),
                 "Only confirmed flow revisions can generate scenarios");
         Flow flow = revision.definition();
+        if(point.design()!=null)CaseDesign.validateTrace(new Flow(flow.flowId(),flow.revision(),flow.name(),flow.initialContext(),flow.nodes(),flow.dependencies(),flow.stateModels(),List.of(point),flow.steps(),flow.cleanup()));
         require(
                 point.covers() != null
                         && !point.covers().isEmpty()

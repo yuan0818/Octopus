@@ -65,16 +65,29 @@ public class OrderedFlowPlanningService {
         }
         context.put("memories",memories);
         if(testDesign!=null)context.put("testDesign",testDesign);
-        int formatRepairs=0,semanticRepairs=0;
+        int inputBudget=io.yuan.octopus.infra.common.ModelContextLimits.inputTokens(client.inputTokenBudget(request.model()));
+        if(io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(context)>inputBudget) {
+            // Choosing and ordering APIs needs response statuses; full field contracts stay in byRef
+            // and are passed to the subsequent per-step completion stage.
+            context.put("operations",facts.stream().map(fact->{
+                var compact=new LinkedHashMap<>(fact);
+                var schema=compact.remove("responseSchema");
+                compact.put("responseStatuses",schema instanceof Map<?,?> responses?List.copyOf(responses.keySet()):List.of());
+                return compact;
+            }).toList());
+            context.put("contractDetail","本阶段响应只提供状态码摘要；完整响应字段契约已保存，后续逐步骤补全时读取，不得根据摘要推断字段缺失。");
+        }
+        var ledger=new ArrayList<ApiTestPlanningService.ReadEvent>();
+        var stage=new ModelStage("ORDERED_PLAN",ledger);
         while(true) {
-            var response=client.planOrdered(request.model(),context);
+            require(io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(context)<=inputBudget,"规划背景超过模型上下文限制，请缩小模块范围或对话内容");
+            var response=stage.call(()->client.planOrdered(request.model(),context));
             Plan plan;
             try {
-                require(response.content()!=null && response.content().length()<=200000,"Plan response exceeds limit");
-                plan=read(response.content().strip().replaceFirst("^```(?:json)?\\s*","").replaceFirst("\\s*```$",""),Plan.class);
+                plan=stage.parse(response,Plan.class);
             } catch(RuntimeException e) {
-                if(formatRepairs++>=2) throw new IllegalArgumentException("流程规划格式修复次数已用完，原草稿未改变");
-                context.put("previousFailure","输出必须符合指定 Plan JSON 结构，不得添加字段");continue;
+                if(!stage.repair(response,Plan.class,e,"SCHEMA",context))throw new IllegalArgumentException("流程规划格式修复次数已用完，原草稿未改变",e);
+                continue;
             }
             Candidate result;
             try {
@@ -82,8 +95,8 @@ public class OrderedFlowPlanningService {
                 if(baseline!=null) result=new Candidate(AgentFlowEvolution.apply(baseline,result.flow(),plan),plan,result.model(),result.searchedOperationRefs(),result.catalogHash(),List.of(),null);
             }
             catch(IllegalArgumentException e) {
-                if(semanticRepairs++>=1) throw e;
-                context.put("previousFailure",e.getMessage());continue;
+                if(!stage.repair(response,Plan.class,e,"SEMANTIC",context))throw e;
+                continue;
             }
             var used=result.flow().nodes().stream().map(FlowNode::operationRef).distinct().map(byRef::get).toList();
             // Register only the immutable API versions actually used by a validated candidate. Never save/execute a flow.
@@ -110,9 +123,8 @@ public class OrderedFlowPlanningService {
                 require(!"PARALLEL".equals(step.mode()) || Set.of("GET","HEAD","OPTIONS").contains(operation.method()),"自动规划只允许独立只读查询并行，写调用须串行");
                 String id=step.id()+"_call_"+calls.size();ids.add(id);
                 calls.add(new FlowNode(id,operation.method()+" "+operation.path(),ref,Map.of(),List.of(),List.of(),0));
-                // Contract statuses are candidates; never invent a success status for missing contracts.
-                String status=operation.responseSchema()==null?null:operation.responseSchema().keySet().stream().filter(k->k.matches("2[0-9]{2}")).sorted().findFirst().orElse(null);
-                assertions.put(id,status==null?List.of():List.of(new Assertion("status","STATUS_EQUALS",null,Integer.parseInt(status))));
+                // A declaration lists possible responses; choosing one requires this case's conditions.
+                assertions.put(id,List.of());
             }
             groups.add(new FlowStep(step.id(),step.label(),step.mode(),calls));
         }

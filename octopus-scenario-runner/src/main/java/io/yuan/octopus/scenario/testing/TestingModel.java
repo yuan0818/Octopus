@@ -41,6 +41,7 @@ public final class TestingModel {
 
     public record Output(String key, String path, String type, boolean sensitive) {}
 
+    @tools.jackson.databind.annotation.JsonDeserialize(using=AssertionDeserializer.class)
     public record Assertion(String id, String kind, String path, Object expected) {}
 
     public record Transition(String ruleId, String from, String to) {}
@@ -106,7 +107,12 @@ public final class TestingModel {
     public record CaseGeneration(String flowHash,String sourceRule,String fingerprint,String sourcePointId,
                                  String taskId,String intentId,Integer round,
                                  Map<String,ExpectationSource> expectationSources,List<String> observationIds,List<String> flags,
-                                 String category,String caseKey,String preconditionNotes) {
+                                 String category,String caseKey,String preconditionNotes,CaseDesign.Trace design) {
+        public CaseGeneration(String flowHash,String sourceRule,String fingerprint,String sourcePointId,
+                              String taskId,String intentId,Integer round,Map<String,ExpectationSource> expectationSources,
+                              List<String> observationIds,List<String> flags,String category,String caseKey,String preconditionNotes) {
+            this(flowHash,sourceRule,fingerprint,sourcePointId,taskId,intentId,round,expectationSources,observationIds,flags,category,caseKey,preconditionNotes,null);
+        }
         public CaseGeneration(String flowHash,String sourceRule,String fingerprint,String sourcePointId,
                               String taskId,String intentId,Integer round,Map<String,ExpectationSource> expectationSources,List<String> observationIds,List<String> flags) {
             this(flowHash,sourceRule,fingerprint,sourcePointId,taskId,intentId,round,expectationSources,observationIds,flags,null,null,null);
@@ -126,6 +132,7 @@ public final class TestingModel {
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String endAtStepRef,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) List<String> suppressedOutputCalls,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) CaseGeneration generatedFrom) {
+        public CaseDesign.Trace design() {return generatedFrom==null?null:generatedFrom.design();}
         public TestPoint(String id,String title,List<String> covers,Map<String,List<Assertion>> assertions,
                          Map<String,Map<String,Binding>> inputOverrides,String intentionallyViolatedRule,String endAtStepRef,List<String> suppressedOutputCalls) {
             this(id,title,covers,assertions,inputOverrides,intentionallyViolatedRule,endAtStepRef,suppressedOutputCalls,null);

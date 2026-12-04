@@ -140,6 +140,8 @@ class CaseGenerationEngineTest {
         var t = run(engine(), task(List.of(Strategy.RULE), ProbeMode.OFF));
         assertEquals(0, gateway.distinctRuns());
         assertEquals(0, gateway.environmentCalls);
+        assertTrue(t.roleCalls.stream().anyMatch(c -> "VALIDATOR".equals(c.role())));
+        assertFalse(t.roleCalls.stream().anyMatch(c -> "OBSERVER".equals(c.role())));
         assertEquals(TaskState.NEEDS_INPUT, t.state, "negative rule intents lack a rejection oracle");
         var round = t.current();
         assertTrue(round.observations.values().stream().allMatch(o -> o.conclusion() == Conclusion.NOT_PROBED || o.conclusion() == Conclusion.STATIC_INVALID));

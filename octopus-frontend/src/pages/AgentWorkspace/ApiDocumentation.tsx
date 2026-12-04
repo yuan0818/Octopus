@@ -13,6 +13,8 @@ function download(name: string, value: unknown) {
 
 
 function ApiEntry({ entry, document }: { entry: ApiDocumentationSnapshot['entries'][number]; document: ApiDocumentationSnapshot }) {
+  if (entry.failure) return <details><summary><strong>{entry.operation.method} {entry.operation.path}</strong> <Tag color="gold">契约待取证</Tag></summary>
+    <p>{entry.failure.message}</p><p>该接口尚未建立契约事实，其余接口的文档可独立使用。</p></details>;
   const exported=operationDocument(document,entry.operation), request=requestContract(entry.operation,exported);
   const locations: Record<string,string>={header:'Header',path:'Path',query:'Query',cookie:'Cookie'};
   return <details>
@@ -54,6 +56,10 @@ function Exploration({ report, entries }: { report: NonNullable<ApiDocumentation
   const sources = new Map(report.sources.map(s => [s.id,s]));
   return <details open className="aw-api-exploration"><summary><strong>跨模块源码探索</strong> · {report.state === 'COMPLETE' ? '本次探索已完成' : '存在未解析项'}</summary>
     <p>{report.summary}</p><p>{report.reads.length} 次工具调用 · {report.sources.length} 份源码证据。以下规则按适用条件关联 API。</p>
+    {!!report.checks?.length && <table className="aw-contract-table"><caption>取证覆盖</caption><thead><tr><th>检查项</th><th>状态</th><th>依据与缺口</th></tr></thead><tbody>
+      {report.checks.map(check => <tr key={check.area}><td>{({ IMPLEMENTATION:'入口与实现', REGISTRATION:'注册位置', ROUTING:'路由范围', ORDER:'执行顺序', ACTIVATION:'启用条件', ERROR_HANDLING:'异常处理' } as Record<string,string>)[check.area] || check.area}</td>
+        <td>{({ VERIFIED:'已核对', NOT_APPLICABLE:'不适用', UNKNOWN:'未查明' } as Record<string,string>)[check.state] || check.state}</td><td>{check.explanation}{check.evidenceIds.map(id => { const source=sources.get(id); return source ? <details key={id}><summary>{source.filePath}:{source.lineStart}</summary><pre>{source.text}</pre></details> : null; })}</td></tr>)}
+    </tbody></table>}
     {report.findings.map((finding,i) => <details key={i}><summary>{finding.title}</summary>
       <p>{finding.description}</p><p><strong>适用条件：</strong>{finding.condition}</p>
       <p><strong>关联 API：</strong>{finding.operationRefs.length ? finding.operationRefs.map(ref => labels.get(ref) || ref).join('；') : '关联尚未确认'}</p>
@@ -82,6 +88,8 @@ export function ApiDocumentation({ data }: { data: Record<string, unknown> }) {
     : <p>正在读取版本对应的 API 契约，已完成 {Number(data.completedApis || 0)} 个接口。</p>;
   return <div className="aw-test-design aw-api-docs">
     <p>{Number(data.apiCount)} 个 API · {Number(data.partialCount)} 个含解析缺口 · 已保存版本化契约</p>
+    {typeof object(data.flowContractIssue).message === 'string' && <Alert type="warning" message="草稿契约待更新" description={String(object(data.flowContractIssue).message)} />}
+    {Number(data.unresolvedCount) > 0 && <p>{Number(data.unresolvedCount)} 个接口契约尚待取证，具体原因见各接口。</p>}
     <p>文档与用例生成共用此版本的参数、响应结构和状态码。</p>
     {!document && <Button onClick={load} loading={loading}>查看 API 文档</Button>}
     {error && <Alert type="error" message={error} />}

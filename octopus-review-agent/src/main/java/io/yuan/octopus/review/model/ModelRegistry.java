@@ -60,6 +60,11 @@ public class ModelRegistry {
 
     @Transactional
     public void register(ModelConfig config) {
+        var previous=cache.get(config.getName());
+        if(config.getContextWindowTokens()==null && previous!=null)config.setContextWindowTokens(previous.getContextWindowTokens());
+        var budget=io.yuan.octopus.infra.common.ModelContextLimits.budget(config.getContextWindowTokens(),config.getMaxTokens());
+        config.setContextWindowTokens(budget.contextWindowTokens());
+        config.setMaxTokens(budget.outputTokens());
         AgentModel entity = new AgentModel();
         entity.setName(config.getName());
         entity.setProvider(config.getProvider());
@@ -69,11 +74,12 @@ public class ModelRegistry {
         entity.setApiUrl(config.getApiUrl());
         entity.setApiKey(secretCipher.encrypt(config.getApiKey()));
         entity.setMaxTokens(config.getMaxTokens());
+        entity.setContextWindowTokens(config.getContextWindowTokens());
         entity.setTemperature(config.getTemperature());
         entity.setEnabled(config.isEnabled());
         entity.setWeight(config.getWeight());
         repository.save(entity);
-        cache.put(config.getName(), config);
+        cache.put(config.getName(), copyOf(config));
         stats.put(config.getName(), new AtomicInteger(0));
         rebuildFallbackChains();
         log.debug("Registered model: {} ({})", config.getName(), config.getModelId());
@@ -90,6 +96,7 @@ public class ModelRegistry {
         copy.setApiUrl(c.getApiUrl());
         copy.setApiKey(c.getApiKey());
         copy.setMaxTokens(c.getMaxTokens());
+        copy.setContextWindowTokens(c.getContextWindowTokens());
         copy.setTemperature(c.getTemperature());
         copy.setEnabled(c.isEnabled());
         copy.setWeight(c.getWeight());
@@ -219,6 +226,7 @@ public class ModelRegistry {
         // 运行时使用明文（内部 cache），落库始终是密文
         config.setApiKey(secretCipher.decrypt(entity.getApiKey()));
         config.setMaxTokens(entity.getMaxTokens());
+        config.setContextWindowTokens(io.yuan.octopus.infra.common.ModelContextLimits.window(entity.getContextWindowTokens()));
         config.setTemperature(entity.getTemperature());
         config.setEnabled(entity.isEnabled());
         config.setWeight(entity.getWeight());

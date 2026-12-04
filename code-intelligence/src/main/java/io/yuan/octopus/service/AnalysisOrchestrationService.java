@@ -50,6 +50,7 @@ public class AnalysisOrchestrationService {
     private final BackendProjectFlagService backendProjectFlagService;
     private final AnalysisDispatcher analysisDispatcher;
     private final LocalPathPolicy localPathPolicy;
+    private final LocalAnalysisSnapshots localSnapshots;
 
     /**
      * Background executor for analysis pipelines (virtual threads keep per-task cost low).
@@ -75,6 +76,7 @@ public class AnalysisOrchestrationService {
                                         LocalGitDetector localGitDetector,
                                         AnalysisDispatcher analysisDispatcher,
                                         LocalPathPolicy localPathPolicy,
+                                        LocalAnalysisSnapshots localSnapshots,
                                         @Value("${octopus.analysis.max-concurrent:2}") int maxConcurrentAnalyses) {
         this.repoConfigService = repoConfigService;
         this.gitService = gitService;
@@ -90,6 +92,7 @@ public class AnalysisOrchestrationService {
         this.localGitDetector = localGitDetector;
         this.analysisDispatcher = analysisDispatcher;
         this.localPathPolicy = localPathPolicy;
+        this.localSnapshots = localSnapshots;
         this.analysisPermits = new Semaphore(Math.max(1, maxConcurrentAnalyses), true);
         log.info("Analysis concurrency limit: {}", Math.max(1, maxConcurrentAnalyses));
     }
@@ -200,9 +203,9 @@ public class AnalysisOrchestrationService {
     private void runLocalPipeline(AnalysisTask task, Path localPath, String projectName,
                                   String branch, String detectedCommitId) {
         MDC.put("taskId", String.valueOf(task.getId()));
-        try {
+        try (var pinned = localSnapshots.open(localPath, detectedCommitId)) {
             List<AnalysisTaskStep> steps = analysisTaskService.getSteps(task.getId());
-            Path resolvedPath = localPath.toAbsolutePath().normalize();
+            Path resolvedPath = pinned.path();
             RepoSnapshot snapshot = new RepoSnapshot(resolvedPath,
                     "local://" + resolvedPath, detectedCommitId, null);
 
@@ -210,7 +213,7 @@ public class AnalysisOrchestrationService {
             // adapter silently omitted JVM modules when a Go submodule also existed.
             List<ProjectAnalyzer> analyzers = MultiLanguageScan.analyzers(analysisDispatcher, resolvedPath);
             AnalysisContext analysisCtx = new AnalysisContext(
-                    resolvedPath, branch, detectedCommitId, null, task.getId());
+                    resolvedPath, branch, detectedCommitId, null, task.getId(), pinned.original());
 
             for (AnalysisTaskStep step : steps) {
                 if ("COMPLETED".equals(step.getStatus()) || "SKIPPED".equals(step.getStatus())
@@ -414,15 +417,15 @@ public class AnalysisOrchestrationService {
     private void runChangeAnalysisPipeline(AnalysisTask task, Path localPath, String projectName,
                                            String branch, String mergeCommitId) {
         MDC.put("taskId", String.valueOf(task.getId()));
-        try {
+        try (var pinned = localSnapshots.open(localPath, mergeCommitId)) {
             List<AnalysisTaskStep> steps = analysisTaskService.getSteps(task.getId());
-            Path resolvedPath = localPath.toAbsolutePath().normalize();
+            Path resolvedPath = pinned.path();
             RepoSnapshot snapshot = new RepoSnapshot(resolvedPath,
                     "change-merge://" + resolvedPath, mergeCommitId, null);
 
             List<ProjectAnalyzer> analyzers = MultiLanguageScan.analyzers(analysisDispatcher, resolvedPath);
             AnalysisContext analysisCtx = new AnalysisContext(
-                    resolvedPath, branch, mergeCommitId, task.getRepoConfigId(), task.getId());
+                    resolvedPath, branch, mergeCommitId, task.getRepoConfigId(), task.getId(), pinned.original());
 
             List<DiscoveredProject> projects = null;
             for (AnalysisTaskStep step : steps) {

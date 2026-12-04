@@ -19,13 +19,15 @@ export interface AgentContext {
 }
 export interface AgentMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: string; files: string[]; turnId: string }
 export interface AgentMemory { id: string; content: string; context: AgentContext; sourceSessionId: string; sourceMessageId: string; state: string; createdAt: string; supersedes?: string }
-export interface AgentTask { id: string; plan: { action: string; goal: string; reason: string }; state: string; childId?: string; result?: string; executionApproved: boolean }
+export interface AgentTask { id: string; plan: { action: string; goal: string; reason: string }; state: string; childId?: string; result?: string; executionApproved: boolean; policy?: { phase: string; validator: string; completion: string; observation: boolean; automaticRetry: boolean }; recoveryAttempts?: number }
 export interface AgentTurn {
   id: string; goal: string; context: AgentContext; state: string; phase: string; error?: string;
+  delivery?: { state: string; total: number; reviewable: number; executed: boolean };
   plan?: { intent: string; reply: string; tasks: AgentTask['plan'][]; memorySuggestions: string[] };
   documents?: PlanningDocument[];
   builtinTask?: BuiltinTask | null;
   skill?: AgentCapability;
+  drafts?: OrderedPlanCandidate[];
   draft?: OrderedPlanCandidate;
   tasks: AgentTask[]; recalledMemories: AgentMemory[]; events: { at: string; phase: string; message: string }[];
 }
@@ -33,7 +35,8 @@ export interface AgentArtifact { id: string; kind: string; title: string; data: 
 export interface AgentSession {
   id: string; title: string; revision: number; archived: boolean; context: AgentContext; createdAt: string; updatedAt: string;
   messages: AgentMessage[]; documents: PlanningDocument[]; turns: AgentTurn[]; artifacts: AgentArtifact[];
-  draft?: OrderedPlanCandidate; baseline?: Flow; applied?: FlowRevision;
+  drafts?: OrderedPlanCandidate[];
+  draft?: OrderedPlanCandidate; baseline?: Flow; applied?: FlowRevision; appliedCases?: Record<string, FlowRevision>;
 }
 export interface AgentSummary { id: string; title: string; updatedAt: string; state: string; archived: boolean; context: AgentContext }
 export const agentWorkspace = {
@@ -43,7 +46,7 @@ export const agentWorkspace = {
   get: (id: string) => http.get<AgentSession>(`/sessions/${id}`).then(r => r.data),
   send: (id: string, body: { requestId: string; revision: number; content: string; context: AgentContext; documents: PlanningDocument[]; builtinTask?: BuiltinTask | null }) => http.post<AgentSession>(`/sessions/${id}/messages`, body).then(r => r.data),
   command: (id: string, action: string, body: { revision: number; taskId?: string; title?: string; archived?: boolean }) => http.post<AgentSession>(`/sessions/${id}/commands/${action}`, body).then(r => r.data),
-  apply: (id: string, revision: number) => http.post<AgentSession>(`/sessions/${id}/apply`, { revision }).then(r => r.data),
+  apply: (id: string, revision: number, flowId?: string) => http.post<AgentSession>(`/sessions/${id}/apply`, { revision, taskId: flowId }).then(r => r.data),
   memories: (id: string, all = false) => http.get<AgentMemory[]>(`/sessions/${id}/memories`, { params: { all } }).then(r => r.data),
   remember: (id: string, body: { content: string; sourceMessageId: string; replaces?: string }) => http.post<AgentMemory>(`/sessions/${id}/memories`, body).then(r => r.data),
   retire: (id: string, memoryId: string) => http.post(`/sessions/${id}/memories/${memoryId}/retire`),

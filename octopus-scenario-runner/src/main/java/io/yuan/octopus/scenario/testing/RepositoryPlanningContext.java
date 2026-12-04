@@ -18,6 +18,15 @@ public class RepositoryPlanningContext {
     public RepositoryPlanningContext(RepositoryCatalogClient catalog,RepositoryAnalysisService analysis) {
         this.catalog=catalog;this.analysis=analysis;
     }
+    /** An explicit module name in the goal narrows targets; source exploration remains repository-wide. */
+    static Scope focus(RepositoryCatalogClient catalog,Scope selected,String goal) {
+        if(selected==null || selected.modulePaths()!=null && !selected.modulePaths().isEmpty() || goal==null)return selected;
+        var root=catalog.scope(selected.repositoryKey());
+        if(root==null)return selected;
+        var paths=root.modules().stream().map(RepositoryCatalogClient.Module::modulePath).filter(p->p!=null && !p.isBlank() && !p.equals("."))
+                .distinct().filter(p->Pattern.compile("(?<![A-Za-z0-9_/-])"+Pattern.quote(p)+"(?![A-Za-z0-9_/-])").matcher(goal).find()).sorted().toList();
+        return paths.isEmpty()?selected:new Scope(selected.repositoryKey(),paths,selected.branch(),selected.commitId());
+    }
     public Resolved resolve(Scope selected,String search,Set<String> previousRefs) {
         require(selected!=null && selected.repositoryKey()!=null && !selected.repositoryKey().isBlank()
                 && selected.repositoryKey().length()<=1000 && selected.branch()!=null && !selected.branch().isBlank()

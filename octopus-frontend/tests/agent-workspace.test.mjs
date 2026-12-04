@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contextReady, flowChanges, taskLink, currentArtifacts, currentTestDesign } from '../src/pages/AgentWorkspace/workspaceModel.ts';
+import { contextReady, flowChanges, taskLink, currentArtifacts, currentTestDesign, workspacePhases } from '../src/pages/AgentWorkspace/workspaceModel.ts';
 
 test('current outputs belong to this turn, independent of artifact order or older drafts', () => {
   const oldFlow = { id:'old-flow', kind:'FLOW', data:{} };
@@ -41,4 +41,12 @@ test('run evidence links keep the stable child run identity', () => {
 
 test('code review task links to its durable review report',()=>{
   assert.equal(taskLink({plan:{action:'REVIEW_CODE'},childId:'rev_123'}),'/review?session=rev_123');
+});
+
+
+test('workbench shows observation only for tasks that evaluate actual runs', () => {
+  const turn = actions => ({ tasks: actions.map(action => ({ plan: { action } })) });
+  assert.deepEqual(workspacePhases(turn(['GENERATE_API_DOCS','DESIGN_CASES','CHECK_FLOW'])), ['PLANNING','EXECUTING','VALIDATING','COMPLETED']);
+  assert.deepEqual(workspacePhases(turn(['RUN_SCENARIO','OBSERVE_RUN','DIAGNOSE_RUN'])), ['PLANNING','EXECUTING','OBSERVING','REVIEWING','COMPLETED']);
+  assert.deepEqual(workspacePhases(turn(['REVIEW_CODE'])), ['PLANNING','REVIEWING','COMPLETED']);
 });

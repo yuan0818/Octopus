@@ -89,6 +89,35 @@ class QueryServiceTest {
     }
 
     @Test
+    void analysisReportUsesSameProjectAndHeadBranchForGraphAndMetadata() {
+        var selected = AnalyzedProjectEntity.builder().id(8L).projectName("code-intelligence").branch("main").build();
+        var other = AnalyzedProjectEntity.builder().id(9L).projectName("another-service").branch("main").build();
+        var own = ClassInfo.builder().id(1L).projectId(8L).branch("main").isHead(true).qualifiedName("app.Controller").build();
+        var foreign = ClassInfo.builder().id(2L).projectId(9L).branch("main").isHead(true).qualifiedName("foreign.Controller").build();
+        var otherBranch = ClassInfo.builder().id(3L).projectId(8L).branch("dev").isHead(true).qualifiedName("dev.Controller").build();
+        when(javaProjectRepository.findAll()).thenReturn(List.of(selected,other));
+        when(classInfoRepository.findByProjectIdAndBranchAndIsHeadTrue(8L,"main")).thenReturn(List.of(own));
+        when(classInfoRepository.findByIsHeadTrue()).thenReturn(List.of(own,foreign,otherBranch));
+        when(neo4jDriver.session()).thenReturn(session);
+        when(session.run(anyString(),anyMap())).thenAnswer(call -> {
+            String query = call.getArgument(0);
+            Map<String,Object> params = call.getArgument(1);
+            assertEquals(List.of(Map.of("id",8L,"branch","main")),params.get("scopes"));
+            org.junit.jupiter.api.Assertions.assertTrue(query.contains("$scopes"));
+            return result;
+        });
+        var count = org.mockito.Mockito.mock(Record.class);
+        when(result.single()).thenReturn(count); when(count.get("c")).thenReturn(Values.value(1L));
+        when(result.list()).thenReturn(List.of());
+        when(result.list(any(java.util.function.Function.class))).thenReturn(List.of("app.Controller"));
+        var report = queryService.getAnalysisReport("code-intelligence");
+        assertEquals(1,report.metadataStats().size());
+        assertEquals(1,report.crossValidation().mysqlClassCount());
+        assertEquals(List.of(),report.crossValidation().classesOnlyInMysql());
+        org.mockito.Mockito.verify(classInfoRepository,org.mockito.Mockito.never()).findByProjectIdAndBranch(8L,"main");
+    }
+
+    @Test
     void shouldListEntryPointsWithHttpFirstOrdering() {
         ClassInfo controllerClass = ClassInfo.builder()
                 .id(1L)

@@ -26,6 +26,11 @@ public class ModelAdminController {
         this.secretCipher = secretCipher;
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public org.springframework.http.ResponseEntity<Result<Void>> invalid(IllegalArgumentException error) {
+        return org.springframework.http.ResponseEntity.badRequest().body(Result.error(400,error.getMessage()));
+    }
+
     @GetMapping
     public Result<Set<String>> listModels() {
         return Result.success(modelRegistry.getAvailableModels());

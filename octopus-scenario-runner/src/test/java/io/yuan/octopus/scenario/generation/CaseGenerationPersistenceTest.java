@@ -73,7 +73,7 @@ class CaseGenerationPersistenceTest {
             try {
                 taskId=service.createDraft(request,flow,"workspace").id();var first=service.get(taskId);
                 assertTrue(Set.of("READY","NEEDS_INPUT").contains(first.state()),first.state()+": "+first.error());assertFalse(first.candidates().isEmpty());
-                assertTrue(first.candidates().stream().anyMatch(c->"READY_FOR_REVIEW".equals(c.status())));
+                assertTrue(first.candidates().stream().noneMatch(c->"READY_FOR_REVIEW".equals(c.status())),"未确认且来源未知的预期不能自动成为可审阅完成候选");
                 assertEquals(taskId,service.createDraft(request,flow,"workspace").id());
                 assertEquals(TestingJson.canonical(flow),TestingJson.canonical(service.sourceFlow(taskId)));
                 assertTrue(gateway.submissions.isEmpty());assertEquals(0,gateway.environmentCalls);

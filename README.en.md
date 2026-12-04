@@ -1,550 +1,306 @@
-# Octopus — Multi-Language Code Impact Analysis Platform
+# Octopus — Code Intelligence & Business API Testing
 
-> **Post-commit quality decisions: extract call chains from commits/tags, locate change impact scope, determine test boundaries, and provide traceable source-level evidence for requirement-aware LLM review and version-evolution tracking.**
->
-> **Core design: A Language Adapter architecture decouples language analysis from the core engine. Each language needs only one Adapter to plug into the full analysis pipeline.**
+[简体中文](README.md) | [Agent architecture](AGENT_ARCHITECTURE.md) | [Business testing](octopus-scenario-runner/BUSINESS_TESTING.md)
 
----
+Octopus connects source code, API contracts, call chains, test cases, and execution evidence at a fixed code version. Delegate API documentation, test generation, code review, and change regression through the Agent workspace, then inspect, edit, and execute in the professional console with traceable evidence.
 
-## 0. Quick Reference
+## From a goal to inspectable results
 
-**Core pipeline in five minutes** (analysis + query; prerequisites in §5; `OCTOPUS_ENCRYPTION_KEY` must be 16/24/32 bytes):
+| Your goal | Capabilities | Outputs |
+| --- | --- | --- |
+| Understand a repository and its APIs | Java/Kotlin and Go analysis, source exploration across modules, repository background analysis | Versioned call graphs, source evidence, background reports awaiting adoption |
+| Generate API documentation | Extract parameters, validation constraints, response structures, status codes, and applicability conditions | Viewable/downloadable OpenAPI documents and explicit extraction gaps |
+| Create or improve tests | Plan steps from requirements, source, and contracts; fill inputs and expectations; generate normal, negative, and boundary candidates | Reviewable drafts, coverage notes, static validation |
+| Manage and run tests | Case library, flow editor, environments and variables, fixed scenario versions, JMeter execution | Actual requests/responses, expected and observed checkpoint values, run reports |
+| Assess code changes | Caller/callee queries, cross-version chain comparisons, code review, impact analysis, batch regression | Change/test highlights, review findings, impact evidence, regression results |
+| Diagnose failures | Analyze redacted evidence from actual runs | Cause hypotheses, evidence references, and suggested verification |
+
+**Drafts, static validation, and actual execution are separate stages.** Generated designs require review; execution requires a confirmed scenario and environment. The executor determines PASS / FAIL / INCONCLUSIVE; AI diagnosis does not overwrite that verdict.
+
+## Interface and workflow
+
+Screenshots were captured from the local application on December 4, 2026, using Octopus self-validation data. Passes, failures, and extraction gaps apply only to the records shown. The current screenshots use the Chinese interface.
+
+### 1. Agent workspace
+
+The root route `/` opens `/agent`. Select a repository, branch, commit, modules, environment, and model; describe a goal or select an `@` task, optionally attaching requirement documents. Sessions retain history, progress, artifacts, and confirmed memories. Console pages can hand their object context back to the Agent.
+
+![Agent workspace: session history, task entry points, and attachments](images/agent-workspace.png)
+
+Available built-in tasks:
+
+| Task | Purpose |
+| --- | --- |
+| Generate API docs (`@生成API文档`) | Produce documentation and source evidence for a fixed version |
+| Generate cases (`@生成用例`) | Create, evolve, fill, or extend coverage; inspect API documentation first, then generate and validate |
+| Run tests (`@运行测试`) | Execute a confirmed scenario after scope confirmation and observe the results |
+| Diagnose a run (`@诊断运行`) | Analyze execution evidence and failure causes |
+| Analyze repository (`@分析仓库`) | Produce background reports with sources and unresolved questions |
+| Query background (`@查询背景`) | Query adopted knowledge for the selected version |
+| Change regression (`@变更回归`) | Analyze impact, confirm execution, and summarize batch regression |
+| Code review (`@代码审查`) | Review the selected version and entry point, retaining findings and coverage gaps |
+
+The workspace advances through bounded, sequential tasks with persisted checkpoints and child-task identifiers. Results remain accessible after closing the page. Case generation does not automatically call the system under test; execution authorization and draft adoption are separate actions.
+
+### 2. API documentation and source evidence
+
+Documentation groups parameters by Header, Path, Query, Cookie, and Body, preserving requiredness, types, constraints, defaults, response fields, and status origins. Documentation and case generation share immutable contract snapshots. Cross-module exploration adds rules with applicability conditions; unresolved fields, dynamic behavior, and investigation gaps remain explicit.
+
+![API documentation: request parameters, response contracts, and extraction gaps](images/api-documentation.png)
+
+Source exploration supports directory browsing, text/regex search, line-based reads, symbol lookup, and direct reference queries within the selected repository and code version. Repository background reports become queryable knowledge after adoption.
+
+### 3. Case library and execution versions
+
+At `/business-testing/cases`, filter by project, API, category, and status, then inspect steps, expectations, flow versions, and recent runs. Adopted Agent drafts enter the library. Updates preserve manual inputs, assertions, and existing test points while checking for conflicts.
+
+Confirmed flows produce fixed scenario versions, compiled into Test IR / JMX and executed by Apache JMeter. Capabilities include YAML DSL, data-driven execution, authorized polling, optional cleanup steps, database/Redis/Kafka checks, and custom function extensions.
+
+![Case library: scope, assertions, confirmed versions, and recent runs](images/case-library.png)
+
+### 4. Run reports and diagnosis
+
+Full reports show actual requests and responses, expected and observed checkpoint values, execution status, and failure reasons, with a download option. Evidence is redacted before budget-based truncation. Missing evidence from older runs requires a rerun. Diagnosis preserves the executor's verdict and separates established evidence from hypotheses.
+
+![Business test report: verdict, request index, and actual request/response evidence](images/run-report.png)
+
+Verifying an asynchronous API requires status polling and terminal-state assertions in the test. A successful submission response alone does not establish successful completion of the background task.
+
+### Professional console routes
+
+| Route | Purpose |
+| --- | --- |
+| `/console` | Platform overview and professional tools |
+| `/repos`, `/analysis` | Repository configuration, Git synchronization, analysis tasks and step status |
+| `/query/callgraph`, `/query/class`, `/query/endpoints` | Call chains, class details, entry points |
+| `/change-summary` | Changes and test highlights for an entry point across two versions |
+| `/review` | Review results, source evidence, and finding acceptance/rejection; initiate reviews through the Agent |
+| `/background/query`, `/background/tasks` | Adopted background, analysis history, and report review |
+| `/business-testing/cases` | Case library, pending suggestions, execution versions; DSL under additional tools |
+| `/business-testing/results` | Individual runs and batch regression; full reports at `/business-testing/results/:runId` |
+| `/business-testing/apis` | API catalog and external OpenAPI import |
+| `/business-testing/environments` | Service URLs, variable groups, environment variables, and connection credentials |
+| `/business-testing/tools` | Extension functions, tools, and polling authorization |
+| `/admin` | Model configuration and integrations such as Jira; built-in tasks are maintained in code and Skill resources |
+
+Legacy `/review/history`, `/background/analysis`, and business-testing subroutes retain compatibility redirects. `/scenarios` is an early prototype entry point.
+
+## Local setup
+
+### Prerequisites
+
+- JDK 21; use the repository's Gradle Wrapper.
+- Docker or Podman with Compose for MySQL 8, Neo4j 5, and RabbitMQ.
+- Node.js 22.x (22.13+) or 24+, npm, and Git; the version must satisfy development, test, and lint tools.
+- IntelliJ IDEA 2025.3 for the JVM PSI analyzer; the local launcher targets macOS.
+- Go 1.26+ for the Go analyzer; see [go.mod](go-project-analyzer/go.mod).
+- Apache JMeter 5.6.3 to execute tests; compilation and JMX download do not require it.
+
+### First start of the complete workspace
+
+Run from the repository root. These database credentials and encryption key are local-development examples:
 
 ```bash
-docker compose -f docker-compose.infra.yml up -d    # MySQL + Neo4j + RabbitMQ
-./run-jvm-analyzer-local.sh                         # JVM analyzer :8377 (needs a local IntelliJ IDEA 2025.3; slow first start)
-./run-go-analyzer-local.sh                          # Go analyzer :8378 (seconds)
-GIT_PASSWORD=dummy OCTOPUS_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef \
-  ./gradlew :code-intelligence:bootRun              # backend :8080
-cd octopus-frontend && npm install && npm run dev   # frontend :3000
-```
+export OCTOPUS_REPO_ROOT="$PWD/data/repos"
+export OCTOPUS_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef
+export BUSINESS_REVIEWER=local-dev
+# Point to an installed JMeter distribution; this is dev-start.sh's default
+export JMETER_HOME="$PWD/data/tools/apache-jmeter-5.6.3"
 
-This starts only code-intelligence. Code Review, change summary and Business API Testing also need review-agent (8083), source reconstruct (8082) and scenario-runner (8086); the one-command start below is the easiest way to get them.
+docker compose -f docker-compose.infra.yml up -d --wait
 
-**Or start everything with one command (local dev)**: `./dev-start.sh` brings up the infrastructure, every backend service (8080–8086) and the frontend; `--no-build` skips the build, `--no-infra` skips the containers, and logs go to `logs/`. If `OCTOPUS_ENCRYPTION_KEY` is unset it generates a local dev key (not for production). `./dev-stop.sh` stops everything (add `--infra` to stop the containers too).
-
-**Before using Business API Testing the first time**: scenario-runner does not create its tables (`ddl-auto: none`), so run the schema script against MySQL once. Executing tests also needs Apache JMeter 5.6.3 (`JMETER_HOME`; `dev-start.sh` defaults it to `data/tools/apache-jmeter-5.6.3`).
-
-```bash
-# Run once on a fresh database (octopus-mysql is the container from docker-compose.infra.yml); existing databases apply the incremental scripts in db/migrations/ per BUSINESS_TESTING.md
+# Fresh databases only: scenario-runner uses ddl-auto: none
+# For existing databases, follow "Upgrading an existing database" below
 docker exec -i octopus-mysql mysql -uroot -proot octopus \
   < octopus-scenario-runner/src/main/resources/db/business-testing.sql
+
+./dev-start.sh --no-infra
 ```
 
-**First analysis** — open <http://localhost:3000> and submit a local directory on the Analysis page, or:
+Open the [Agent workspace](http://localhost:3000/agent). Register a working model in [Agent configuration](http://localhost:3000/admin), including its base URL, API key, and API format. Configure the target service URLs under environments and variables. Tasks tied to a code version also require completed repository analysis.
+
+`dev-start.sh` builds and starts **seven backend services on 8080–8086 and the frontend on 3000**. It builds the JMeter extension and installs it when `JMETER_HOME` points to a valid installation. It **does not start JVM/Go analyzers, run database migrations, or install JMeter**. If no encryption key is supplied, it uses `logs/.dev-encryption-key`. Keep either key stable: changing it prevents decryption of saved credentials, sessions, and checkpoints.
+
+```bash
+./dev-start.sh             # Also start infrastructure and build services
+./dev-start.sh --no-build  # Reuse existing build artifacts
+./dev-stop.sh              # Stop services managed by the script
+./dev-stop.sh --infra      # Also stop infrastructure containers
+```
+
+Logs are in `logs/`, PIDs in `logs/pids/`. Occupied ports cause the corresponding services to be skipped. Stop and restart affected services after code changes; a completed launcher invocation alone does not establish that the new version is running.
+
+### Start language analyzers
+
+Run the relevant analyzer in a separate terminal. Both scripts are long-running processes:
+
+```bash
+# JVM / Java / Kotlin, default port 8377
+./run-jvm-analyzer-local.sh
+# Override the IDEA installation path if needed:
+# IDEA_HOME="/Applications/IntelliJ IDEA.app" ./run-jvm-analyzer-local.sh
+```
+
+```bash
+# Go, default port 8378
+./run-go-analyzer-local.sh
+# Custom router package allowlist: OCTOPUS_GO_ROUTER_PKGS=pkg1,pkg2
+```
+
+JVM analysis falls back to JavaParser when PSI is unavailable. An unavailable Go analyzer produces a degraded result; there is currently no alternative Go parser. Degraded results do not represent complete semantic analysis.
+
+### Submit your first code analysis
+
+Submit a local directory from `/analysis`, or call:
 
 ```bash
 curl -X POST http://localhost:8080/api/analysis/local \
   -H 'Content-Type: application/json' \
-  -d '{"projectPath": "/path/to/your/repo"}'
+  -d '{"projectPath":"/absolute/path/to/repository"}'
 ```
 
-**Page cheat sheet**:
+After receiving the task details, inspect its final status and step results on the analysis page, then select the repository and version in the Agent context. Local Git analysis uses a source snapshot of the locked commit. Non-Git directories support basic analysis but cannot supply fixed-commit contract facts. For container deployments, the path must be mounted and visible to the analysis services.
 
-| Page | Use |
-|------|-----|
-| `/change-summary` | entry + two versions (any branch/commit/tag combo) → change highlights + test points |
-| `/review` | Jira ticket / document / manual requirements → structured review → follow-up chat; `/review/history` for past reviews |
-| `/query/callgraph` | entry browsing (API first), call chains / up-downstream / impact paths |
-| `/query/class`, `/query/endpoints` | class detail, entry list |
-| `/admin` | models (API format + encrypted keys), prompts, skills, requirement sources (Jira) |
-| `/analysis` | task status / steps / retry; multi-branch versions stay queryable |
-| `/repos` | repository configuration and Git sync |
-| `/business-testing` | API assets, project context, business-flow canvas (AI whole-chain completion) → compile JMX and run; sub-pages `/dsl` DSL workbench, `/extensions` JMeter extensions & functions, `/regressions` batch regression, `/repository-analysis` repository background analysis |
-| `/background` | query repository background by project/module/commit (`/background/query`); schedule LLM repository analysis (`/background/analysis`) and browse task history (`/background/tasks`) |
-| `/scenarios` (legacy) | early scenario-editor prototype, kept for compatibility; use Business API Testing for new work |
+### Upgrading an existing database
 
-**Before reviewing**: register at least one LLM model on the Admin page (Base URL / account / API key / API format — OpenAI-compatible or Claude).
+The full [business-testing.sql](octopus-scenario-runner/src/main/resources/db/business-testing.sql) initializes new databases; it does not replace upgrades to existing tables. Based on your deployed version and schema, apply outstanding scripts from [db/migrations](octopus-scenario-runner/src/main/resources/db/migrations) in date order. Some contain `ALTER TABLE`; do not rerun every migration unconditionally.
 
-**Ports**: 3000 frontend · 8080 backend · 8081 git service · 8082 source reconstruct (git slicing) · 8083 review-agent · 8084 repo config (code-base) · 8085 analysis scheduler · 8086 business testing (scenario-runner) · 8377 JVM analyzer · 8378 Go analyzer · 3306/7687/5672 MySQL/Neo4j/RabbitMQ
+Recent table additions include:
 
----
+| Migration | Contents |
+| --- | --- |
+| `20261026_case_generation_agents.sql` | Case-generation tasks, probes, and environment authorization |
+| `20261130_agent_workspace.sql` | Agent sessions and memories |
+| `20261201_environment_variable_groups.sql` | Environment variable groups |
 
-## 1. The Problem
+Test execution also requires the matching `octopus-jmeter-ext` distribution. A normal `dev-start.sh` installs it. For manual builds or `--no-build`, follow the [JMeter extension instructions](octopus-jmeter-ext/README.md).
 
-Agent tools like Claude Code, Cursor, and Codex — plus tree-sitter based solutions (GitHub Code Navigation, ast-grep, editor symbol indexes) — already excel at extracting call relations and retrieving context **during coding**. Their shared boundary is **syntactic**: CST traversal and name matching — no type binding (overloads/interface dispatch are indistinguishable), no framework semantics, no versioned impact scope. Octopus does not re-solve that problem; it closes the loop they don't cover — engineering quality **after code is committed**:
+### Individual services and Docker
 
-| Problem | Risk | How Octopus Solves It |
-|---------|------|-----------------------|
-| **Only file diffs are visible** | Unknown which endpoints, services, or downstream dependents are affected | Enumerate upstream callers, downstream callees, and full affected paths by method/function nodes |
-| **Syntactic indexing is imprecise** | tree-sitter/ctags match by name — overloads, interface dispatch, and polymorphic calls are indistinguishable | Type-accurate resolution via go/types and IntelliJ PSI; interface dispatch fanned out by the type system |
-| **Test scope relies on intuition** | Small changes may miss critical paths; large changes over-test | **Precision testing**: scope regression by call-chain impact paths (affected entry points = regression case set) with explainable evidence |
-| **Framework-implicit relations are invisible** | DI, AOP, event routing, async scheduling break the call chain | Adapters register semantic extractors for each language's mainstream frameworks |
-| **LLM Review lacks business context** | Reviewing isolated diffs misses requirement semantics | Resolve requirements to call paths, restore per-step source code for focused LLM review |
-| **Version evolution is hard to trace** | Chain changes across tags/commits/branches require manual comparison | Graph snapshots per branch/commit; git-backed chain-member + source diff, with LLM-generated change & test highlights |
+Start an individual backend with `./gradlew :<module>:bootRun`, supplying that module's required environment variables. For example:
 
-**In one sentence: Turn code changes into queryable, explainable, auditable impact scope and source evidence — enabling precision testing (change-impact-based regression scoping).**
-
----
-
-## 2. Architecture
-
-### Overview
-
-```
-┌──────────────────────────────────────────────────────────────────┐
-│  octopus-frontend (React 19, Port 3000)                         │
-│  Dashboard · Analysis · Change Summary · Review(+Follow-up)    │
-│  Review History · Code Query(callgraph/class/entry) · Repos    │
-│  Background · Business API Testing(flow/DSL/ext/regr) · Admin  │
-└──────────────────────────┬───────────────────────────────────────┘
-                           │ HTTP
-                           ▼
-┌──────────────────────────────────────────────────────────────────┐
-│  code-intelligence (Spring Boot, Port 8080)                     │
-│                                                                │
-│  ┌─────────────────┐  ┌────────────────┐  ┌───────────────┐   │
-│  │ Analysis         │  │ CallGraph      │  │ Query / Diff  │   │
-│  │ Orchestration    │──│ Build Service  │──│ / Source      │   │
-│  │ Service          │  │                │  │ Services      │   │
-│  └────────┬─────────┘  └────────┬───────┘  └───────────────┘   │
-│           │                     │                               │
-│           ▼                     ▼                               │
-│  ┌─────────────────────────────────────────────────────┐       │
-│  │  AnalysisDispatcher — routes by build files           │       │
-│  │  ┌──────────────────┐  ┌──────────────────┐          │       │
-│  │  │ JVM Adapter      │  │ Go Adapter       │  ...     │       │
-│  │  │ (deep PSI +      │  │ (precise         │          │       │
-│  │  │  JavaParser fbk) │  │  go/types)       │          │       │
-│  │  └────┬─────────────┘  └────┬─────────────┘          │       │
-│  └───────┼─────────────────────┼─────────────────────────┘       │
-│          │            │            │                            │
-│          ▼            ▼            ▼                            │
-│  ┌────────────────────────────────────────────────────┐        │
-│  │  GitService · GraphStore (Neo4j) · MetadataStore  │        │
-│  │  (MySQL) · ReconstructService                     │        │
-│  └────────────────────────────────────────────────────┘        │
-└──────────────────────────┬──────────────────────────────────────┘
-          │                 │                 │
-          ▼                 ▼                 ▼
-┌──────────────┐  ┌──────────────┐  ┌──────────────────┐
-│ octopus-git   │  │   Neo4j      │  │   MySQL          │
-│ (Port 8081)  │  │  Graph DB    │  │  Relational DB   │
-└──────────────┘  └──────────────┘  └──────────────────┘
-
-┌──────────────────────────────────────────────────────────────────┐
-│  octopus-review-agent (AI Code Review, Port 8083)                │
-│  Skill engine + structured review + follow-up chat + change      │
-│  summary + Jira requirement source (SPI) + model management      │
-│  (API format / AES-GCM encrypted API keys)                       │
-└──────────────────────────────────────────────────────────────────┘
-
-┌──────────────────────────────────────────────────────────────────┐
-│  octopus-scenario-runner (Business API Testing, Port 8086)       │
-│  flow → Test IR → JMX → JMeter 5.6.3 CLI + octopus-jmeter-ext    │
-│  YAML DSL · case generation · repo background · batch regression │
-└──────────────────────────────────────────────────────────────────┘
+```bash
+GIT_PASSWORD=dummy \
+OCTOPUS_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef \
+  ./gradlew :code-intelligence:bootRun
 ```
 
-![Call Graph Visualization](images/image3.png)
+Frontend development:
 
-### Modules
+```bash
+cd octopus-frontend
+npm ci
+npm run dev
+```
+
+The default [docker-compose.yml](docker-compose.yml) starts only the Git service and nginx frontend, using backends on the host. Its Dockerfiles copy existing build artifacts, so build them first:
+
+```bash
+./gradlew :octopus-git:bootJar
+(cd octopus-frontend && npm ci && npm run build)
+docker compose up -d --build git frontend
+```
+
+The optional [docker-compose.jvm-analyzer.yml](docker-compose.jvm-analyzer.yml) also containerizes the JVM analyzer and code-intelligence. It is still a partial deployment: other backends and infrastructure must run separately. Prebuild `:code-intelligence:bootJar` and `:jvm-project-analyzer:jar` and set `OCTOPUS_ENCRYPTION_KEY` for this mode. Avoid port conflicts with services started locally.
+
+## Architecture and modules
+
+```mermaid
+flowchart TB
+    UI["React frontend · Agent workspace / Console :3000"]
+    UI --> S["scenario-runner :8086<br/>Sessions · API docs · Cases · Execution orchestration"]
+    UI --> C["code-intelligence :8080<br/>Analysis · Versions · Contracts/source · Impact"]
+    UI --> R["review-agent :8083<br/>Model gateway · Review · Planning and diagnosis"]
+    S --> C
+    S --> R
+    S --> J["JMeter 5.6.3 + extensions<br/>Actual requests · Checkpoints · Run evidence"]
+    C --> A["Language adapters<br/>JVM PSI :8377 / JavaParser · Go :8378"]
+    C --> G["Git :8081 / Source reconstruction :8082"]
+    R --> C
+    R --> G
+    C --> D["MySQL · Neo4j"]
+    S --> D
+    Q["Analysis scheduler :8085 / RabbitMQ"] --> C
+    B["Repository configuration :8084"] --> G
+```
 
 | Module | Responsibility | Port |
-|--------|---------------|------|
-| **code-intelligence** | Core backend — orchestration, Adapter dispatch, query API, call graph construction | 8080 |
-| **jvm-project-analyzer** | JVM Adapter — IntelliJ PSI plugin (Java/Kotlin deep semantic analysis) | 8377 |
-| **go-project-analyzer** | Go Adapter — go/packages + go/types call graph analysis service | 8378 |
-| **octopus-git** | Git operations microservice | 8081 |
-| **octopus-code-reconstruct** | Call-chain source restoration (git blob line slicing + batch coordinate fetch) | 8082 |
-| **octopus-review-agent** | AI Code Review (Skill engine / follow-up chat / change summary / requirement source SPI) | 8083 |
-| **octopus-analysis-scheduler** | Scheduled/batch analysis dispatch (RabbitMQ) | 8085 |
-| **octopus-scenario-runner** | Business API testing: business flows and Test IR, JMX compilation run by JMeter, YAML DSL, case generation (Planner/Observer/Operator), repository background orchestration, batch regression ([BUSINESS_TESTING.md](octopus-scenario-runner/BUSINESS_TESTING.md), Chinese) | 8086 |
-| **octopus-jmeter-ext** | JMeter extension: read-only data checks (MySQL/PostgreSQL/Redis/Kafka) and request encryption/signing, executed inside the JMeter process ([README](octopus-jmeter-ext/README.md)) | — |
-| **octopus-jmeter-sdk** | SDK for JMeter function extensions: declare metadata with `@OctopusTool` and friends, upload the JAR, and it registers as a tool discoverable by people and LLMs ([README](octopus-jmeter-sdk/README.md)) | — |
-| **octopus-code-base** | Repository config and Git sync (shares the `repo_config` table with code-intelligence, adding only nullable columns); slated to merge into code-intelligence | 8084 |
-| **octopus-infra/\*** | Shared infrastructure (bom/common/mysql/neo4j/jgit/memory) | — |
-| **octopus-frontend** | React SPA | 3000 |
+| --- | --- | --- |
+| `code-intelligence` | Analysis orchestration, language dispatch, versioned graphs, contract/source queries, impact analysis | 8080 |
+| `jvm-project-analyzer` | IntelliJ PSI plugin for Java/Kotlin semantics and Spring relationships | 8377 |
+| `go-project-analyzer` | `go/packages` + `go/types`, calls, interface implementations, and routes | 8378 |
+| `octopus-git` | Git repository operations | 8081 |
+| `octopus-code-reconstruct` | Versioned Git tree/blob reads, source slicing, and search | 8082 |
+| `octopus-review-agent` | Model management/gateway, code review, change summaries, business planning, requirement integrations | 8083 |
+| `octopus-code-base` | Repository configuration and synchronization | 8084 |
+| `octopus-analysis-scheduler` | Scheduled/batch analysis dispatch | 8085 |
+| `octopus-scenario-runner` | Agent coordination, background orchestration, API docs, case library, Test IR/JMX, reports, regression | 8086 |
+| `octopus-jmeter-ext` / `octopus-jmeter-sdk` | JMeter execution extensions and custom function SDK | — |
+| `octopus-infra/*` | Shared models, configuration, MySQL, Neo4j, JGit, and memory support | — |
+| `octopus-frontend` | React SPA and development proxy | 3000 |
 
-### Adapter Dispatch Flow
+Infrastructure ports: MySQL `3306`, Neo4j Bolt `7687` / browser `7474`, RabbitMQ `5672` / management `15672`.
 
-```
-AnalysisOrchestrationService
-         │
-         ▼
-AnalysisDispatcher.detectAnalyzer(projectRoot)   (dirs w/o build files fall back to JVM)
-         │
-         ├── pom.xml / build.gradle ──→ JVM Adapter (PSI preferred, JavaParser fallback)
-         ├── go.mod                ──→ Go Adapter (go-project-analyzer service)
-         └── ...                   ──→ Unregistered → skip / basic text scan
-```
+### Analysis capabilities and boundaries
 
-Each adapter returns results in a standard format, merged by `CallGraphBuildService` and written to Neo4j.
+- **JVM dual engines:** JavaParser already uses Symbol Solver for types and calls in source and sibling modules. PSI adds Java/Kotlin semantics and framework relationships. JavaParser is not a text-only parser, but dependency JAR type solvers are not currently configured, so unresolved dependencies can still leave missing edges.
+- **Go type analysis:** Calls and interface implementations use the language's type system; route detection depends on a framework allowlist. Interface fan-out represents conservative static candidates, not actual runtime paths.
+- **Versions and evidence:** Graphs and contracts are versioned; committed source is read from Git. Cross-version comparisons and regression scope depend on analysis of the corresponding versions.
+- **Static scope:** Reflection, dynamic registration, remote calls, and unresolved framework relationships can leave coverage gaps. Affected entry points help scope regression without guaranteeing complete runtime impact coverage.
+- **Language extensions:** JVM and Go adapters are implemented; TypeScript/Python are not yet integrated. Implement [ProjectAnalyzer](code-intelligence/src/main/java/io/yuan/octopus/analyzer/ProjectAnalyzer.java) and register a Spring component; dispatch uses `supports()` and priority.
 
----
+## Key configuration
 
-## 3. The JVM Adapter — Why PSI + JavaParser
+| Variable | Default / purpose |
+| --- | --- |
+| `OCTOPUS_ENCRYPTION_KEY` | Required, 16/24/32 bytes; stable and consistent across relevant services for credentials, sessions, and checkpoints |
+| `OCTOPUS_REPO_ROOT` | `/data/repos`; services reading/writing repositories need consistent paths; use `$PWD/data/repos` locally |
+| `GIT_PASSWORD` | No default in the core configuration; the local launcher uses `dummy`; configure real credentials for remote Git |
+| `MYSQL_PASSWORD` / `NEO4J_PASSWORD` | Local infrastructure uses `root` / `octpus123`; supply values according to each module when starting it manually |
+| `BUSINESS_REVIEWER` | Flow reviewer identity for local deployments without login; required to confirm a flow |
+| `JMETER_HOME` | JMeter 5.6.3 installation; local launcher defaults to `data/tools/apache-jmeter-5.6.3` |
+| `QUERY_SERVICE_URL` / `REVIEW_AGENT_URL` | Scenario service URLs for code-intelligence / review-agent; defaults `http://localhost:8080` / `http://localhost:8083` |
+| `PSI_SERVICE_URL` / `GO_SERVICE_URL` | Defaults `http://localhost:8377` / `http://localhost:8378` |
+| `OCTOPUS_LOCAL_ALLOWED_ROOTS` | Comma-separated allowed roots for local analysis; empty by default |
+| `OCTOPUS_ANALYSIS_MAX_CONCURRENT` | Default `2`, concurrent analysis pipelines |
+| `OCTOPUS_REGRESSION_CALLBACK_TOKEN` | Shared by code-intelligence and scenario-runner for Gerrit regression callbacks |
+| `OCTOPUS_DDL_AUTO` | Defaults to `update` in code-intelligence; scenario-runner independently fixes it to `none` |
 
-The most mature Adapter implementation is the **JVM Adapter**, powered by a dual-engine design of IntelliJ PSI (deep) and JavaParser (lightweight).
+Frontend development proxies use `QUERY_API_TARGET`, `REVIEW_API_TARGET`, `SCENARIO_API_TARGET`, and `RECONSTRUCT_API_TARGET`. Container nginx uses `API_HOST`, `REVIEW_HOST`, `SCENARIO_HOST`, and `RECONSTRUCT_HOST`; see [Vite configuration](octopus-frontend/vite.config.ts) and [nginx.conf](nginx.conf).
 
-### IntelliJ PSI (Program Structure Interface)
+For Gerrit regression, CI can call `POST /api/change-review/{taskId}/regression` after deploying to the test environment. Completion callbacks validate the shared token and post a summary; see the business-testing documentation. The platform currently operates as a shared workspace without complete user login, tenant isolation, or object-level authorization.
 
-**PSI is IntelliJ IDEA's underlying parsing engine, serving as the JVM Adapter's "deep" analyzer.**
+## Development checks
 
-**Strengths:**
-
-| Capability | Description |
-|------------|-------------|
-| **Semantic-level parsing** | Full symbol resolution (types, method binding, overload resolution, generics) — not just AST |
-| **Framework awareness** | Recognizes `@Autowired`, `@EventListener`, `@Async`, `@Scheduled`, AOP aspects, etc. |
-| **Cross-file/module resolution** | `resolveMethod()` pinpoints the actual definition, correctly resolving interface polymorphism |
-| **Mixed languages** | Built-in Kotlin support for Java + Kotlin projects |
-
-**Weaknesses:**
-
-| Issue | Impact |
-|-------|--------|
-| Slow startup (30-120s), high memory (2-4 GB) | Unsuitable for batch, stateless parsing |
-| Complex deployment | Requires ~1.1 GB IDEA download; Xvfb for headless display in containers |
-| Per-project isolation | Each project opens and indexes independently; no state reuse |
-
-### JavaParser (Lightweight Fallback)
-
-Pure Java library, millisecond startup, no type system, no framework semantics. Automatic fallback when PSI is unavailable or deep semantics aren't needed.
-
-**Dual-engine collaboration:**
-1. **PSI first** — attempt PSI for deep analysis (call edges + Spring semantics)
-2. **Auto fallback** — seamless degradation to JavaParser when PSI is unavailable
-3. **JavaParser supplement** — even when PSI succeeds, JavaParser provides source text and precise location info
-4. **Merge & persist** — both results are merged by `CallGraphBuildService` and written to Neo4j + MySQL
-
----
-
-## 4. Workflow
-
-### 4.1 Trigger Analysis
-
-Trigger a task against a repo's branch, tag, or commit. The system dispatches by build file (`pom.xml`/`build.gradle` → JVM, `go.mod` → Go) and persists method nodes, call edges, source coordinates, and version info.
-
-**One repo = one project; branches/commits are version dimensions**: after multi-branch analysis, data coexists under the `branch` column; the frontend branch/commit selectors are metadata-driven (`analyzed-branches` / `analyzed-commits`), and historical versions stay queryable.
-
-### 4.2 Query Impact Scope
-
-![API Endpoint Scan](images/image1.png)
-
-Query the call chain around a changed method:
-- **upstream** — which endpoints, services, or tasks call this method
-- **downstream** — which downstream dependencies this method affects
-- **affected paths** — the full path assembled from upstream to downstream
-
-Used to determine which test entry points need regression: API endpoints, message listeners, scheduled tasks, service root methods, etc. — the core of **precision testing**: changed X ⇒ regress only the entries that reach X; pair with the change summary's test points to produce a regression case list directly.
-
-### 4.3 Source Restoration + LLM Review
-
-![Code Review Interface](images/image2.png)
-
-When a path is associated with a requirement, the source of each method along that path is restored by slicing git blobs by line number — narrowing the review context from "the entire repo" to "requirement-related call chain + original source + version diff". The LLM can then judge:
-
-- Is the requirement implemented at the correct layer?
-- Are validation, authorization, transactions, and exception handling consistent along the chain?
-- Does the change break old behavior or miss downstream side effects?
-
-**Requirement sources**: manual structured input / document upload with auto-parsing / **Jira ticket fetch** (`RequirementSourceAdapter` SPI, Jira built in — paste a ticket key to pull the main issue + subtasks as requirement items; other trackers plug in by implementing the interface).
-
-**Follow-up chat (hybrid review)**: after the structured first pass, an input box allows follow-up questions grounded in the same chain context (e.g. "explain the second risk in detail"); issue cards have a one-click "ask about this" entry; Q&A persists per thread.
-
-### 4.4 Change Summary (Cross-Version Diff)
-
-A dedicated **Change Summary** page: one entry point + two versions (any branch/commit/tag combination, cross-branch supported). Under the hood, `entry-chain-diff` diffs the chain member sets of both versions, and **common members' source texts are re-sliced from git blobs via method_info coordinates** (git is the single source of truth for code content; `gitBacked` flags provenance). An LLM then produces structured **change highlights + test points** — deriving test scenarios and regression points from the diff.
-
-### 4.5 Business API Testing
-
-Extends impact analysis into executable regression: import API contracts (OpenAPI 3 / analyzed entry points), lay out a strictly linear business flow (Given-When-Then) on a canvas, confirm the version and business expectations, then compile a fixed Test IR and JMX that an external JMeter 5.6.3 executes, reporting PASS / FAIL / INCONCLUSIVE per node. Design and implemented scope: [BUSINESS_TESTING.md](octopus-scenario-runner/BUSINESS_TESTING.md) (Chinese).
-
-- **Project context + LLM whole-chain completion**: project/module background, test environments and encrypted connection credentials; after a human lays out the path, the LLM completes the chain node by node in dependency order, with pause, retry, and a single review-and-apply of step memories. Checkpoints are persisted encrypted, so tasks resume after a page refresh or service restart. See [Project context & LLM flow](octopus-scenario-runner/BUSINESS_CONTEXT.md) (Chinese).
-- **YAML DSL**: declarative `call / with / as / expect / wait / poll`, translated deterministically by rules into a linear business flow; anything missing is listed as pending rather than guessed. No branches or loops; polling only for APIs the user explicitly authorizes ([requirements](octopus-scenario-runner/DSL_REQUIREMENTS.md), [implementation plan](octopus-scenario-runner/DSL_IMPLEMENTATION_PLAN.md), Chinese).
-- **Data checks & extensions**: `octopus-jmeter-ext` runs read-only database / Redis / Kafka checks and request encryption/signing inside JMeter; custom functions are written with `octopus-jmeter-sdk`, uploaded as a JAR, and registered as tools the LLM can discover and call.
-- **Repository background analysis**: the Background page has an LLM read a repository at a given commit in stages (plan → per-item evidence → synthesis), producing queryable, resumable module background used by step completion ([details](octopus-scenario-runner/REPOSITORY_ORCHESTRATION.md), Chinese).
-
-### 4.6 Gerrit Change Regression
-
-A Gerrit change-review task can feed batch business regression: after deploying to the test environment, CI calls `POST /api/change-review/{taskId}/regression`, which starts a batch regression on scenario-runner using the change's base / merge commits. When the batch finishes, scenario-runner calls back `POST /api/change-review/regression-callback` (verified with the shared `OCTOPUS_REGRESSION_CALLBACK_TOKEN`), and the result summary is posted as a comment on the Gerrit change. If patchsets have preview environments, enable `octopus.change-review.regression.auto-trigger` to start regression automatically when review completes.
-
----
-
-## 5. Deployment & Quick Start
-
-### Prerequisites
-
-- Java 21+
-- Docker or Podman (any compose-compatible runtime; examples use docker)
-- Node.js 20.19+ or 22.12+ (required by Vite 8)
-- Git
-- Go >= 1.26 (only for analyzing Go projects; see `go-project-analyzer/go.mod`)
-- IntelliJ IDEA 2025.3 (only to run the JVM analyzer locally; container mode downloads it at image build time)
-- Apache JMeter 5.6.3 (only to execute Business API tests; compiling / downloading JMX does not need it)
-
-### Start Infrastructure (MySQL + Neo4j + RabbitMQ)
+[CI](.github/workflows/ci.yml) runs backend tests/compilation, Go vet/test, and frontend lint/tests/build on main pushes and pull requests. Some backend tests require real MySQL, Neo4j, and RabbitMQ services.
 
 ```bash
-# One-shot (recommended, with healthchecks)
-docker compose -f docker-compose.infra.yml up -d
+# From the repository root, with infrastructure available
+GIT_PASSWORD=dummy \
+OCTOPUS_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef \
+  ./gradlew :code-intelligence:test :octopus-review-agent:test :octopus-scenario-runner:test
 
-# Or start individually (note: Neo4j password octpus123 matches the app default, historical spelling)
-docker run -d --name mysql-octopus \
-  -e MYSQL_ROOT_PASSWORD=root \
-  -e MYSQL_DATABASE=octopus \
-  -p 3306:3306 mysql:8.0
-
-docker run -d --name neo4j-octopus \
-  -e NEO4J_AUTH=neo4j/octpus123 \
-  -p 7474:7474 -p 7687:7687 neo4j:5
-
-docker run -d --name rabbitmq-octopus -p 5672:5672 -p 15672:15672 rabbitmq:3
+(cd octopus-frontend && npm ci && npm run lint && npm test && npm run build)
+(cd go-project-analyzer && go vet ./... && go test ./...)
 ```
 
-### Start Git Microservice & Frontend
+PSI has separate [golden fixtures](jvm-project-analyzer/golden/README.md). Its [scheduled workflow](.github/workflows/psi-golden.yml) runs only when the repository variable `IDEA_DOWNLOAD_URL` is configured.
 
-```bash
-docker compose up -d git frontend
-```
+## Documentation
 
-### Start PSI Analysis Service (JVM Adapter)
+Most detailed documents are currently in Chinese.
 
-```bash
-# macOS: launches your locally installed IntelliJ IDEA 2025.3 (no extra download)
-./run-jvm-analyzer-local.sh
+| Document | Contents |
+| --- | --- |
+| [Agent architecture and evolution](AGENT_ARCHITECTURE.md) | Workspace, task contracts, persistence, recovery, API docs, source exploration; includes historical implementation notes |
+| [Business API testing](octopus-scenario-runner/BUSINESS_TESTING.md) | IR, execution semantics, APIs, evidence, regression, and database migrations |
+| [Project context and step completion](octopus-scenario-runner/BUSINESS_CONTEXT.md) | Background, environments, credentials, step memory, and whole-chain completion |
+| [Repository background analysis](octopus-scenario-runner/REPOSITORY_ORCHESTRATION.md) | Plans, evidence, reports, and adoption |
+| [YAML DSL](octopus-scenario-runner/DSL_REQUIREMENTS.md) | Declarative test syntax and boundaries |
+| [JMeter extensions](octopus-jmeter-ext/README.md) / [Function SDK](octopus-jmeter-sdk/README.md) | Installation, data checks, request preparation, and custom tools |
+| [Contributing](CONTRIBUTING.md) | Development collaboration |
 
-# Looks for /Applications/IntelliJ IDEA 2.app, then any IntelliJ IDEA.app; set IDEA_HOME for other locations
-IDEA_HOME="/Applications/IntelliJ IDEA.app" ./run-jvm-analyzer-local.sh
-```
-
-PSI service listens on `localhost:8377`.
-
-### Start the Go Analysis Service (Go Adapter)
-
-```bash
-./run-go-analyzer-local.sh   # requires local go >= 1.26
-
-# Custom router framework whitelist (framework profile: gin/echo/chi/gorilla-mux built in)
-OCTOPUS_GO_ROUTER_PKGS="github.com/gofiber/fiber/v2,github.com/beego/beego/v2" ./run-go-analyzer-local.sh
-# or: go-analyzer serve --routers pkg1,pkg2
-```
-
-Go service listens on `localhost:8378` — millisecond startup, second-scale analysis (go/types type checking + interface fan-out + route registration detection with route-group prefix support). Without it, Go analysis tasks degrade entirely (DEGRADED; no fallback parser).
-
-### Start the App
-
-```bash
-# Terminal 1: backend
-./gradlew :code-intelligence:bootRun
-
-# Terminal 2: frontend dev mode
-cd octopus-frontend && npm run dev
-```
-
-Start the other backend services (ports in §0) the same way with `./gradlew :<module>:bootRun`, or bring them all up with `./dev-start.sh`. Create the Business API Testing tables before first use (see §0).
-
-### Trigger an Analysis
-
-```bash
-# Analyze a local directory (no Git repo needed)
-curl -X POST http://localhost:8080/api/analysis/local \
-  -H "Content-Type: application/json" \
-  -d '{"projectPath": "/path/to/your/project"}'
-
-# Analyze a Git repo tag
-curl -X POST "http://localhost:8080/api/analysis/1?tag=v1.0.0"
-```
-
-### Docker Deployment
-
-Hybrid mode (Git service + frontend in Docker; backend + PSI on host):
-
-```bash
-docker compose up -d
-```
-
-Full container mode (JVM analyzer + backend + frontend in containers; MySQL/Neo4j/RabbitMQ, review-agent, reconstruct and scenario-runner stay on the host by default and are reached via `host.docker.internal`):
-
-```bash
-export OCTOPUS_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef   # required; compose fails fast without it
-docker compose -f docker-compose.yml -f docker-compose.jvm-analyzer.yml up -d
-```
-
-Every dependency address can be overridden: the backend reads `MYSQL_HOST` / `NEO4J_URI` / `RABBITMQ_HOST` / `REVIEW_AGENT_URL` / `RECONSTRUCT_URL`; the frontend nginx reads `API_HOST` / `REVIEW_HOST` / `SCENARIO_HOST` / `RECONSTRUCT_HOST`.
-
-### Continuous Integration
-
-`.github/workflows/ci.yml` runs on pushes to main and on PRs: backend unit tests (with MySQL / Neo4j / RabbitMQ service containers), Go analyzer tests, and frontend type-check / lint / unit tests / build. jvm-project-analyzer needs a ~1.1 GB IDEA download and is excluded; `psi-golden.yml` runs nightly (or manually) to check PSI extraction against the sample projects in `jvm-project-analyzer/golden/`.
-
-### Key Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `MYSQL_PASSWORD` | `root` | MySQL password |
-| `NEO4J_PASSWORD` | `octpus123` | Neo4j password |
-| `GIT_PASSWORD` | — | Git server authentication password |
-| `OCTOPUS_ENCRYPTION_KEY` | — | AES-GCM key (Git credentials + review-agent model API keys at rest; must stay stable — rotating makes stored ciphertext undecryptable) |
-| `OCTOPUS_GO_ROUTER_PKGS` | built-in default | Go router framework package whitelist (comma-separated, framework profile) |
-| `OCTOPUS_REPO_ROOT` | `/data/repos` | Repository storage root — shared at the same path by every repo-reading service (git/PSI/Go/reconstruct; single writer = GitService, others read-only); point it at a writable dir on macOS |
-| `OCTOPUS_LOCAL_ALLOWED_ROOTS` | empty (no restriction) | Comma-separated allowlist of local directories that may be analyzed; set it for any shared deployment |
-| `OCTOPUS_ANALYSIS_MAX_CONCURRENT` | `2` | Maximum concurrent analysis pipelines |
-| `OCTOPUS_REGRESSION_CALLBACK_TOKEN` | empty | Callback token shared by code-intelligence and scenario-runner; when set, batch regression results are posted back to Gerrit |
-| `SCENARIO_RUNNER_URL` | `http://localhost:8086` | code-intelligence → scenario-runner base URL (starts batch regression) |
-| `OCTOPUS_DDL_AUTO` | `update` | Hibernate schema strategy; use `validate` in production and manage the schema with migration scripts |
-| `QUERY_SERVICE_URL` | `http://localhost:8080` | review-agent → code-intelligence base URL (change summary fetches chain diff) |
-| `JMETER_HOME` | empty (`data/tools/apache-jmeter-5.6.3` under `dev-start.sh`) | JMeter 5.6.3 installation used by scenario-runner; without it JMX can be compiled / downloaded but not executed |
-
----
-
-## 6. Key Design Trade-offs
-
-Architecture docs record conclusions; this section records the **why** — the other side of each decision and what accepting it buys.
-
-| Decision | Alternative | Cost Accepted | Benefit Gained |
-|----------|-------------|---------------|----------------|
-| **PSI + JavaParser dual engine** | Keep only one | Merging complexity; fallback loses framework semantics (interface dispatch / Spring DI edges) | Deep semantics plus the resilience of "runs even when the service is down" |
-| **Go via sidecar (go/types)** | Embedded tree-sitter-style parsing | One more process to operate | Official type system: precise resolution; interface fan-out / generics / embedding for free; ms startup, s-scale analysis |
-| **Go interface fan-out (all implementations via types.Implements)** | Declared-type edges only | Conservative approximation: graph may include branches never taken at runtime | Zero-false-negative chains (review prefers over- over under-reporting); no Spring-style registry exists to consult |
-| **Go router whitelist (`--routers`)** | Match any `X.GET(path, h)` shape | Frameworks outside the whitelist go unrecognized | Avoids false positives (GET can be a business method); the framework profile collapses to one configurable list |
-| **git-only source content** | Keep the method_info.source_code full-text column | git-less local projects fall back to analysis snapshots (`gitBacked=false`); depends on the reconstruct service | Single source of truth, version-traceable; DB doesn't bloat with per-version full text |
-| **Line coordinates + git slicing** | Re-parse at read time to locate methods | Silent risk of bad coordinates (PSI -1/null crashes fixed; defensive collection is mandatory) | Language-neutral zero-parse reads; O(1) exact slicing |
-| **One project per repo, branches as versions** | One project row per branch | analyzed_project.branch reflects only the latest analysis | Project list doesn't bloat; version enumeration is metadata-driven |
-| **PSI as a resident HTTP service** | Spawn one-shot subprocess per analysis | Resident process to operate, 2-4 GB resident memory | The 30-120s platform startup amortizes across analyses; manageable via Docker healthchecks |
-| **Single PSI instance with single-flight, no pool yet** | Parallel instance pool | Analysis tasks serialize (minutes per request) | One copy of ops and memory cost; scale out when throughput demands (in-process concurrency is an IntelliJ platform constraint — never an option) |
-| **Review context pre-fetched deterministically by the pipeline** | LLM function-calling tool loop | First pass cannot explore beyond the chain on demand (follow-up chat partially compensates) | Reproducible, no tool-call hallucination, single-round-trip latency and cost — "the pipeline retrieves, the LLM judges" |
-| **Graph contains workspace method nodes only** | Placeholder nodes for external callees | Calls into stdlib/third-party libraries are invisible in chains | Bounded graph size, no placeholder noise; simpler cross-module MATCH and version filtering |
-
----
-
-## 7. Roadmap
-
-- **TypeScript / Python Adapters**: Follow the Go Adapter's sidecar pattern (native toolchain + HTTP contract); Python will face both dynamic typing and framework decorators
-- **PSI Throughput Governance**: Upstream concurrency limiting → instance pool scale-out (single-flight is an IntelliJ platform constraint) → open-project caching to amortize indexing
-- **Framework Profiles**: Pluggable profiles for JVM (Quarkus/Micronaut CDI semantics); Go already done via the `--routers` whitelist
-- **Runtime Strategy Pattern Resolution**: Eliminate impossible candidate edges for patterns like `Map<String, Strategy>`, strategy registries, config-driven routing
-- **Review Agent Observability**: Review session duration distribution, token consumption, Skill execution traces
-- **CI/CD Native Integration**: Standardized GitHub Actions / GitLab CI pipeline — commit triggers analysis triggers feedback
-
----
-
-## 8. Extension Guide
-
-### 8.1 Language Adapter (ProjectAnalyzer SPI)
-
-The core engine is language-agnostic; the integration point is one interface + Spring component scanning (**reference implementation: GoProjectAnalyzer — newest and simplest**):
-
-```java
-public interface ProjectAnalyzer {
-    String getLanguage();                    // e.g. "GO"
-    boolean supports(Path projectRoot);      // build-file probing (go.mod / pom.xml...), non-recursive
-    default int getPriority() { return 0; }  // highest wins when multiple support the path
-    List<DiscoveredProject> scanProjects(RepoSnapshot snapshot);
-    DiscoveredProject scanSingleProject(Path root, String name);
-    /** Deep pipeline (parse → graph build → store); returns degraded module names */
-    List<String> analyzeDeep(AnalysisContext ctx, List<DiscoveredProject> projects, RepoSnapshot snapshot);
-}
-```
-
-Annotate the implementation with `@Service` and `AnalysisDispatcher` discovers it automatically (routes by `supports()` + priority; dirs without build files fall back to JVM). Storage conventions: the Neo4j `MethodNode`/`CALLS` schema is language-neutral (any globally unique `signature` works); MySQL metadata flows through the existing `MetadataStoreService.storeMetadata(ParseResult)` pipeline (versioned is_head/commit semantics come for free).
-
-### Current Adapter Status
-
-| Adapter | Engine | Status | Capability |
-|---------|--------|--------|------------|
-| **JVM** | IntelliJ PSI + JavaParser | ✅ Production | Full semantics, Spring framework understanding (DI/AOP/events/scheduling), dual-engine auto-fallback |
-| **Go** | go/packages + go/types | ✅ Production | Type-accurate call graph, interface fan-out, route detection (group prefixes, configurable framework whitelist) |
-| **TypeScript** | ts-morph | ⏳ Planned | Sidecar process, AST + type info |
-| **Python** | Jedi / LSP | ⏳ Planned | LSP protocol integration |
-
-**Sidecar contract** (the path validated by the Go Adapter): long-running HTTP service (`/health` + `/analyze` + single-flight mutex) + a Java-side Executor consumer (retry/timeout/degradation). The heavier the language stack (IDE kernels), the better suited to externalization; languages whose official type system ships as a library (Go) start in milliseconds and analyze in seconds.
-
-### Four Steps to Add a New Language
-
-**Step 1: Choose the Runtime Mode**
-
-| Mode | Use Case | Example |
-|------|----------|---------|
-| **Embedded library** | Language has a JVM library | JavaParser (pure Java) |
-| **Sidecar process** | Requires native toolchain | TypeScript (ts-morph via Node.js), Python (Jedi via Python process) |
-| **External HTTP service** | Existing analysis service | IntelliJ PSI (standalone HTTP service) |
-
-**Step 2: Implement `ProjectAnalyzer`** — `supports()` probes build files; `scanProjects()` discovers modules; `analyzeDeep()` runs the deep pipeline and returns degraded module names.
-
-**Step 3: Register Framework Semantic Extractors**
-
-Every language's mainstream framework has implicit call relations (route registration, DI, event bus, AOP). Model your extractor after `SpringModelExtractor`:
-
-| Framework | Implicit Relations | Existing Mechanism |
-|-----------|-------------------|--------------------|
-| Spring (Java) | `@Autowired`, `@EventListener`, AOP, `@Scheduled` | SPRING_DI / EVENT_PUBLISH / AOP_* / SCHEDULED edges |
-| gin/echo/net-http (Go) | route registration, group prefixes | httpRoutes → HttpRoute synthetic annotation (entry shows the API path) |
-| NestJS (TS) | `@Controller`, `@Injectable`, `@EventPattern` | To integrate (reuse SPRING_DI / EVENT_PUBLISH) |
-| Django/FastAPI (Python) | `urlpatterns` / route decorator | To integrate (follow Go's synthetic-annotation pattern) |
-
-**Step 4: Registration — `@Service` + component scan is all it takes** (no config file); the orchestrator's `AnalysisDispatcher.detectAnalyzer()` routes automatically.
-
-### 8.2 Requirement Source SPI (RequirementSourceAdapter)
-
-Review requirement sources are a first-class abstraction too — Jira is built in (Basic auth, main issue + subtasks split into items); other trackers (Feishu docs / TAPD / ZenTao...) plug in by implementing one interface:
-
-```java
-public interface RequirementSourceAdapter {
-    String sourceType();               // "jira"
-    String displayName();              // "Jira"
-    List<RequirementItem> fetch(String ticketKey, RequirementSourceConfig config);
-}
-```
-
-Implement + register with `@Component` and it appears automatically in the Review page source selector and the Admin page (connection config, masked secrets). The review chain consumes only `RequirementItem` — fully source-agnostic.
-
-### Reference: TypeScript Adapter Design
-
-```
-code-intelligence                              Node.js Sidecar
-┌──────────────────────┐     HTTP/stdio        ┌──────────────────────┐
-│  ProjectAnalyzer     │ ──────────────────→   │  ts-morph /          │
-│  (Java, impl)        │                       │  @typescript-estree  │
-│                      │ ←──────────────────   │                      │
-│                      │   JSON result          │  Route extractor    │
-└──────────────────────┘                       │  (NestJS/Express)   │
-                                               └──────────────────────┘
-```
-
-Sidecar output format (illustrative; **the Go Adapter's `GoAnalysisOutput` is the live reference** — four sections `types/methods/edges/httpRoutes`, signatures generated solely by the analyzer for guaranteed consistency):
-
-```json
-{
-  "nodes": [
-    { "id": "123", "file": "src/controller/UserController.ts",
-      "className": "UserController", "methodName": "getUser",
-      "parameters": ["id: string"], "returnType": "Promise<User>" }
-  ],
-  "edges": [
-    { "source": "123", "target": "456",
-      "type": "DIRECT", "sourceLine": 25,
-      "sourceSnippet": "return this.userService.findById(id)" }
-  ],
-  "frameworkEdges": [
-    { "route": "GET /api/users/:id", "handler": "123",
-      "type": "ROUTE" }
-  ],
-  "sourceFiles": {
-    "src/controller/UserController.ts": "full source text..."
-  }
-}
-```
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| **Runtime** | Java 21, Spring Boot 4.0.5 |
-| **Build** | Gradle 9.4.1 (multi-module) |
-| **Relational DB** | MySQL 8.0 |
-| **Graph DB** | Neo4j 5.x |
-| **JVM Deep Parser** | IntelliJ Platform IU 2025.3 (PSI) |
-| **JVM Lightweight Parser** | JavaParser 3.26.4 |
-| **Go Parser** | golang.org/x/tools (go/packages + go/types) |
-| **Git** | JGit 7.6.0 |
-| **Frontend** | React 19, TypeScript 6, Vite 8, Ant Design 5 |
-| **Graph Visualization** | @xyflow/react 12.x, dagre |
-| **Containerization** | Docker, Docker Compose |
-
----
+Main stack: Java 21, Spring Boot 4.0.5, Gradle 9.4.1, IntelliJ Platform 2025.3, JavaParser 3.26.4, JGit 7.6, Go 1.26, React 19, TypeScript 6, Vite 8, Ant Design 5, MySQL 8, Neo4j 5, RabbitMQ, and JMeter 5.6.3. Build files and lockfiles define the exact versions.
 
 ## License
 

@@ -14,7 +14,8 @@ public class RepositoryKnowledgeChat {
         public Request(RepositoryAnalysisService.Request scope,String modulePath,String question,List<Message> history){this(scope,modulePath,question,history,null);}
     }
     public record Answer(String answer,List<String> evidenceIds) {}
-    public record Reply(String answer,List<String> evidenceIds,String model,String backgroundUpdatedAt) {}
+    public record Adoption(String state,String taskId,String adoptedAt,String commitId) {}
+    public record Reply(String answer,List<String> evidenceIds,String model,String backgroundUpdatedAt,Adoption adoption) {}
     private final RepositoryAnalysisService analysis;
     private final ProjectContextService background;
     private final RepositoryCatalogClient catalog;
@@ -40,16 +41,27 @@ public class RepositoryKnowledgeChat {
         boolean ready=task!=null && "READY".equals(task.state());
         context.put("report",ready?task.report():null);
         context.put("analysisState",task==null?"NOT_ANALYZED":task.state());
+        var adoption=new Adoption("ADOPTED",task.taskId(),adopted.adoptedAt(),scope.commitId());
+        context.put("adoption",adoption);
+        context.put("lifecycleAuthority","adoption 是后端当前状态，优先于报告正文和对话历史。背景已采用，不要要求重新采用。报告只用作知识证据。");
         context.put("warnings",task==null?List.of():task.warnings());
         // Keep repository-wide rules, including gateways outside the selected module. No raw source or credentials.
         var evidence=ready?task.sources():List.<RepositoryCatalogClient.SourceEvidence>of();
         context.put("evidence",evidence.stream().map(s->Map.of("id",s.id(),"filePath",s.filePath(),"lineStart",s.lineStart(),"lineEnd",s.lineEnd())).toList());
-        var response=llm.repositoryChat(scope.model(),context);
-        try {
-            var answer=read(response.content(),Answer.class);
-            require(answer!=null && answer.answer()!=null && !answer.answer().isBlank() && answer.answer().length()<=6000 && answer.evidenceIds()!=null && answer.evidenceIds().size()<=30,"回答格式无效");
-            require(evidence.stream().map(RepositoryCatalogClient.SourceEvidence::id).toList().containsAll(answer.evidenceIds()),"回答引用未知证据");
-            return new Reply(answer.answer(),answer.evidenceIds().stream().distinct().toList(),response.model(),ready?task.updatedAt():null);
-        } catch(RuntimeException error) { throw new FlowFailure(FlowFailure.Code.MODEL_RESPONSE_INVALID); }
+        var stage=new ModelStage("REPOSITORY_CHAT",new ArrayList<>());
+        while(true) {
+            var response=stage.call(()->llm.repositoryChat(scope.model(),context));
+            try {
+                var answer=stage.parse(response,Answer.class);
+                require(answer!=null && answer.answer()!=null && !answer.answer().isBlank(),"Answer.answer 缺少非空回答");
+                require(answer.answer().length()<=6000,"Answer.answer 超出 6000 字符："+answer.answer().length());
+                require(answer.evidenceIds()!=null,"Answer.evidenceIds 必须是数组，即使没有引用也需要 []");
+                require(answer.evidenceIds().size()<=30,"Answer.evidenceIds 超出 30 项："+answer.evidenceIds().size());
+                require(evidence.stream().map(RepositoryCatalogClient.SourceEvidence::id).toList().containsAll(answer.evidenceIds()),"回答引用未知证据");
+                return new Reply(answer.answer(),answer.evidenceIds().stream().distinct().toList(),response.model(),ready?task.updatedAt():null,adoption);
+            } catch(IllegalArgumentException | FlowFailure error) {
+                if(!stage.repair(response,Answer.class,error,"SEMANTIC",context))throw new FlowFailure(FlowFailure.Code.MODEL_RESPONSE_INVALID,null,"背景问答未通过结构或证据校验；有界修复已结束："+FlowFailure.safeValidationReason(error));
+            }
+        }
     }
 }

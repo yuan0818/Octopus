@@ -10,8 +10,8 @@ import { formatHttpBody } from './runReportModel';
 import './workbench.css';
 import './run-report.css';
 
-type Report = { samples?: ExecutionSample[]; executionComplete?: boolean; cleanupStatus?: string; gatePassed?: boolean; calls?: {callId:string;status:string;cleanup:boolean}[] };
-const labels: Record<string,string> = {STATUS_EQUALS:'HTTP 状态码',JSON_EQUALS:'字段相等',JSON_EXISTS:'字段存在',SCHEMA_CONFORMS:'响应契约',OUTPUT:'输出提取',STATE:'业务状态',CALL_COMPARE:'跨调用比较',SQL:'数据库检查',REDIS:'Redis 检查',KAFKA:'Kafka 检查'};
+type Report = { samples?: ExecutionSample[]; executionComplete?: boolean; cleanupStatus?: string; gatePassed?: boolean; calls?: {callId:string;status:string;cleanup:boolean;dispatch?:string;response?:string;assertions?:string}[] };
+const labels: Record<string,string> = {STATUS_EQUALS:'HTTP 状态码',JSON_EQUALS:'字段相等',JSON_EQUALS_CONTEXT:'字段与上下文相等',JSON_CONTAINS_CONTEXT:'数组包含上下文值',JSON_EXISTS:'字段存在',SCHEMA_CONFORMS:'响应契约',OUTPUT:'输出提取',STATE:'业务状态',CALL_COMPARE:'跨调用比较',SQL:'数据库检查',REDIS:'Redis 检查',KAFKA:'Kafka 检查'};
 const statuses: Record<string,string> = {PASS:'通过',FAIL:'未通过',ERROR:'检查异常',BLOCKED:'前序失败，未派发',NOT_RUN:'未执行',NOT_APPLICABLE:'不适用',UNKNOWN:'结果未知'};
 const value = (v: unknown) => JSON.stringify(v === undefined ? null : v, null, 2);
 function Checks({ checks }: { checks?: CheckEvidence[] }) {
@@ -50,12 +50,13 @@ export default function RunReportPage() {
       <Space wrap className="run-report-actions"><AgentEntry context={{runId:run.id,scenarioId:run.scenarioId}} task="DIAGNOSE_RUN" goal="请结合请求、响应和检查点证据诊断本次运行。" label="交给 Agent 诊断"/>{['RUNNING','QUEUED'].includes(run.state)&&<Button danger onClick={()=>void api.cancel(run.id).then(()=>setReload(x=>x+1)).catch(e=>setError(errorText(e)))}>取消本次执行</Button>}</Space>
       {run.error&&<Alert type="warning" message={run.error}/>}
       {reportInvalid&&<Alert type="error" showIcon message="报告内容无法解析，请下载完整报告排查。"/>}
-      {report.executionComplete===false&&<Alert type="warning" showIcon message="执行未完整结束；未派发的调用不计为通过。"/>}
+      {report.executionComplete===false&&<Alert type="warning" showIcon message="部分必要请求尚未收到 HTTP 响应；派发与传输情况见各调用记录。"/>}
       {report.cleanupStatus&&report.cleanupStatus!=='NOT_REQUIRED'&&<Alert type={report.gatePassed?'success':'warning'} message={`清理结果：${report.cleanupStatus} · 门禁${report.gatePassed?'通过':'未通过'}`}/>}
       {!!samples.length&&!samples.some(s=>s.response)&&<Alert type="info" showIcon message="历史报告未采集响应或检查点原始值，重新运行后可查看完整证据。"/>}
       <nav className="run-request-index" aria-label="请求目录">{callIds.map((id,index)=><a key={id} href={`#request-${id}`}>{index+1}. {callTitle(id)}</a>)}</nav>
       {callIds.map((id,index)=>{const entries=samples.filter(s=>s.label.split(':')[1]===id);const http=entries.filter(s=>s.label===`step:${id}`);const result=report.calls?.find(c=>c.callId===id);return <section id={`request-${id}`} key={id} className="run-request-card">
         <header><h2>{index+1}. {callTitle(id)}</h2>{result&&<Tag color={result.status==='PASS'?'green':result.status==='FAIL'?'red':'orange'}>{statuses[result.status]||result.status}</Tag>}</header>
+        {result?.dispatch && <p className="bt-muted">{({DISPATCHED:'已派发',BLOCKED:'依赖阻断',NOT_DISPATCHED:'未派发',UNKNOWN:'派发状态未知'} as Record<string,string>)[result.dispatch] || result.dispatch} · {({RECEIVED:'已收到响应',NOT_RECEIVED:'未收到响应',TRANSPORT_ERROR:'传输失败',UNKNOWN:'响应状态未知'} as Record<string,string>)[result.response || 'UNKNOWN']} · 断言 {result.assertions || 'UNKNOWN'}</p>}
         {!http.length?<Alert type="info" message="此调用尚未发出，没有实际 request / response。"/>:http.map((sample,attempt)=><article key={attempt} className="run-attempt">
           <div className="run-attempt-heading"><strong>{http.length>1?`第 ${attempt+1} 次请求`:'HTTP 调用'}</strong><Tag color={sample.success&&!sample.checks?.some(c=>c.result!=='PASS')?'green':'red'}>{sample.checks?.some(c=>c.result!=='PASS')?'检查未通过':sample.success?'通过':'未通过'}</Tag><span>{sample.elapsed} ms</span></div>
           <div className="run-http-pair"><div><h3>Request</h3><RequestEvidence request={sample.request}/></div><div><h3>Response</h3>{sample.response?<section className="bt-request-evidence" aria-label="实际响应详情">

@@ -37,7 +37,7 @@ scenario:
       max-body-bytes: ${EVIDENCE_MAX_BODY_BYTES:262144}        # 单个请求/响应体（及单个检查值）上限，1 KiB–16 MiB
       max-run-bytes: ${EVIDENCE_MAX_RUN_BYTES:16777216}        # 单次运行证据总量上限，介于单体上限与 256 MiB 之间
       capture-types: ${EVIDENCE_CAPTURE_TYPES:application/json,+json,application/xml,+xml,text/,application/x-www-form-urlencoded}   # 精确类型、+后缀或以 / 结尾的前缀
-      triage-context-chars: ${TRIAGE_CONTEXT_CHARS:200000}    # 失败诊断发给模型的上下文上限，20000–230000
+      triage-context-chars: ${TRIAGE_CONTEXT_CHARS:0}    # 0 随所选模型窗口；正数额外限制诊断字符数（最少 20000）
     run-lease:                                      # Phase 2.2：运行心跳与遗留运行回收（多实例安全）
       heartbeat-seconds: 15
       lease-seconds: 120

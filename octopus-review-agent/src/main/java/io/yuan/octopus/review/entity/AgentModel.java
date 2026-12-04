@@ -32,7 +32,10 @@ public class AgentModel {
     private String apiKey;          // API Key
 
     @Column(name = "max_tokens")
-    private Integer maxTokens = 128000;
+    private Integer maxTokens = io.yuan.octopus.infra.common.ModelContextLimits.DEFAULT_MAX_OUTPUT_TOKENS;
+
+    @Column(name = "context_window_tokens")
+    private Integer contextWindowTokens;
 
     @Column(name = "temperature", columnDefinition = "DECIMAL(3,2)")
     private Double temperature = 0.3;
@@ -71,6 +74,8 @@ public class AgentModel {
     public void setApiKey(String apiKey) { this.apiKey = apiKey; }
     public Integer getMaxTokens() { return maxTokens; }
     public void setMaxTokens(Integer maxTokens) { this.maxTokens = maxTokens; }
+    public Integer getContextWindowTokens() { return contextWindowTokens; }
+    public void setContextWindowTokens(Integer contextWindowTokens) { this.contextWindowTokens = contextWindowTokens; }
     public Double getTemperature() { return temperature; }
     public void setTemperature(Double temperature) { this.temperature = temperature; }
     public boolean isEnabled() { return enabled; }

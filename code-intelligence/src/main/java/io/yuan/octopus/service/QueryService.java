@@ -725,7 +725,6 @@ public class QueryService {
      */
     public AnalysisReportDTO getAnalysisReport(String projectNameFilter) {
         // ── 1. Graph statistics from Neo4j ──────────────────────────────────
-        GraphStats graphStats = buildGraphStats();
 
         // ── 2. Metadata statistics from MySQL ───────────────────────────────
         List<AnalyzedProjectEntity> projects = projectNameFilter != null && !projectNameFilter.isBlank()
@@ -735,10 +734,14 @@ public class QueryService {
                     .toList()
                 : javaProjectRepository.findAll();
 
+        var graphScope = Map.<String,Object>of("scopes", projects.stream().map(p -> {
+            var scope = new HashMap<String,Object>(); scope.put("id",p.getId()); scope.put("branch",p.getBranch()); return scope;
+        }).toList());
+        GraphStats graphStats = buildGraphStats(graphScope);
         List<MetadataStats> metadataStatsList = buildMetadataStats(projects);
 
         // ── 3. Cross-validation ──────────────────────────────────────────────
-        CrossValidation crossValidation = buildCrossValidation(graphStats, metadataStatsList);
+        CrossValidation crossValidation = buildCrossValidation(graphStats, metadataStatsList, projects, graphScope);
 
         // ── 4. Issue detection ───────────────────────────────────────────────
         IssueList issues = detectIssues(graphStats, metadataStatsList, crossValidation, projects);
@@ -749,43 +752,43 @@ public class QueryService {
         return new AnalysisReportDTO(graphStats, metadataStatsList, crossValidation, issues, verdict);
     }
 
-    private GraphStats buildGraphStats() {
+    private GraphStats buildGraphStats(Map<String,Object> params) {
         try (Session session = neo4jDriver.session()) {
             // Total node count
-            long totalNodes = session.run("MATCH (n:MethodNode) WHERE coalesce(n.current, true) = true RETURN count(n) AS c")
+            long totalNodes = session.run("MATCH (n:MethodNode) WHERE any(s IN $scopes WHERE s.id=n.projectId AND (s.branch IS NULL OR s.branch=n.branch)) AND coalesce(n.current, true) = true RETURN count(n) AS c", params)
                     .single().get("c").asLong();
 
             // Total edge count
-            long totalEdges = session.run("MATCH (a)-[r:CALLS]->(b) WHERE coalesce(a.current, true) = true AND coalesce(b.current, true) = true RETURN count(r) AS c")
+            long totalEdges = session.run("MATCH (a)-[r:CALLS]->(b) WHERE any(s IN $scopes WHERE s.id=a.projectId AND (s.branch IS NULL OR s.branch=a.branch)) AND any(s IN $scopes WHERE s.id=b.projectId AND (s.branch IS NULL OR s.branch=b.branch)) AND coalesce(a.current, true) = true AND coalesce(b.current, true) = true RETURN count(r) AS c", params)
                     .single().get("c").asLong();
 
             // Edge breakdown by CallType
             Map<String, Long> edgesByCallType = new LinkedHashMap<>();
-            session.run("MATCH (a)-[r:CALLS]->(b) WHERE coalesce(a.current, true) = true AND coalesce(b.current, true) = true RETURN r.callType AS t, count(r) AS c ORDER BY c DESC")
+            session.run("MATCH (a)-[r:CALLS]->(b) WHERE any(s IN $scopes WHERE s.id=a.projectId AND (s.branch IS NULL OR s.branch=a.branch)) AND any(s IN $scopes WHERE s.id=b.projectId AND (s.branch IS NULL OR s.branch=b.branch)) AND coalesce(a.current, true) = true AND coalesce(b.current, true) = true RETURN r.callType AS t, count(r) AS c ORDER BY c DESC", params)
                     .list().forEach(rec -> edgesByCallType.put(
                             rec.get("t").isNull() ? "UNKNOWN" : rec.get("t").asString(),
                             rec.get("c").asLong()));
 
             // Isolated nodes (no in, no out)
             long isolatedCount = session.run(
-                    "MATCH (n:MethodNode) WHERE coalesce(n.current, true) = true AND NOT (n)-[:CALLS]->() AND NOT ()-[:CALLS]->(n) RETURN count(n) AS c")
+                    "MATCH (n:MethodNode) WHERE any(s IN $scopes WHERE s.id=n.projectId AND (s.branch IS NULL OR s.branch=n.branch)) AND coalesce(n.current, true) = true AND NOT (n)-[:CALLS]->() AND NOT ()-[:CALLS]->(n) RETURN count(n) AS c", params)
                     .single().get("c").asLong();
 
             // Nodes with no outgoing edge (leaf methods)
             long noOutgoing = session.run(
-                    "MATCH (n:MethodNode) WHERE coalesce(n.current, true) = true AND NOT (n)-[:CALLS]->() RETURN count(n) AS c")
+                    "MATCH (n:MethodNode) WHERE any(s IN $scopes WHERE s.id=n.projectId AND (s.branch IS NULL OR s.branch=n.branch)) AND coalesce(n.current, true) = true AND NOT (n)-[:CALLS]->() RETURN count(n) AS c", params)
                     .single().get("c").asLong();
 
             // Nodes with no incoming edge (potential entry-points)
             long noIncoming = session.run(
-                    "MATCH (n:MethodNode) WHERE coalesce(n.current, true) = true AND NOT ()-[:CALLS]->(n) RETURN count(n) AS c")
+                    "MATCH (n:MethodNode) WHERE any(s IN $scopes WHERE s.id=n.projectId AND (s.branch IS NULL OR s.branch=n.branch)) AND coalesce(n.current, true) = true AND NOT ()-[:CALLS]->(n) RETURN count(n) AS c", params)
                     .single().get("c").asLong();
 
             // Virtual/placeholder nodes: methodName equals simpleName of qualifiedClassName
             // (created by findOrCreateClassNode for DI / Scheduler targets)
             long virtualNodes = session.run(
-                    "MATCH (n:MethodNode) WHERE coalesce(n.current, true) = true AND n.returnType = 'void' AND n.modifiers = '' "
-                    + "AND n.methodName = split(n.qualifiedClassName, '.')[-1] RETURN count(n) AS c")
+                    "MATCH (n:MethodNode) WHERE any(s IN $scopes WHERE s.id=n.projectId AND (s.branch IS NULL OR s.branch=n.branch)) AND coalesce(n.current, true) = true AND n.returnType = 'void' AND n.modifiers = '' "
+                    + "AND n.methodName = split(n.qualifiedClassName, '.')[-1] RETURN count(n) AS c", params)
                     .single().get("c").asLong();
 
             return new GraphStats(totalNodes, totalEdges, edgesByCallType,
@@ -797,8 +800,8 @@ public class QueryService {
         return projects.stream().map(p -> {
             // Use filtered queries instead of findAll() + in-memory stream filter
             List<ClassInfo> projectClasses = p.getBranch() != null
-                    ? classInfoRepository.findByProjectIdAndBranch(p.getId(), p.getBranch())
-                    : classInfoRepository.findByProjectId(p.getId());
+                    ? classInfoRepository.findByProjectIdAndBranchAndIsHeadTrue(p.getId(), p.getBranch())
+                    : classInfoRepository.findByProjectIdAndIsHeadTrue(p.getId());
             long classCount = projectClasses.size();
 
             // Batch-load method and field counts via in-clause queries
@@ -817,7 +820,7 @@ public class QueryService {
     }
 
     private CrossValidation buildCrossValidation(GraphStats graphStats,
-                                                  List<MetadataStats> metadataStatsList) {
+                                                  List<MetadataStats> metadataStatsList, List<AnalyzedProjectEntity> projects, Map<String,Object> graphScope) {
         long mysqlClassCount = metadataStatsList.stream().mapToLong(MetadataStats::classCount).sum();
         long mysqlMethodCount = metadataStatsList.stream().mapToLong(MetadataStats::methodCount).sum();
         long neo4jNodeCount = graphStats.totalNodes();
@@ -827,10 +830,12 @@ public class QueryService {
         Set<String> mysqlClasses;
         try (Session session = neo4jDriver.session()) {
             neo4jClasses = new HashSet<>(session.run(
-                    "MATCH (n:MethodNode) WHERE coalesce(n.current, true) = true RETURN DISTINCT n.qualifiedClassName AS c")
+                    "MATCH (n:MethodNode) WHERE any(s IN $scopes WHERE s.id=n.projectId AND (s.branch IS NULL OR s.branch=n.branch)) AND coalesce(n.current, true) = true RETURN DISTINCT n.qualifiedClassName AS c", graphScope)
                     .list(r -> r.get("c").asString()));
         }
         mysqlClasses = classInfoRepository.findByIsHeadTrue().stream()
+                .filter(c -> projects.stream().anyMatch(p -> Objects.equals(p.getId(),c.getProjectId())
+                        && (p.getBranch()==null || Objects.equals(p.getBranch(),c.getBranch()))))
                 .map(ClassInfo::getQualifiedName)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());

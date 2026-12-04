@@ -59,7 +59,7 @@ class RepositoryModelJsonTest {
             assertEquals(false,schema.get("additionalProperties"));
             for(var field:c.getRecordComponents())assertSchema((java.util.Map<String,Object>)properties.get(field.getName()),field.getGenericType());
         } else {
-            String expected=type==String.class?"string":"integer";
+            String expected=type==String.class?"string":type==Boolean.class || type==boolean.class?"boolean":"integer";
             assertTrue(expected.equals(schema.get("type")) || schema.get("type") instanceof java.util.List<?> values && values.contains(expected));
         }
     }

@@ -35,14 +35,14 @@ public class RunTriageService {
     private static final com.google.gson.Gson GATEWAY_JSON = new com.google.gson.Gson();
     private static final List<String> COMPLETENESS_ORDER = List.of("COMPLETE", "SUMMARY_ONLY", "TRUNCATED", "TYPE_EXCLUDED", "BUDGET_EXCLUDED", "UNAVAILABLE");
 
-    @org.springframework.beans.factory.annotation.Value("${scenario.testing.evidence.triage-context-chars:200000}")
+    @org.springframework.beans.factory.annotation.Value("${scenario.testing.evidence.triage-context-chars:0}")
     private int triageContextChars = io.yuan.octopus.infra.common.ModelContextLimits.DEFAULT_TRIAGE_CONTEXT_CHARS;
 
     @jakarta.annotation.PostConstruct
     void validateTriageBudget() {
-        require(triageContextChars >= io.yuan.octopus.infra.common.ModelContextLimits.MIN_TRIAGE_CONTEXT_CHARS
+        require(triageContextChars == 0 || triageContextChars >= io.yuan.octopus.infra.common.ModelContextLimits.MIN_TRIAGE_CONTEXT_CHARS
                 && triageContextChars <= io.yuan.octopus.infra.common.ModelContextLimits.MAX_TRIAGE_CONTEXT_CHARS,
-                "scenario.testing.evidence.triage-context-chars 必须在 "
+                "scenario.testing.evidence.triage-context-chars 必须为 0（随模型窗口）或在 "
                         + io.yuan.octopus.infra.common.ModelContextLimits.MIN_TRIAGE_CONTEXT_CHARS + "–"
                         + io.yuan.octopus.infra.common.ModelContextLimits.MAX_TRIAGE_CONTEXT_CHARS + " 之间");
     }
@@ -108,7 +108,8 @@ public class RunTriageService {
         context.put("deterministicSignals", signals);
         context.put("changeEvidence", evidence(ir));
         if(skillGuidance!=null)context.put("taskGuidance",skillGuidance);
-        var budgeted = budgetSamples(report, ir, context, triageContextChars);
+        var budgeted = budgetSamplesForModel(report, ir, context,
+                io.yuan.octopus.infra.common.ModelContextLimits.inputTokens(models.inputTokenBudget(model)), triageContextChars);
         context.put("samples", budgeted.samples());
         signals.addAll(budgeted.signals());
 
@@ -145,6 +146,25 @@ public class RunTriageService {
     // ------------------------------------------------------------------ context
 
     record BudgetedSamples(List<Map<String, Object>> samples, List<String> signals) {}
+
+    /** Retain the evidence priority policy while checking the multilingual token cost of the whole packet. */
+    static BudgetedSamples budgetSamplesForModel(JmeterProcessExecutor.Result report, TestIR ir,
+                                                Map<String,Object> context, int inputTokens, int characterCap) {
+        int chars = inputTokens * 3;
+        if (characterCap > 0) chars = Math.min(chars, characterCap);
+        for (int attempt = 0; attempt < 12; attempt++) {
+            var result = budgetSamples(report, ir, context, chars);
+            var packet = new LinkedHashMap<>(context);
+            packet.put("samples", result.samples());
+            var signals = new ArrayList<>((List<String>) context.getOrDefault("deterministicSignals", List.of()));
+            signals.addAll(result.signals());
+            packet.put("deterministicSignals", signals);
+            int tokens = io.yuan.octopus.infra.common.ModelContextLimits.estimateJsonTokens(packet);
+            if (tokens <= inputTokens && (characterCap <= 0 || size(packet) <= characterCap)) return result;
+            chars = Math.max(0, (int)((long)chars * inputTokens / Math.max(1, tokens) * 9 / 10));
+        }
+        throw new FlowFailure(FlowFailure.Code.CONTEXT_UNAVAILABLE, null, "失败诊断的步骤与背景超过模型输入预算，请缩小诊断范围");
+    }
 
     /**
      * Allocates the triage budget: (a) samples of failed steps and (b) samples of steps feeding their inputs get the full

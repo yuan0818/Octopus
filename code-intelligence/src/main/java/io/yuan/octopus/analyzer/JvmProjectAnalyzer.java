@@ -128,7 +128,7 @@ public class JvmProjectAnalyzer implements ProjectAnalyzer {
 
         for (DiscoveredProject project : projects) {
             AnalyzedProjectEntity entity = findOrCreateEntity(project, ctx);
-            entity.setRepositoryRootPath(io.yuan.octopus.service.RepositoryIdentity.root(ctx.projectRoot().toString()));
+            entity.setRepositoryRootPath(io.yuan.octopus.service.RepositoryIdentity.root(ctx.originalRoot().toString()));
             javaProjectRepository.save(entity);
             ParseResult parseResult = codeParseService.parseProject(project, allSourceDirs);
             contexts.add(new ProjectContext(project, entity, parseResult));
@@ -189,9 +189,10 @@ public class JvmProjectAnalyzer implements ProjectAnalyzer {
                 }
             }
 
+            callGraph = ctx.sourcePaths(callGraph);
             graphStoreService.clearProjectGraph(pctx.entity().getId(), ctx.branch(), ctx.commitId());
             graphStoreService.storeNodes(pctx.entity().getId(), ctx.branch(), ctx.commitId(), callGraph.nodes());
-            metadataStoreService.storeMetadata(pctx.entity().getId(), ctx.branch(), ctx.commitId(), pctx.parseResult());
+            metadataStoreService.storeMetadata(pctx.entity().getId(), ctx.branch(), ctx.commitId(), ctx.sourcePaths(pctx.parseResult()));
             backendProjectFlagService.updateBackendProjectFlag(pctx.entity());
 
             graphEntries.add(new GraphEntry(pctx.entity(), callGraph));
@@ -266,7 +267,7 @@ public class JvmProjectAnalyzer implements ProjectAnalyzer {
                             .repoConfigId(ctx.repoConfigId())
                             .branch(ctx.branch())
                             .projectName(project.projectName())
-                            .projectPath(project.projectPath().toString())
+                            .projectPath(ctx.sourcePath(project.projectPath().toString()))
                             .buildTool(project.buildTool())
                             .javaVersion(project.javaVersion())
                             .build();
@@ -275,7 +276,7 @@ public class JvmProjectAnalyzer implements ProjectAnalyzer {
     }
 
     private AnalyzedProjectEntity findOrCreateLocalEntity(DiscoveredProject project, AnalysisContext ctx) {
-        String canonicalPath = project.projectPath().toAbsolutePath().normalize().toString();
+        String canonicalPath = ctx.sourcePath(project.projectPath().toAbsolutePath().normalize().toString());
         // 身份 = 路径（同仓库一个 project）；branch/commitId 是版本维度的展示字段，
         // 指向最近一次分析。多分支数据在 class_info/method_info/Neo4j 按 branch 列共存，
         // 版本枚举由元数据查询提供（analyzed-branches / analyzed-commits）
@@ -304,7 +305,7 @@ public class JvmProjectAnalyzer implements ProjectAnalyzer {
         LocalDateTime now = LocalDateTime.now();
         for (DiscoveredProject project : projects) {
             if (ctx.repoConfigId() == null) {
-                String canonicalPath = project.projectPath().toAbsolutePath().normalize().toString();
+                String canonicalPath = ctx.sourcePath(project.projectPath().toAbsolutePath().normalize().toString());
                 javaProjectRepository.findByRepoConfigIdIsNullAndProjectPath(canonicalPath)
                         .ifPresent(entity -> {
                             entity.setCommitId(ctx.commitId());

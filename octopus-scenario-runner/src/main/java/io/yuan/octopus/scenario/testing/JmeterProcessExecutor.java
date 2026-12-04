@@ -56,7 +56,9 @@ public class JmeterProcessExecutor {
         }
     }
 
-    public record CallResult(String callId,String status,boolean cleanup) {}
+    public record CallResult(String callId,String status,boolean cleanup,String dispatch,String response,String assertions) {
+        public CallResult(String callId,String status,boolean cleanup) {this(callId,status,cleanup,"UNKNOWN","UNKNOWN","UNKNOWN");}
+    }
     public record Result(String state, String verdict, List<Sample> samples, String error, boolean executionComplete, String cleanupStatus, boolean gatePassed,List<CallResult> calls) {
         public Result(String state,String verdict,List<Sample> samples,String error) {
             this(state,verdict,samples,error,"COMPLETED".equals(state) && error==null,"NOT_REQUIRED","PASS".equals(verdict),List.of());
@@ -204,8 +206,11 @@ public class JmeterProcessExecutor {
         Set<String> required=new HashSet<>(compilation.sourceMap().keySet());required.removeAll(cleanup);
         Map<String,Sample> actual=new HashMap<>();samples.forEach(s->actual.put(s.label(),s));
         var business=samples.stream().filter(s->!cleanup.contains(s.label()) && !s.label().startsWith("dispatch:cleanup:")).toList();
-        boolean complete="COMPLETED".equals(state) && !business.isEmpty() && actual.keySet().containsAll(required);
-        String verdict=verdict(business,complete);
+        var requests=required.stream().filter(label->label.startsWith("step:")).toList();
+        boolean complete=!requests.isEmpty() && requests.stream().allMatch(label->actual.containsKey(label) && httpResponse(actual.get(label)));
+        // Internal completion markers attest to output/check processing, not HTTP dispatch.
+        boolean checksComplete="COMPLETED".equals(state) && actual.keySet().containsAll(required);
+        String verdict=verdict(business,complete && checksComplete);
         boolean cleanupFailed=samples.stream().anyMatch(s->cleanup.contains(s.label()) && !s.success());
         boolean cleanupComplete=cleanup.stream().allMatch(label->actual.containsKey(label) || notApplicable.stream()
                 .anyMatch(id->compilation.sourceMap().get(label).contains("/"+id+"#")));
@@ -224,11 +229,15 @@ public class JmeterProcessExecutor {
             else if(callSamples.isEmpty()) status=samples.stream().anyMatch(s->"FLOW_BLOCKED".equals(s.responseCode()))?"BLOCKED":"NOT_RUN";
             else if(callSamples.stream().anyMatch(s->!s.success())) status="FAIL".equals(verdict(callSamples,false))?"FAIL":"ERROR";
             else status=actual.keySet().containsAll(labels)?"PASS":"UNKNOWN";
-            calls.add(new CallResult(id,status,cleanup.contains(entry.getKey())));
+            var request=actual.get(entry.getKey());
+            calls.add(new CallResult(id,status,cleanup.contains(entry.getKey()),request!=null?"DISPATCHED":"BLOCKED".equals(status)?"BLOCKED":"NOT_DISPATCHED",
+                    request==null?"NOT_RECEIVED":httpResponse(request)?"RECEIVED":"TRANSPORT_ERROR",
+                    request==null?"NOT_RUN":"FAIL".equals(status)?"FAIL":"PASS".equals(status)?"PASS":"UNKNOWN"));
         }
-        return new Result(state,verdict,samples,error!=null?error:complete?null:"Required operations did not all execute",complete,cleanupStatus,
+        return new Result(state,verdict,samples,error!=null?error:complete?null:"Some required HTTP requests did not return a response",complete,cleanupStatus,
                 "PASS".equals(verdict) && cleanupGate,List.copyOf(calls));
     }
+    private static boolean httpResponse(Sample sample) {return sample.responseCode()!=null && sample.responseCode().matches("[1-5][0-9]{2}");}
 
     static String verdict(List<Sample> samples, boolean complete) {
         // A later runtime error cannot erase an already observed business failure.

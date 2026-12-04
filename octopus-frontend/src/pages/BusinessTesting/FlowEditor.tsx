@@ -560,6 +560,8 @@ export default function FlowEditor({
                                 value: "JSON_EQUALS",
                                 label: "响应字段等于预期值",
                               },
+                              { value: "JSON_EQUALS_CONTEXT", label: "响应字段等于上下文变量" },
+                              { value: "JSON_CONTAINS_CONTEXT", label: "响应数组包含上下文变量" },
                               {
                                 value: "JSON_EXISTS",
                                 label: "响应中存在这个字段",
@@ -573,7 +575,7 @@ export default function FlowEditor({
                               update(
                                 kind === "SCHEMA_CONFORMS"
                                   ? { kind, path: "$", expected: null }
-                                  : { kind },
+                                  : kind.endsWith("_CONTEXT") ? { kind, expected: { key: "", type: "string", field: null } } : { kind },
                               )
                             }
                           />
@@ -597,14 +599,18 @@ export default function FlowEditor({
                           />
                         </Field>
                         )}
+                        {a.kind.endsWith("_CONTEXT") && (() => {
+                          const ref = (a.expected || {}) as { key?: string; type?: string; field?: string | null };
+                          return <><Field label="比较变量" hint="引用已配置环境变量或前序调用输出"><Input value={ref.key || ''} onChange={e => update({ expected: { ...ref, key: e.target.value } })}/></Field>
+                            <Field label="变量类型"><Select value={ref.type || 'string'} options={typeOptions} onChange={type => update({ expected: { ...ref, type } })}/></Field>
+                            {a.kind === 'JSON_CONTAINS_CONTEXT' && <Field label="数组元素字段" hint="对象数组填写直接属性名；普通值数组留空"><Input value={ref.field || ''} onChange={e => update({ expected: { ...ref, field: e.target.value || null } })}/></Field>}</>;
+                        })()}
                         {a.kind === "JSON_EQUALS" && (
                           <>
                             <Field label={`检查项 ${i} 值类型`}>
                               <Select
                                 value={valueType(a.expected)}
-                                options={typeOptions.filter(
-                                  (t) => t.value !== "integer",
-                                )}
+                                options={[...typeOptions.filter(t => t.value !== "integer"), { value: "null", label: "空值 null（字段存在）" }]}
                                 onChange={(type) =>
                                   update({ expected: defaultValue(type) })
                                 }

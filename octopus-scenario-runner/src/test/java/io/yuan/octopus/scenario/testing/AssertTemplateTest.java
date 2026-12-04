@@ -122,6 +122,20 @@ class AssertTemplateTest {
         return a;
     }
 
+    @Test void contextOraclesCompareExistingVariablesWithoutReplacingExpectationsFromResponses() throws IOException {
+        var vars=new FakeVars();vars.putObject("oct.context",new HashMap<>(Map.of("commit","fixed","projectId",8)));
+        var assertions=List.of(status(200),Map.<String,Object>of("id","commit","kind","JSON_EQUALS_CONTEXT","path","$.commit","expected",Map.of("key","commit","type","string")),
+                Map.<String,Object>of("id","project","kind","JSON_CONTAINS_CONTEXT","path","$.projects","expected",Map.of("key","projectId","type","integer","field","id")));
+        var good=run(assertions,List.of(),"{\"commit\":\"fixed\",\"projects\":[{\"id\":8}]}","200",null,vars);assertEquals(Boolean.FALSE,good.assertion().failure);
+        var bad=run(assertions,List.of(),"{\"commit\":\"wrong\",\"projects\":[{\"id\":9}]}","200",null,vars);assertEquals(Boolean.TRUE,bad.assertion().failure);
+        assertEquals("fixed",bad.context().get("commit"));assertEquals(8,bad.context().get("projectId"));
+    }
+    @Test void explicitNullDiffersFromMissingResponseField() throws IOException {
+        var check=new LinkedHashMap<String,Object>();check.put("id","nullValue");check.put("kind","JSON_EQUALS");check.put("path","$.data");check.put("expected",null);
+        assertEquals(Boolean.FALSE,run(List.of(status(404),check),List.of(),"{\"data\":null}","404").assertion().failure);
+        assertEquals(Boolean.TRUE,run(List.of(status(404),check),List.of(),"{}","404").assertion().failure);
+    }
+
     @Test
     void schemaConformingResponsePasses() throws IOException {
         var r = run(List.of(status(200), schemaCheck()), List.of(), "{\"id\":\"o1\",\"status\":\"PAID\"}", "200");

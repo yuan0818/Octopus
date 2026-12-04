@@ -49,6 +49,7 @@ export interface Binding {
   value: unknown;
 }
 export interface ApiDocumentationExploration {
+  checks?: { area: string; state: string; explanation: string; evidenceIds: string[] }[];
   state: string; summary: string;
   scope: { repositoryKey: string; branch: string; commitId: string } | null;
   findings: { title: string; description: string; condition: string; operationRefs: string[]; evidenceIds: string[] }[];
@@ -61,7 +62,7 @@ export interface ApiDocumentationSnapshot {
   scope: { repositoryKey: string; modulePaths?: string[]; branch: string; commitId: string } | null;
   analyzerRevision: number;
   exploration?: ApiDocumentationExploration | null;
-  entries: { operation: Operation; snapshotKey: string | null; snapshotDigest: string | null; status: string; warnings: string[];
+  entries: { failure?: { code: string; message: string; retryable: boolean; nextActions: string[] }; operation: Operation; snapshotKey: string | null; snapshotDigest: string | null; status: string; warnings: string[];
     sources: { id: string; filePath: string; lineStart: number; lineEnd: number; kind: string; text: string; truncated: boolean }[] }[];
   documents: Record<string, { digest: string; openApi: unknown; warnings: string[] }>;
   warnings: string[];

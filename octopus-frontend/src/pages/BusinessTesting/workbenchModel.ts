@@ -31,9 +31,10 @@ export const defaultValue = (type: string): unknown =>
     boolean: false,
     object: {},
     array: [],
+    null: null,
   })[type];
 export const valueType = (value: unknown): string =>
-  Array.isArray(value) ? "array" : value === null ? "string" : typeof value;
+  Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
 export const statusLabel = (status: string) =>
   ({
     DRAFT: "待确认",

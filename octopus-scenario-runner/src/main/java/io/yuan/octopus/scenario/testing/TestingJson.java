@@ -31,7 +31,7 @@ public final class TestingJson {
                         if(type.getRawType()==ApiTestPlanningService.ReadEvent.class)
                             for(String field:java.util.List.of("options","result"))if(object.has(field) && object.get(field).isJsonNull())object.remove(field);
                         for (String field : java.util.List.of("preparation", "poll", "steps", "executionSteps", "endAtStepRef", "cleanup", "suppressedOutputCalls", "generatedFrom", "authorizationRef",
-                                "taskId", "intentId", "round", "expectationSources", "observationIds", "flags", "observationId", "category", "caseKey", "preconditionNotes", "reviewTarget"))
+                                "taskId", "intentId", "round", "expectationSources", "observationIds", "flags", "observationId", "category", "caseKey", "preconditionNotes", "reviewTarget", "design"))
                             if(object.has(field) && object.get(field).isJsonNull()) object.remove(field);
                     }
                     treeAdapter.write(out,tree);
@@ -70,6 +70,11 @@ public final class TestingJson {
             var fields = new java.util.HashMap<String, java.lang.reflect.Type>();
             for (var field : cls.getRecordComponents())
                 fields.put(field.getName(), field.getGenericType());
+            // Explicit JSON null is a value; an omitted oracle is not. Check before record conversion.
+            if(fields.containsKey("expected") && fields.containsKey("kind") && value.getAsJsonObject().has("kind")
+                    && "JSON_EQUALS".equals(value.getAsJsonObject().get("kind").getAsString())
+                    && !value.getAsJsonObject().has("expected"))
+                throw new IllegalArgumentException("JSON_EQUALS 缺少 expected；允许显式 null");
             value.getAsJsonObject()
                     .entrySet()
                     .forEach(

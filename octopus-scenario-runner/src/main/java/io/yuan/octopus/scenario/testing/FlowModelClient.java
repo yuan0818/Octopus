@@ -10,7 +10,9 @@ import java.util.*;
 /** Uses the existing Agent model registry and adapters through the review service. */
 @Component
 public class FlowModelClient {
-    public record Model(String name, String provider, String modelId) {}
+    public record Model(String name, String provider, String modelId, Integer contextWindowTokens, Integer maxTokens) {
+        public Model(String name,String provider,String modelId){this(name,provider,modelId,null,null);}
+    }
     public record Response(String content, String model, String finishReason, Integer completionTokens, Integer maxOutputTokens) {
         public Response(String content,String model){this(content,model,null,null,null);}
         public boolean outputTruncated(){return "length".equals(finishReason) || "max_tokens".equals(finishReason);}
@@ -22,6 +24,12 @@ public class FlowModelClient {
     public FlowModelClient(@Value("${scenario.testing.review-url:http://localhost:8083}") String url) { this(url,Duration.ofSeconds(260)); }
     FlowModelClient(String url,Duration timeout) { this.url=url;this.requestTimeout=timeout; }
     public List<Model> models() { return Arrays.asList(read(send("/models", null), Model[].class)); }
+    /** Read the registry for each task/phase so model edits take effect without restarting workers. */
+    public int inputTokenBudget(String selected) {
+        var model=models().stream().filter(m->selected==null || selected.isBlank() || selected.equals(m.name())).findFirst()
+                .orElseThrow(()->new FlowFailure(FlowFailure.Code.MODEL_CONFIG));
+        return io.yuan.octopus.infra.common.ModelContextLimits.budget(model.contextWindowTokens(),model.maxTokens()).inputTokens();
+    }
     public Response suggest(String model, String goal, List<Map<String, Object>> background, List<Map<String, Object>> operations, Map<String, Object> path) {
         return read(send("/suggest", Map.of("model", model == null ? "" : model, "goal", goal, "background", background, "operations", operations, "path", path)), Response.class);
     }
@@ -107,6 +115,8 @@ public class FlowModelClient {
             case "/verification" -> "VERIFICATION";
             case "/plan-ordered" -> "ORDERED_PLAN";
             case "/workspace-plan" -> "WORKSPACE_PLAN";
+            case "/api-documentation-plan" -> "API_DOCUMENTATION";
+            case "/api-test-plan" -> "API_TEST_DESIGN";
             case "/repository-background" -> "REPOSITORY_BACKGROUND";
             case "/repository-chat" -> "REPOSITORY_CHAT";
             case "/repository-stage" -> "REPOSITORY_STAGE";
@@ -139,7 +149,7 @@ public class FlowModelClient {
             if (body == null) builder.GET(); else builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(canonical(body)));
             var response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
-                var code=switch(response.statusCode()) { case 401,403 -> FlowFailure.Code.MODEL_AUTH; case 429 -> FlowFailure.Code.MODEL_RATE_LIMIT; case 408,504 -> FlowFailure.Code.MODEL_TIMEOUT; default -> FlowFailure.Code.MODEL_UNAVAILABLE; };
+                var code=switch(response.statusCode()) { case 400,413,422 -> FlowFailure.Code.MODEL_REQUEST_INVALID; case 401,403 -> FlowFailure.Code.MODEL_AUTH; case 429 -> FlowFailure.Code.MODEL_RATE_LIMIT; case 408,504 -> FlowFailure.Code.MODEL_TIMEOUT; default -> FlowFailure.Code.MODEL_UNAVAILABLE; };
                 Integer upstream=response.statusCode();
                 try {
                     var bodyJson=com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();

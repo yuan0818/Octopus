@@ -5,6 +5,26 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 
 class OrderedFlowPlanningTest {
+    @Test void largeResponseContractsAreSummarizedOnlyForPlanningAndRemainIntactForCompletion() {
+        var store=mock(BusinessKnowledgeStore.class);var model=mock(FlowModelClient.class);
+        when(model.inputTokenBudget(any())).thenReturn(60000);
+        var base=TestingFixtures.login();
+        var responses=Map.<String,Object>of("200",Map.of("description","detail".repeat(42000)),"401",Map.of("description","unauthorized"));
+        var operation=new TestingModel.Operation(base.operationId(),base.revision(),base.system(),base.service(),base.method(),base.path(),base.inputs(),base.requestSchema(),responses,base.implementations(),base.source(),base.requiresCapabilities(),base.securityProfile());
+        when(store.operation(operation.ref())).thenReturn(operation);
+        var plan=new OrderedFlowPlanningService.Plan("登录",List.of(new OrderedFlowPlanningService.PlannedStep("login","登录","SERIAL",List.of(operation.ref()),"登录契约")),List.of(),List.of());
+        when(model.planOrdered(any(),anyMap())).thenAnswer(inv->{
+            Map<String,Object> context=inv.getArgument(1);
+            assertTrue(TestingJson.canonical(context).length()<240000);
+            var facts=(Map<?,?>)((List<?>)context.get("operations")).getFirst();
+            assertEquals(Set.of("200","401"),new HashSet<>((List<?>)facts.get("responseStatuses")));
+            assertFalse(facts.containsKey("responseSchema"));assertNotNull(context.get("contractDetail"));
+            return new FlowModelClient.Response(TestingJson.canonical(plan),"model");
+        });
+        var result=new OrderedFlowPlanningService(store,model).generate(new OrderedFlowPlanningService.Request("登录",List.of(operation.ref()),"model"));
+        assertEquals(responses,result.operations().getFirst().responseSchema());
+        assertTrue(result.flow().testPoints().getFirst().assertions().get("login_call_0").isEmpty(),"不能将契约中的第一个 2xx 当作条件预期");
+    }
     @Test void repositoryPlanningSuppliesDiscoveredApisAndRegistersOnlyThoseUsedByTheDraft() {
         var store=mock(BusinessKnowledgeStore.class);var model=mock(FlowModelClient.class);var repositories=mock(RepositoryPlanningContext.class);
         var scope=new RepositoryPlanningContext.Scope("repo:orders",null,"main","a".repeat(40));
@@ -23,7 +43,7 @@ class OrderedFlowPlanningTest {
         verify(model).planOrdered(isNull(),argThat(c->facts.equals(c.get("repository")) && ((List<?>)c.get("operations")).size()==2));
         verify(store).saveOperation(first);verifyNoMoreInteractions(store);
         assertThrows(IllegalArgumentException.class,()->service.generate(new OrderedFlowPlanningService.Request("下单",List.of("foreign@v1"),null,null,null,null,scope)));
-        verifyNoMoreInteractions(model);
+        verify(model).inputTokenBudget(isNull());verifyNoMoreInteractions(model);
     }
     @Test void followUpCarriesDocumentContentHistoryAndPreviousPlan() {
         var store=mock(BusinessKnowledgeStore.class);var model=mock(FlowModelClient.class);

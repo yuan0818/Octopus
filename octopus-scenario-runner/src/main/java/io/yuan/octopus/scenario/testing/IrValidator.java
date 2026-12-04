@@ -168,7 +168,7 @@ public class IrValidator {
                 identifier(assertion.id(), "assertion id");
                 require(assertionIds.add(assertion.id()), "Duplicate assertion id");
                 require(
-                        Set.of("STATUS_EQUALS", "JSON_EQUALS", "JSON_EXISTS", DatastoreChecks.KIND, ResponseSchemaChecks.KIND)
+                        Set.of("STATUS_EQUALS", "JSON_EQUALS", "JSON_EXISTS", "JSON_EQUALS_CONTEXT", "JSON_CONTAINS_CONTEXT", DatastoreChecks.KIND, ResponseSchemaChecks.KIND)
                                 .contains(assertion.kind()),
                         "Unsupported assertion: " + assertion.kind());
                 if (ResponseSchemaChecks.KIND.equals(assertion.kind())) {
@@ -185,7 +185,14 @@ public class IrValidator {
                                     && n.intValue() >= 100
                                     && n.intValue() <= 599,
                             "Invalid expected HTTP status");
-                } else jsonPath(assertion.path());
+                } else {
+                    jsonPath(assertion.path());
+                    if(ContextAssertions.supports(assertion.kind())) {
+                        var reference=ContextAssertions.reference(assertion.expected());
+                        context(reference.key(),reference.type(),variables,producers,dependencies.get(step.id()));
+                        require(!variables.get(reference.key()).sensitive(),"敏感变量不能作为公开响应比较预期");
+                    }
+                }
             }
             for (var constraint : step.states()) {
                 StateModel model = states.get(constraint.modelId());

@@ -59,7 +59,7 @@ public class ModelIntentSource {
         var request = context(c, 1, null, List.of());
         int formatCorrections = 0;
         while (true) {
-            var response = models.casePlan(c.model(), io.yuan.octopus.scenario.testing.ModelEvidenceContext.fit(request, Set.of()), c.timeout());
+            var response = models.casePlan(c.model(), io.yuan.octopus.scenario.testing.ModelEvidenceContext.fit(request, Set.of(), models.inputTokenBudget(c.model())), c.timeout());
             try {
                 var output = parseJson(response.content(), PlanOutput.class);
                 var groups = OrderedFlows.prefix(c.flow(), c.base());
@@ -103,7 +103,7 @@ public class ModelIntentSource {
         int formatCorrections = 0, semanticCorrections = 0;
         List<String> lastViolations = List.of();
         while (true) {
-            var response = models.casePlan(c.model(), io.yuan.octopus.scenario.testing.ModelEvidenceContext.fit(request, Set.of()), c.timeout());
+            var response = models.casePlan(c.model(), io.yuan.octopus.scenario.testing.ModelEvidenceContext.fit(request, Set.of(), models.inputTokenBudget(c.model())), c.timeout());
             GenerationPlan next;
             try {
                 var output = parseJson(response.content(), PlanOutput.class);
@@ -246,7 +246,6 @@ public class ModelIntentSource {
             try { IrValidator.jsonPath(path); } catch (IllegalArgumentException e) { issues.add("断言路径无效: " + a.path()); continue; }
             if (!"JSON_EQUALS".equals(a.kind()) && !"JSON_EXISTS".equals(a.kind())) { issues.add("不支持的断言类型: " + a.kind()); continue; }
             Object expected = "JSON_EXISTS".equals(a.kind()) ? Boolean.TRUE : a.expected();
-            if ("JSON_EQUALS".equals(a.kind()) && expected == null) { issues.add("JSON_EQUALS 需要预期值"); continue; }
             if (positive) expectations.removeIf(e -> e.callId().equals(call.id())
                     && a.kind().equals(e.assertion().kind()) && path.equals(normalizePath(e.assertion().path())));
             var assertion = new Assertion("neg_" + (++index), a.kind(), path, expected);

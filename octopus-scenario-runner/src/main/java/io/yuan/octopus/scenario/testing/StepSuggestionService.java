@@ -148,7 +148,7 @@ public class StepSuggestionService {
                 "instruction", "输出 memory 是记忆草稿，不是 upstreamMemories 的已存储对象。四个字段全部必填；evidenceIds 是本次实际引用的源码编号数组，只能选 allowedEvidenceIds，不能复制上游 evidence 对象或省略该字段。没有引用时显式返回空数组，不伪造证据。"));
         int formatCorrections = 0; int patchCorrections = 0;
         for (;;) {
-            var response = llm.step(request.model(), ModelEvidenceContext.fit(modelContext, localSourceIds), deadline.next(STEP_CALL));
+            var response = llm.step(request.model(), ModelEvidenceContext.fit(modelContext, localSourceIds, llm.inputTokenBudget(request.model())), deadline.next(STEP_CALL));
             var toolCalls = functionLoop == null ? null : io.yuan.octopus.scenario.extension.FunctionToolLoop.toolCalls(response.content());
             if (toolCalls != null) {
                 if (functionLoop.exhausted()) {
@@ -295,7 +295,7 @@ public class StepSuggestionService {
                 int snippetLimit=Math.min(3000,72000/Math.max(1,ids.size()));
                 analysis.sources().stream().filter(s->ids.contains(s.id())).forEach(s->repositorySources.putIfAbsent(s.id(),new RepositoryCatalogClient.SourceEvidence(s.id(),s.projectId(),s.commitId(),s.filePath(),s.lineStart(),s.lineEnd(),s.kind(),s.text().substring(0,Math.min(snippetLimit,s.text().length())),s.truncated() || s.text().length()>snippetLimit)));
                 versions.add(hash(analysis.report()));
-            } else value.put("repositoryAnalysisStatus","此版本尚未进行仓库背景分析，无法仅从 Controller 判定完整入口规则");
+            } else value.put("repositoryAnalysisStatus","此版本尚无已采用的仓库背景，无法仅从 Controller 判定完整入口规则；继续依据已有契约与源码补全，未查明项保留缺口");
             values.add(value);
             // Configuration versions and runtime URLs participate in invalidation, never in the model payload.
             versions.add(Arrays.asList(scope.key(), module.modulePath(), root.own().version(), own.own().version(), own.effective()));

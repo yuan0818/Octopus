@@ -61,7 +61,7 @@ export const projectContextApi = {
   adoptRepositoryTask: (id: string) => http.post(`/repository-analysis/tasks/${encodeURIComponent(id)}/adopt`).then(r => r.data),
   repositoryTaskAction: (id: string, action: "resume" | "cancel") => http.post<RepositoryAnalysis>(`/repository-analysis/tasks/${encodeURIComponent(id)}/${action}`).then(r => r.data),
   askRepositoryBackground: (body: { scope: RepositoryAnalysisRequest; modulePath: string; question: string; backgroundTaskId?: string; history: { role: string; content: string }[] }) =>
-    http.post<{ answer: string; evidenceIds: string[]; model: string; backgroundUpdatedAt: string | null }>("/repository-analysis/chat", body, { timeout: 270000 }).then(r => r.data),
+    http.post<{ answer: string; evidenceIds: string[]; model: string; backgroundUpdatedAt: string | null; adoption?: {state: string; taskId: string; adoptedAt: string; commitId: string} }>("/repository-analysis/chat", body, { timeout: 270000 }).then(r => r.data),
   repositoryAnalysis: (params: RepositoryAnalysisRequest) => http.get<RepositoryAnalysis | null>("/repository-analysis", { params }).then(r => r.data || null),
   startRepositoryAnalysis: (body: RepositoryAnalysisRequest) => http.post<RepositoryAnalysis>("/repository-analysis", body).then(r => r.data),
   cancelRepositoryAnalysis: (body: RepositoryAnalysisRequest) => http.post<RepositoryAnalysis>("/repository-analysis/cancel", body).then(r => r.data),

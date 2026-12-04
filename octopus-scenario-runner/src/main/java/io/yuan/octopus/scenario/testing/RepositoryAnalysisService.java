@@ -25,6 +25,7 @@ public class RepositoryAnalysisService {
         String taskId=UUID.randomUUID().toString();Request request;String state="QUEUED",model,createdAt=Instant.now().toString(),updatedAt=createdAt;
         RepositoryCatalogClient.BackgroundPacket packet;Report report;FlowFailure.Detail failure;
         RepositoryCatalogClient.Inventory inventory; RepositoryAnalysisWorkflow.Plan plan;
+        int protocolFailures,modelCalls;
         int synthesisAttempts; List<RepositoryAnalysisWorkflow.TaskRun> tasks; String currentTaskId,previousFailure; List<String> summarizedTaskIds;
         Map<String,Object> lastFormatDiagnostic;
         Map<String,Object> lastValidationDiagnostic;
@@ -60,8 +61,8 @@ public class RepositoryAnalysisService {
     public View reference(String key,String branch,String commit,String environment) {
         var adopted=store.adopted(id(new Request(key,branch,commit,environment,"")));
         if(adopted!=null)return view(adopted.run());
-        if(store.get(id(new Request(key,branch,commit,environment,"")))!=null)
-            throw new FlowFailure(FlowFailure.Code.CONTEXT_UNAVAILABLE,null,"该版本尚无已采用背景，请在任务历史中采用已完成的结论后再补全步骤");
+        // A separate draft/running analysis must not turn optional background into a prerequisite.
+        // Only adopted conclusions are supplied; callers retain their explicit coverage gap otherwise.
         return null;
     }
 
@@ -116,9 +117,9 @@ public class RepositoryAnalysisService {
         if(ids==null)return;
         for(int i=0;i<ids.size() && issues.size()<12;i++) {
             String id=ids.get(i);var source=sources.get(id);
-            if(source!=null && !source.kind().equals("UNSUPPORTED") && !source.text().isBlank())continue;
+            if(source!=null && !Set.of("UNSUPPORTED","SOURCE_INDEX").contains(source.kind()) && !source.text().isBlank())continue;
             issues.add(Map.of("field",path+"["+i+"]","reference",id!=null && id.matches("S[1-9][0-9]{0,4}")?id:"<invalid>",
-                    "reason",source==null?"UNKNOWN_REFERENCE":source.kind().equals("UNSUPPORTED")?"UNSUPPORTED_SOURCE":"EMPTY_SOURCE"));
+                    "reason",source==null?"UNKNOWN_REFERENCE":source.kind().equals("UNSUPPORTED")?"UNSUPPORTED_SOURCE":source.kind().equals("SOURCE_INDEX")?"NAVIGATION_ONLY":"EMPTY_SOURCE"));
         }
     }
     /** Only fixed schema paths, numeric indices/counts and static instructions enter this diagnostic. */
@@ -132,7 +133,7 @@ public class RepositoryAnalysisService {
         reportRequire(r.summary().length()<=4000,"report.summary 共 "+r.summary().length()+" 字符，最多允许 4000 字符");
         reportRequire(r.modules()!=null,"report.modules 缺少列表");reportRequire(r.modules().size()<=64,"report.modules 共 "+r.modules().size()+" 项，最多允许 64 项");
         reportRequire(r.rules()!=null,"report.rules 缺少列表");reportRequire(r.rules().size()<=40,"report.rules 共 "+r.rules().size()+" 项，最多允许 40 项，请合并相关规则");
-        var modules=packet.modules().stream().map(RepositoryCatalogClient.Module::modulePath).toList();var evidence=packet.sources().stream().filter(s->!s.kind().equals("UNSUPPORTED") && !s.text().isBlank()).map(RepositoryCatalogClient.SourceEvidence::id).toList();
+        var modules=packet.modules().stream().map(RepositoryCatalogClient.Module::modulePath).toList();var evidence=packet.sources().stream().filter(s->!Set.of("UNSUPPORTED","SOURCE_INDEX").contains(s.kind()) && !s.text().isBlank()).map(RepositoryCatalogClient.SourceEvidence::id).toList();
         lines(r.questions(),30,"report.questions");
         for(int i=0;i<r.modules().size();i++) {
             var m=r.modules().get(i);String field="report.modules["+i+"]";

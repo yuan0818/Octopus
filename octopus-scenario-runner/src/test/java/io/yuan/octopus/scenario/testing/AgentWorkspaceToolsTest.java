@@ -8,6 +8,22 @@ import org.junit.jupiter.api.Test;
 import io.yuan.octopus.scenario.generation.CaseGenerationService;
 
 class AgentWorkspaceToolsTest {
+    @Test void existingFlowStillInvestigatesDocumentationBeforeAdaptingItsContracts() {
+        tools.documentation=mock(ApiDocumentationService.class);tools.contracts=mock(FlowContractService.class);
+        var session=new Session();session.baseline=TestingFixtures.flow();
+        var turn=new Turn();turn.context=new Context(null,null,null,null,null,"test",null);turn.goal="补齐现有链路文档";
+        turn.skill=io.yuan.octopus.infra.common.BuiltinCapabilities.all().stream().filter(c->c.id().equals("GENERATE_CASES")).findFirst().orElseThrow();
+        var task=new Task();task.id="document-task";task.plan=new TaskPlan(Action.GENERATE_API_DOCS,turn.goal,"读取契约");
+        var issue=new SourceToolIssue.Detail("CONTRACT_SOURCE_MISSING","verify",false,"缺少源码",List.of("READ_FILE"));
+        var valid=new ApiDocumentationService.Entry(TestingFixtures.login(),null,null,"COMPLETE",List.of(),List.of());
+        var failed=new ApiDocumentationService.Entry(TestingFixtures.verify(),null,null,"UNRESOLVED",List.of(),List.of(),issue);
+        when(tools.documentation.generate(any(),any(),any(),any())).thenReturn(new ApiDocumentationService.Generated("digest",null,1,List.of(valid,failed),Map.of(),List.of()));
+        var result=tools.execute(session,turn,task);
+        assertTrue(result.done());assertFalse(result.needsInput());assertNull(result.draft());
+        assertEquals(1L,((Map<?,?>)result.artifact().data()).get("unresolvedCount"));
+        verify(tools.documentation).generate(argThat(r->r.scope()==null && r.operationRefs().containsAll(List.of(TestingFixtures.login().ref(),TestingFixtures.verify().ref()))),any(),any(),any());
+        verifyNoInteractions(tools.contracts,execution);
+    }
     @Test void fillingKeepsOriginalVersionAndBusinessGoalWhenPlannerShortensTheSubtask() {
         var turn = new Turn(); turn.goal = "按提交 abcdef123456 验证分析任务完成后的同版本产物";
         var task = new Task(); task.plan = new TaskPlan(Action.FILL_FLOW, "补全", "补全参数和预期");

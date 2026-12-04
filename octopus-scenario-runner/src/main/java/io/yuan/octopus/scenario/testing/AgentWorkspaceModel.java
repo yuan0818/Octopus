@@ -49,6 +49,9 @@ public final class AgentWorkspaceModel {
         public boolean executionApproved;
         /** Retry attempt of a read-only tool (code review, repository analysis); 0 for the first attempt. */
         public int attempt;
+        public WorkspaceStagePolicy policy;
+        public int recoveryAttempts;
+        public long retryAfter;
         @com.fasterxml.jackson.annotation.JsonIgnore public ExecutionProfile executionProfile;
         public String executionScenarioId;
         @com.fasterxml.jackson.annotation.JsonIgnore public RegressionBatchService.StartRequest regressionRequest;
@@ -59,9 +62,11 @@ public final class AgentWorkspaceModel {
         public BuiltinTask builtinTask;
         public io.yuan.octopus.infra.common.AgentCapability skill;
         public String state="QUEUED",phase="PLANNING",error;
+        public Map<String,Object> delivery;
         public Plan plan;
         public List<PlanningDocuments.Document> documents=new ArrayList<>();
         public OrderedFlowPlanningService.Candidate draft;
+        public List<OrderedFlowPlanningService.Candidate> drafts=new ArrayList<>();
         public List<Task> tasks=new ArrayList<>();
         public List<Memory> recalledMemories=new ArrayList<>();
         public List<Event> events=new ArrayList<>();
@@ -80,6 +85,8 @@ public final class AgentWorkspaceModel {
         public List<Turn> turns=new ArrayList<>();
         public List<Artifact> artifacts=new ArrayList<>();
         public OrderedFlowPlanningService.Candidate draft;
+        public List<OrderedFlowPlanningService.Candidate> drafts=new ArrayList<>();
+        public Map<String,FlowRevision> appliedCases=new LinkedHashMap<>();
         public Flow baseline;
         public FlowRevision applied;
         public Turn current() { return turns.isEmpty()?null:turns.getLast(); }
