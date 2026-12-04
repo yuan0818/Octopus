@@ -23,6 +23,8 @@ public class CaseGenerationEngine {
         public int formatVersion = 1;
         public String id, requestHash, createdAt, createdBy, updatedAt;
         public TaskRequest request;
+        /** Frozen, unconfirmed design input. This task can never enable business probes. */
+        public Flow draftFlow;
         public CaseEvidenceService.Evidence sourceEvidence;
         public TaskState state = TaskState.QUEUED;
         public Phase phase;
@@ -166,8 +168,10 @@ public class CaseGenerationEngine {
     record Ctx(FlowRevision revision, Flow flow, TestPoint base, Map<String, Operation> operations, Set<String> coverage) {}
 
     Ctx context(Task t) {
-        var revision = store.flow(t.request.flowId(), t.request.flowRevision());
-        require("CONFIRMED".equals(revision.status()), "请先确认作为生成依据的流程版本");
+        var revision = t.draftFlow == null ? store.flow(t.request.flowId(), t.request.flowRevision())
+                : new FlowRevision(t.draftFlow, hash(t.draftFlow), "DRAFT", null, null);
+        require(t.draftFlow == null ? "CONFIRMED".equals(revision.status()) : t.request.probe().mode() == ProbeMode.OFF,
+                "未确认草稿仅允许生成设计候选，不能开启业务探测");
         if (t.flowHash == null) t.flowHash = revision.hash();
         // PLAN-001：任务绑定确认时的流程版本，版本内容变化后停止
         require(t.flowHash.equals(revision.hash()), "作为生成依据的流程版本已改变，请重新创建任务");

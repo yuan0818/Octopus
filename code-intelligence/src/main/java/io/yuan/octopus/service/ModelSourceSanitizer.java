@@ -18,9 +18,10 @@ final class ModelSourceSanitizer {
         node.getAllContainedComments().forEach(c -> c.remove()); node.removeComment();
         node.findAll(TextBlockLiteralExpr.class).forEach(s -> s.setValue("[redacted]"));
         node.findAll(StringLiteralExpr.class).forEach(s -> {
-            String value = s.asString(); boolean keep = false;
+            String value = s.asString(); boolean keep = businessState(s,value);
             if (repository && value.matches("\\$\\{[A-Za-z0-9_.-]+(?::[^}]*)?}")) {
-                s.setString(value.replaceFirst(":.*}", "}")); return;
+                // Removing ':' changes an optional property into a required property in the evidence.
+                s.setString(value.endsWith(":}")?value:value.replaceFirst(":.+}", ":[redacted]}")); return;
             }
             if (repository && Set.of("", "MD5", "SHA-256", "SHA256", "RSA", "AES", "AES/CBC/PKCS5Padding", "AES/ECB/PKCS5Padding", "UTF-8", "utf-8", "bearer ", "Bearer ", "key", "key=", "=", "&", "on", "off").contains(value)) keep = true;
             if (value.length() <= 100 && value.matches("[A-Za-z0-9_./{}*:-]+")) {
@@ -33,6 +34,8 @@ final class ModelSourceSanitizer {
                 if (annotation != null) {
                     String name = annotation.getName().getIdentifier();
                     keep |= BINDINGS.contains(name) && (parent instanceof SingleMemberAnnotationExpr || parent instanceof MemberValuePair pair && Set.of("name", "value", "path").contains(pair.getNameAsString()));
+                    keep |= Set.of("RequestParam","RequestHeader").contains(name) && parent instanceof MemberValuePair pair
+                            && pair.getNameAsString().equals("defaultValue") && value.matches("-?[0-9]+(?:\\.[0-9]+)?|true|false");
                     keep |= repository && name.equals("ConfigurationProperties");
                     keep |= repository && Set.of("ConditionalOnProperty","NacosPropertySource","NacosConfigurationProperties").contains(name) && parent instanceof MemberValuePair pair && Set.of("name","prefix","dataId","groupId","group").contains(pair.getNameAsString());
                     keep |= repository && Set.of("SpringBootApplication", "ComponentScan").contains(name) && value.matches("[A-Za-z0-9_.*]+") && parent instanceof MemberValuePair pair && Set.of("scanBasePackages", "basePackages").contains(pair.getNameAsString());
@@ -45,4 +48,27 @@ final class ModelSourceSanitizer {
         });
         return node.toString();
     }
+    /** Preserve state-machine labels only in state positions, never arbitrary constants or messages. */
+    private static boolean businessState(StringLiteralExpr literal,String value) {
+        if(!value.matches("[A-Z][A-Z0-9_]{0,63}"))return false;
+        Node parent=literal.getParentNode().orElse(null);
+        if(parent instanceof MethodCallExpr call) {
+            String name=call.getNameAsString();int index=call.getArguments().indexOf(literal);
+            if(index==0 && Set.of("status","state","setStatus","setState","findByStatus","findByState").contains(name))return true;
+            if(index==1 && name.matches("update[A-Za-z]*(?:Status|State)"))return true;
+            if(Set.of("equals","equalsIgnoreCase").contains(name)) {
+                var other=index==0?call.getScope().orElse(null):call.getArguments().size()==1?call.getArgument(0):null;
+                return stateExpression(other);
+            }
+        }
+        if(parent instanceof ConditionalExpr)parent=parent.getParentNode().orElse(null);
+        return parent instanceof com.github.javaparser.ast.body.VariableDeclarator variable && stateName(variable.getNameAsString())
+                || parent instanceof AssignExpr assignment && stateExpression(assignment.getTarget());
+    }
+    private static boolean stateExpression(Node expression) {
+        return expression instanceof NameExpr name && stateName(name.getNameAsString())
+                || expression instanceof FieldAccessExpr field && stateName(field.getNameAsString())
+                || expression instanceof MethodCallExpr call && Set.of("getStatus","getState").contains(call.getNameAsString());
+    }
+    private static boolean stateName(String name) { return name.matches("(?i)(?:[a-z0-9_]*)(?:status|state)"); }
 }

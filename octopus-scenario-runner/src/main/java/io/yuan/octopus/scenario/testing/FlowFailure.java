@@ -50,6 +50,8 @@ public class FlowFailure extends IllegalStateException {
         // Validator messages are fixed Chinese text. Do not return Gson paths, model-generated field names or values.
         String text=error.getMessage();
         if(text!=null) {
+            if (text.startsWith("Unsupported JSON path (use fields and array indexes):"))
+                return "当前提取仅支持字段和数组下标，不支持过滤、通配符或函数；无法稳定选择的输出应留空并说明能力缺口";
             for(var entry:Map.of("预处理上下文未声明:","请求预处理引用了未声明的上下文", "预处理引用的 API 输入尚未填写:","请求预处理引用的接口入参尚未填写", "预处理只能引用前面动作的输出:","请求预处理引用了未知或后置动作的输出", "预处理绑定类型不匹配:","请求预处理的数据来源与工具参数类型不一致").entrySet())
                 if(text.startsWith(entry.getKey())) return entry.getValue();
             if(Set.of("Platform 签名必须使用实际请求 Query","Platform 签名必须使用最终请求体","Platform 签名和实际请求头必须使用同一次计算结果","请将签名结果绑定至 sign 请求头","请明确选择 MD5 或 SHA-256 算法").contains(text)) return text;

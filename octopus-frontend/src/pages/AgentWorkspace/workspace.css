@@ -113,7 +113,11 @@
 .aw-details p { overflow-wrap:anywhere; }
 .aw-details > div { border-bottom:1px solid var(--oct-border-subtle); padding-top:10px; }
 .aw-artifact { border:1px solid var(--oct-border-subtle); background:var(--oct-bg-container); border-radius:8px; padding:12px; margin-bottom:10px; font-size:12px; }
-.aw-artifact summary span { float:right; color:var(--oct-text-tertiary); font-size:10px; }
+.aw-artifact > summary > span { float:right; color:var(--oct-text-tertiary); font-size:10px; }
+.aw-api-docs > details { padding:8px 0; border-top:1px solid var(--oct-border-subtle); }
+.aw-api-docs p,.aw-api-docs summary { overflow-wrap:anywhere; }
+.aw-api-docs h5 { margin:12px 0 8px; font-size:12px; }
+.aw-api-response { margin:8px 0; padding:10px; border:1px solid var(--oct-border-subtle); border-radius:6px; }
 .aw-artifact pre { overflow-x:auto; white-space:pre-wrap; overflow-wrap:anywhere; max-height:380px; font-size:11px; line-height:1.8; color:var(--oct-text-secondary); margin-bottom:0; }
 .aw-memory.is-retired { opacity:.65; }
 .aw-memory .ant-btn { font-size:11px; }

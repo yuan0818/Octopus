@@ -11,7 +11,7 @@ public final class BuiltinSkillContent {
             "code-review", "security-review", "change-summary", "pattern-extract");
     private static final Set<String> IDS = Set.of(
             "code-review", "security-review", "change-summary", "pattern-extract",
-            "CREATE_FLOW", "EVOLVE_FLOW", "FILL_FLOW", "GENERATE_CASES", "RUN_SCENARIO",
+            "CREATE_FLOW", "EVOLVE_FLOW", "FILL_FLOW", "GENERATE_CASES", "GENERATE_API_DOCS", "RUN_SCENARIO",
             "REVIEW_CODE", "DIAGNOSE_RUN", "ANALYZE_REPOSITORY", "QUERY_REPOSITORY", "REGRESSION");
 
     private BuiltinSkillContent() {}

@@ -37,6 +37,9 @@ public class FlowModelClient {
     public Response workspacePlan(String model,Map<String,Object> context) {
         return read(send("/workspace-plan",Map.of("model",model==null?"":model,"context",context)),Response.class);
     }
+    public Response apiDocumentationPlan(String model,Map<String,Object> context,Duration timeout) {
+        return read(send("/api-documentation-plan",bounded(model,context,timeout),timeout),Response.class);
+    }
     public Response apiTestPlan(String model,Map<String,Object> context,Duration timeout) {
         return read(send("/api-test-plan",bounded(model,context,timeout),timeout),Response.class);
     }

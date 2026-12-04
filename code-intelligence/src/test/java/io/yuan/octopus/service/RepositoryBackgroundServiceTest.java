@@ -39,7 +39,7 @@ class RepositoryBackgroundServiceTest {
         String pom=RepositoryBackgroundService.dependencies("<project><artifactId>gateway</artifactId><dependencies><dependency><artifactId>component-gateway</artifactId></dependency></dependencies><properties><password>private-fixture</password></properties></project>");
         assertTrue(pom.contains("component-gateway"));assertFalse(pom.contains("private-fixture"));
     }
-    @Test void repositorySanitizerKeepsProtocolRulesButRemovesConfigurationDefaults() {
+    @Test void repositorySanitizerKeepsProtocolRulesAndDefaultPresenceButRemovesSecretValues() {
         String safe=ModelSourceSanitizer.sanitizeRepository(com.github.javaparser.StaticJavaParser.parse("""
             class CryptoAspect {
                 @Value("${token.secret:private-fixture}") String key;
@@ -53,7 +53,7 @@ class RepositoryBackgroundServiceTest {
                 }
             }
             """));
-        for(String expected:List.of("${token.secret}","sign","requestid","SHA256","key=","/auth/login","@annotation(com.example.Decrypt)","decrypt()","api-docs","\"doc\""))assertTrue(safe.contains(expected),expected);
+        for(String expected:List.of("${token.secret:[redacted]}","sign","requestid","SHA256","key=","/auth/login","@annotation(com.example.Decrypt)","decrypt()","api-docs","\"doc\""))assertTrue(safe.contains(expected),expected);
         assertFalse(safe.contains("private-fixture"));
     }
 }

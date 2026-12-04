@@ -7,10 +7,10 @@ import type { CatalogItem } from "./apiCatalogModel";
 import ApiCatalog from "./ApiCatalog";
 import { movePending, pendingCounts, pendingStep, type PendingStep } from "./stepPickerModel";
 
-export default function StepPicker({ open, flow, operations, initialScope, onClose, onAppend, onOperation, onConfigure, onResolveCode, onImport }: {
+export default function StepPicker({ open, flow, operations, initialScope, onClose, onAppend, onConfigure, onResolveCode, onImport }: {
   open: boolean; flow: Flow; operations: Operation[]; initialScope?: ContextScope; onClose: () => void;
   onAppend: (steps: PendingStep[], fill: boolean) => void; onOperation: (operation: Operation) => void;
-  onConfigure: (operation: Operation) => void; onResolveCode: (item: CatalogItem, method: string) => Promise<Operation>; onImport: () => void;
+  onConfigure: (operation: Operation) => void; onResolveCode: (item: CatalogItem, method: string, contract?: Operation) => Promise<Operation>; onImport: () => void;
 }) {
   const [pending, setPending] = useState<PendingStep[]>([]);
   const [resolving, setResolving] = useState(false);
@@ -50,8 +50,8 @@ export default function StepPicker({ open, flow, operations, initialScope, onClo
     if (committed.current || resolving || !pending.length || pending.length > room) return;
     committed.current = true; onAppend(pending, fill); setPending([]); setAnnouncement("");
   };
-  const resolve = async (item: CatalogItem, method: string) => {
-    setResolving(true); try { return await onResolveCode(item, method); } finally { setResolving(false); }
+  const resolve = async (item: CatalogItem, method: string, contract?: Operation) => {
+    setResolving(true); try { return await onResolveCode(item, method, contract); } finally { setResolving(false); }
   };
   return <Modal open={open} onCancel={close} closable={!resolving} maskClosable={false} keyboard={!resolving}
     width="min(1240px, calc(100vw - 48px))" className="bt-step-picker-modal" style={{ top: 24 }}
@@ -66,7 +66,7 @@ export default function StepPicker({ open, flow, operations, initialScope, onClo
     <div className="bt-step-picker-body">
       <section className="bt-step-picker-catalog" aria-label="选择接口目录">
         <ApiCatalog initialScope={initialScope} operations={operations} onPick={add} pickedCounts={counts}
-          pickDisabled={resolving || pending.length >= room} onOperation={onOperation} onConfigure={onConfigure} onResolveCode={resolve} />
+          pickDisabled={resolving || pending.length >= room} onConfigure={onConfigure} onResolveCode={resolve} />
         <div className="bt-step-picker-external"><span>没找到需要的接口？</span><Button type="link" size="small" disabled={resolving} onClick={onImport}>补充外部 API</Button></div>
       </section>
       <aside className="bt-step-picker-path" aria-label="本次选择的执行顺序">

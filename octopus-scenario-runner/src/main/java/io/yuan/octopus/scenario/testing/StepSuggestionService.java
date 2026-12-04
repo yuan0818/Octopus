@@ -50,13 +50,14 @@ public class StepSuggestionService {
         var prepared = contracts.prepare(request.flow(), request.nodeId());
         var warnings = new ArrayList<>(prepared.warnings());
         var selected = selected(prepared.flow()); var operation = selected.get(node(prepared.flow(), request.nodeId()).operationRef());
+        var flow = withEnvironmentVariables(prepared.flow(), selected.values(), request.environment(), warnings);
         var source = sources(operation, warnings);
         var design = request.evidence()==null?null:agentEvidence.resolve(request.evidence(),operation);
         if(design!=null)source=mergeSources(source,design.sources());
-        var backgrounds = backgrounds(prepared.flow(), request.environment(), selected);
-        return new Prepared(prepared.flow(), prepared.operations(), warnings.stream().distinct().toList(), request.nodeId(), design==null?mergeSources(source,backgrounds.get(request.nodeId()).sources()):source,
-                backgrounds.get(request.nodeId()).values(), memories.views(prepared.flow(), request.environment(), hashes(backgrounds)),
-                upstream(prepared.flow(), request.nodeId()));
+        var backgrounds = backgrounds(flow, request.environment(), selected);
+        return new Prepared(flow, prepared.operations(), warnings.stream().distinct().toList(), request.nodeId(), design==null?mergeSources(source,backgrounds.get(request.nodeId()).sources()):source,
+                backgrounds.get(request.nodeId()).values(), memories.views(flow, request.environment(), hashes(backgrounds)),
+                upstream(flow, request.nodeId()));
     }
     /**
      * 同步接口（浏览器 270 秒、Nginx 300 秒）：工具发现、格式修正和语义修正的全部模型轮次共用一个总时限，
@@ -83,6 +84,7 @@ public class StepSuggestionService {
         var flow = request.flow(); var focus = node(flow, request.nodeId()); var selected = selected(flow); var operation = selected.get(focus.operationRef());
         require(operation.inputs().keySet().containsAll(request.editableInputs()), "当前步骤包含不存在的输入参数");
         var warnings = new ArrayList<String>(); var source = sources(operation, warnings);
+        var localSourceIds = source.stream().map(RepositoryCatalogClient.SourceEvidence::id).collect(java.util.stream.Collectors.toSet());
         var backgrounds = backgrounds(flow, request.environment(), selected); var contextHashes = hashes(backgrounds);
         var design=request.evidence()==null?null:agentEvidence.resolve(request.evidence(),operation);
         source=design==null?mergeSources(source,backgrounds.get(focus.id()).sources()):mergeSources(design.sources(),source);
@@ -114,14 +116,16 @@ public class StepSuggestionService {
         path.put("reservedOutputKeys", flow.nodes().stream().flatMap(n -> n.outputs().stream()).map(Output::key).toList());
         path.put("upstreamOutputs", flow.nodes().stream().filter(n -> upstream.contains(n.id())).map(n -> Map.of("nodeId", n.id(), "label", n.label(), "outputs", n.outputs())).toList());
         path.put("workflow", flow.nodes().stream().map(n -> Map.of("id", n.id(), "label", n.label(), "method", selected.get(n.operationRef()).method(), "path", selected.get(n.operationRef()).path())).toList());
+        path.put("downstreamInputs", downstreamInputs(flow, focus.id(), selected, warnings));
         path.put("dependencies", flow.dependencies());
-        if(flow.steps()!=null) path.put("steps",flow.steps().stream().map(g -> Map.of("id",g.id(),"mode",g.mode(),"callIds",g.calls().stream().map(FlowNode::id).toList())).toList());
+        if(flow.steps()!=null) path.put("steps",flow.steps().stream().map(g -> Map.of("id",g.id(),"label",g.label(),"mode",g.mode(),"callIds",g.calls().stream().map(FlowNode::id).toList())).toList());
         path.put("testPoints", flow.testPoints().stream().filter(p -> p.covers().contains(focus.id())).map(p -> Map.of("id", p.id(), "title", p.title(),
                 "assertions", p.assertions().getOrDefault(focus.id(), List.of()), "inputOverrides", p.inputOverrides().getOrDefault(focus.id(), Map.of()))).toList());
         var modelContext = new LinkedHashMap<String, Object>(); modelContext.put("goal", request.goal());
         modelContext.put("path", FlowFillValidator.modelPath(path)); modelContext.put("operation", operation);
         modelContext.put("background", backgrounds.get(focus.id()).values()); modelContext.put("sources", source);
-        if(design!=null)modelContext.put("testDesign",Map.of("reference",request.evidence(),"reply",design.reply(),"testItems",design.testItems(),"questions",design.questions(),
+        if(design!=null)modelContext.put("testDesign",Map.of("reference",request.evidence(),"reply",design.reply(),"testItems",design.testItems().stream()
+                        .filter(item -> item.evidenceIds().stream().anyMatch(localSourceIds::contains) || ApiTestPlanningService.mentionsRoute(canonical(item), operation.path())).toList(),"questions",design.questions(),
                 "instruction","这些是同一仓库版本已经完成的测试设计与源码取证。结合 sources 复核并填入当前调用的参数传递、输出和断言；不要把源码已明确回答的问题重新交给用户。候选测试设计不是运行证明，缺失的部署地址、测试目录或凭据不能编造。"));
         modelContext.put("coverage", Map.of("provided", List.of("当前 API 契约", "所列版本源码片段", "人工项目/模块背景", "background.repositoryAnalysis 中已有的仓库归纳与引用；不存在即尚未分析"), "unresolved", List.of("部署环境动态配置", "运行时密钥材料、部署算法配置及扩展安装状态"), "limitation", COVERAGE_LIMIT));
         modelContext.put("preparationTools",io.yuan.octopus.preparation.PreparationTools.ALL);
@@ -144,7 +148,7 @@ public class StepSuggestionService {
                 "instruction", "输出 memory 是记忆草稿，不是 upstreamMemories 的已存储对象。四个字段全部必填；evidenceIds 是本次实际引用的源码编号数组，只能选 allowedEvidenceIds，不能复制上游 evidence 对象或省略该字段。没有引用时显式返回空数组，不伪造证据。"));
         int formatCorrections = 0; int patchCorrections = 0;
         for (;;) {
-            var response = llm.step(request.model(), new LinkedHashMap<>(modelContext), deadline.next(STEP_CALL));
+            var response = llm.step(request.model(), ModelEvidenceContext.fit(modelContext, localSourceIds), deadline.next(STEP_CALL));
             var toolCalls = functionLoop == null ? null : io.yuan.octopus.scenario.extension.FunctionToolLoop.toolCalls(response.content());
             if (toolCalls != null) {
                 if (functionLoop.exhausted()) {
@@ -241,6 +245,33 @@ public class StepSuggestionService {
             warnings.addAll(source.warnings().stream().map(w->"API 局部源码："+w).toList()); return source.sources();
         } catch (IllegalStateException e) { warnings.add("当前版本源码暂不可读取，本次仅使用已有契约与背景；可以稍后重试"); return List.of(); }
     }
+    /** Look ahead before extracting outputs; later steps cannot add outputs to an earlier node. */
+    private List<Map<String, Object>> downstreamInputs(Flow flow, String nodeId, Map<String, Operation> selected, List<String> warnings) {
+        var ancestors = FlowFillValidator.ancestors(flow);
+        var inputs = new HashMap<String, Map<String, Port>>();
+        var targets = new LinkedHashMap<String, List<String>>();
+        for (var next : flow.nodes()) if (ancestors.getOrDefault(next.id(), Set.of()).contains(nodeId)) {
+            var operation = selected.get(next.operationRef());
+            targets.computeIfAbsent(operation.ref(), key -> new ArrayList<>()).add(next.id());
+            inputs.computeIfAbsent(operation.ref(), key -> {
+                if (operation.requestSchema() != null || operation.implementations().size() != 1) return operation.inputs();
+                try {
+                    var impl = operation.implementations().getFirst();
+                    var contract = catalog.contract(impl, operation.method(), operation.path());
+                    if (contract == null) return operation.inputs();
+                    require(contract.projectId() == impl.projectId() && impl.commitId().equals(contract.commitId()) && impl.branch().equals(contract.branch())
+                            && impl.signature().replaceAll("\\s+", "").equals(contract.signature().replaceAll("\\s+", ""))
+                            && operation.method().equals(contract.httpMethod()) && operation.path().equals(contract.path()), "后续接口契约与所选版本不一致");
+                    return contract.inputs();
+                } catch (IllegalStateException unavailable) {
+                    warnings.add("后续接口 " + operation.method() + " " + operation.path() + " 的契约暂不可读取，参数需求可能不完整");
+                    return operation.inputs();
+                }
+            });
+        }
+        return targets.entrySet().stream().map(entry -> Map.<String, Object>of("nodeIds", entry.getValue(),
+                "method", selected.get(entry.getKey()).method(), "path", selected.get(entry.getKey()).path(), "inputs", inputs.get(entry.getKey()))).toList();
+    }
     private Map<String, Background> backgrounds(Flow flow, String environment, Map<String, Operation> selected) {
         var scopes = selected.values().stream().anyMatch(o -> !o.implementations().isEmpty()) ? catalog.scopes() : List.<RepositoryCatalogClient.Scope>of();
         Map<String, Background> cache = new HashMap<>(); Map<String, Background> result = new LinkedHashMap<>();
@@ -270,6 +301,26 @@ public class StepSuggestionService {
             versions.add(Arrays.asList(scope.key(), module.modulePath(), root.own().version(), own.own().version(), own.effective()));
         }
         return new Background(values, hash(Arrays.asList(operation.ref(), values, versions, io.yuan.octopus.preparation.PreparationTools.ALL)),List.copyOf(repositorySources.values()));
+    }
+    /** Declare configured inputs before filling. Runtime values still come from ExecutionDefaultsService. */
+    private Flow withEnvironmentVariables(Flow flow, Collection<Operation> operations, String environment, List<String> warnings) {
+        var projects = operations.stream().flatMap(o -> o.implementations().stream()).map(Implementation::projectId).collect(java.util.stream.Collectors.toSet());
+        var candidates = new TreeMap<String, Map<String, ProjectContextService.EnvironmentVariable>>();
+        if (!projects.isEmpty()) for (var scope : catalog.scopes()) for (var module : scope.modules()) if (projects.contains(module.projectId())) {
+            for (var variable : contexts.resolve(scope.key(), module.modulePath(), environment).effective().variables())
+                candidates.computeIfAbsent(variable.key(), k -> new TreeMap<>()).put(hash(List.of(variable.type(), variable.value())), variable);
+        }
+        var declared = new TreeMap<>(flow.initialContext());
+        var outputKeys = flow.nodes().stream().flatMap(n -> n.outputs().stream()).map(Output::key).collect(java.util.stream.Collectors.toSet());
+        candidates.forEach((key, values) -> {
+            if (values.size() != 1) { warnings.add("环境变量 " + key + "：关联模块存在不同值或类型，请明确选择"); return; }
+            var variable = new Variable(values.values().iterator().next().type(), false);
+            if (declared.containsKey(key)) {
+                if (!declared.get(key).type().equals(variable.type())) warnings.add("环境变量 " + key + "：与已有流程声明类型不匹配，保留原声明");
+            } else if (outputKeys.contains(key)) warnings.add("环境变量 " + key + "：与步骤输出重名，未自动声明");
+            else declared.put(key, variable);
+        });
+        return new Flow(flow.flowId(), flow.revision(), flow.name(), declared, flow.nodes(), flow.dependencies(), flow.stateModels(), flow.testPoints(), flow.steps(), flow.cleanup());
     }
     private static List<RepositoryCatalogClient.SourceEvidence> mergeSources(List<RepositoryCatalogClient.SourceEvidence> local,List<RepositoryCatalogClient.SourceEvidence> repository) {
         var sources=new LinkedHashMap<String,RepositoryCatalogClient.SourceEvidence>();local.forEach(s->sources.put(s.id(),s));repository.forEach(s->sources.putIfAbsent(s.id(),s));return sources.values().stream().limit(180).toList();

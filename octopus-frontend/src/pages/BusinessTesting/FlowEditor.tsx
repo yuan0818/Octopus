@@ -88,7 +88,7 @@ export default function FlowEditor({
   onReview: (mode: "cases" | "scenario", pointId?: string) => void;
   onImport: () => void;
   onOperation: (operation: Operation) => void;
-  onResolveCode: (item: CatalogItem, method: string) => Promise<Operation>;
+  onResolveCode: (item: CatalogItem, method: string, contract?: Operation) => Promise<Operation>;
   onConfigure: (operation: Operation) => void;
   initialScope?: ContextScope;
   initialPointId?: string;
@@ -168,7 +168,7 @@ export default function FlowEditor({
   const addBatch = (steps: PendingStep[], fill: boolean) => {
     const next = appendPending(flow, steps);
     onChange(next); setAddOpen(false);
-    if (fill) openWorkspace('/agent', { state: { draft: next, task: 'FILL_FLOW', goal: '请补齐当前链路的契约、参数、数据传递和验证规则。',
+    if (fill) openWorkspace('/agent', { state: { draft: next, task: 'GENERATE_CASES', goal: '请补齐当前链路的契约、参数、数据传递和验证规则。',
       context: { ...emptyAgentContext(), repository: initialScope?.repositoryKey ? initialScope : null, flowId: next.flowId, flowRevision: next.revision } } });
     else message.success(`已按顺序加入 ${steps.length} 个步骤，可继续编排或使用 AI 补全`);
   };
@@ -276,7 +276,7 @@ export default function FlowEditor({
         <Space wrap className="bt-editor-actions">
           {point && !cleanup && <CaseGenerationPanel flow={flow} saved={saved} pointId={point.id} onAdopted={(next,id)=>{setHistory({flowId:next.definition.flowId,undo:[],redo:[]});onAdopted(next,id);if(id)setPointId(id);}}/>}
           <OrderedFlowPlanner flow={flow} initialScope={initialScope} />
-          {flow.nodes.length > 0 && <AgentEntry draft={flow} context={{repository:initialScope?.repositoryKey ? initialScope : null,flowId:flow.flowId,flowRevision:flow.revision}} task="FILL_FLOW" label="补全参数与预期" />}
+          {flow.nodes.length > 0 && <AgentEntry draft={flow} context={{repository:initialScope?.repositoryKey ? initialScope : null,flowId:flow.flowId,flowRevision:flow.revision}} task="GENERATE_CASES" goal="补齐当前流程的参数、数据传递和预期，保留人工配置并生成用例。" label="补全参数与预期" />}
           <Button
             icon={<SettingOutlined />}
             onClick={() => setSettingsOpen(true)}

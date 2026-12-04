@@ -27,9 +27,32 @@ public class RepositoryCatalogClient {
         return GSON.fromJson(get("/api/query/repository-exploration?key="+enc(key)+"&branch="+enc(branch)+"&commitId="+enc(commit)),Inventory.class);
     }
     public List<SourceEvidence> readFiles(RepositoryAnalysisService.Request r,List<String> files) {
+        return readSource("/read",Map.of("repositoryKey",r.repositoryKey(),"branch",r.branch(),"commitId",r.commitId(),"files",files));
+    }
+    public List<SourceEvidence> readMethods(RepositoryPlanningContext.Scope scope,List<String> targets) {
+        return readSource("/read-methods",Map.of("repositoryKey",scope.repositoryKey(),"branch",scope.branch(),"commitId",scope.commitId(),"targets",targets));
+    }
+    public record FileRead(io.yuan.octopus.infra.common.SourceExploration.File file,SourceEvidence evidence) {}
+    public <T> T explore(RepositoryPlanningContext.Scope scope,String action,io.yuan.octopus.infra.common.SourceExploration.Options options,Class<T> type) {
+        if(!Set.of("tree","search","file").contains(action))throw new IllegalArgumentException("未知源码工具");
+        var body=Map.of("repositoryKey",scope.repositoryKey(),"branch",scope.branch(),"commitId",scope.commitId(),"options",options);
+        return GSON.fromJson(sourceRequest("/"+action,body),type);
+    }
+    private JsonElement sourceRequest(String path,Map<String,Object> body) {
         try {
-            var body=Map.of("repositoryKey",r.repositoryKey(),"branch",r.branch(),"commitId",r.commitId(),"files",files);
-            var response=http.send(HttpRequest.newBuilder(URI.create(url+"/api/query/repository-exploration/read")).timeout(Duration.ofSeconds(60)).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(canonical(body))).build(),HttpResponse.BodyHandlers.ofString());
+            var response=http.send(HttpRequest.newBuilder(URI.create(url+"/api/query/repository-exploration"+path)).timeout(Duration.ofSeconds(60)).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(canonical(body))).build(),HttpResponse.BodyHandlers.ofString());
+            var root=JsonParser.parseString(response.body()).getAsJsonObject();
+            if(response.statusCode()==400 || root.has("code") && root.get("code").getAsInt()==400)
+                throw new IllegalArgumentException(root.has("message")?root.get("message").getAsString():"源码工具参数无效");
+            if(response.statusCode()!=200 || !root.has("data") || root.get("data").isJsonNull())throw new FlowFailure(FlowFailure.Code.CONTEXT_UNAVAILABLE);
+            return root.get("data");
+        } catch(InterruptedException e){Thread.currentThread().interrupt();throw new FlowFailure(FlowFailure.Code.WORKER_INTERRUPTED);}
+        catch(java.io.IOException e){throw new FlowFailure(FlowFailure.Code.CONTEXT_UNAVAILABLE);}
+    }
+    private List<SourceEvidence> readSource(String path,Map<String,Object> body) {
+        try {
+            var response=http.send(HttpRequest.newBuilder(URI.create(url+"/api/query/repository-exploration"+path)).timeout(Duration.ofSeconds(60)).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(canonical(body))).build(),HttpResponse.BodyHandlers.ofString());
+            if(response.statusCode()==400)throw new IllegalArgumentException("源码读取目标无效，请核对当前版本目录及方法索引中的真实路径和名称");
             if(response.statusCode()!=200)throw new FlowFailure(FlowFailure.Code.CONTEXT_UNAVAILABLE);
             var root=JsonParser.parseString(response.body()).getAsJsonObject();
             if(!root.has("data") || root.get("data").isJsonNull())throw new FlowFailure(FlowFailure.Code.CONTEXT_UNAVAILABLE);
@@ -38,8 +61,13 @@ public class RepositoryCatalogClient {
         catch(java.io.IOException e){throw new FlowFailure(FlowFailure.Code.CONTEXT_UNAVAILABLE);}
     }
     private final String url;
+    private final ApiContractSnapshotStore snapshots;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-    public RepositoryCatalogClient(@Value("${scenario.testing.query-url:http://localhost:8080}") String url) { this.url = url; }
+    public RepositoryCatalogClient(String url) { this(url, null); }
+    @org.springframework.beans.factory.annotation.Autowired
+    public RepositoryCatalogClient(@Value("${scenario.testing.query-url:http://localhost:8080}") String url, ApiContractSnapshotStore snapshots) {
+        this.url = url; this.snapshots = snapshots;
+    }
     public List<Scope> scopes() { return Arrays.asList(GSON.fromJson(get("/api/query/repository-scopes"), Scope[].class)); }
     public Scope scope(String key) {
         return scopes().stream().filter(s -> s.key().equals(key)).findFirst()
@@ -61,14 +89,42 @@ public class RepositoryCatalogClient {
         return Arrays.asList(GSON.fromJson(get("/api/query/endpoints?branch=" + enc(branch) + "&commitId=" + enc(commit)), Endpoint[].class));
     }
     public Contract contract(TestingModel.Implementation implementation, String method, String path) {
+        if (snapshots != null) return sourceContext(implementation, method, path).contract();
         return GSON.fromJson(get("/api/query/endpoint-contract?projectId=" + implementation.projectId()
                 + "&branch=" + enc(implementation.branch()) + "&commitId=" + enc(implementation.commitId())
                 + "&signature=" + enc(implementation.signature()) + "&httpMethod=" + enc(method) + "&path=" + enc(path)), Contract.class);
     }
     public SourceContext sourceContext(TestingModel.Implementation implementation, String method, String path) {
-        return GSON.fromJson(get("/api/query/endpoint-contract/source-context?projectId=" + implementation.projectId()
+        return contractSnapshot(implementation, method, path).context();
+    }
+    public ApiContractSnapshotStore.Snapshot contractSnapshot(TestingModel.Implementation implementation, String method, String path) {
+        String key = ApiContractSnapshotStore.key(implementation, method, path);
+        var saved = snapshots == null ? Optional.<ApiContractSnapshotStore.Snapshot>empty() : snapshots.find(key);
+        if (saved.isPresent()) {
+            validateContract(saved.get().context().contract(), implementation, method, path);
+            return saved.get();
+        }
+        var context = GSON.fromJson(get("/api/query/endpoint-contract/source-context?projectId=" + implementation.projectId()
                 + "&branch=" + enc(implementation.branch()) + "&commitId=" + enc(implementation.commitId())
                 + "&signature=" + enc(implementation.signature()) + "&httpMethod=" + enc(method) + "&path=" + enc(path)), SourceContext.class);
+        IrValidator.require(context != null && context.sources() != null && !context.sources().isEmpty(), "API 契约缺少源码证据，无法保存既定事实");
+        validateContract(context.contract(), implementation, method, path);
+        IrValidator.require(context.sources().stream().allMatch(s -> s.projectId() > 0
+                && implementation.commitId().equals(s.commitId())), "API 契约证据与所选版本不一致");
+        return snapshots == null ? new ApiContractSnapshotStore.Snapshot(key, ApiContractSnapshotStore.ANALYZER_REVISION, hash(context), context)
+                : snapshots.save(key, context);
+    }
+    static void validateContract(Contract contract, TestingModel.Implementation impl, String method, String path) {
+        IrValidator.require(contract != null && contract.projectId() == impl.projectId() && impl.branch().equals(contract.branch())
+                && impl.commitId().equals(contract.commitId()) && impl.signature().replaceAll("\\s+", "").equals(contract.signature().replaceAll("\\s+", ""))
+                && method.equals(contract.httpMethod()) && path.equals(contract.path()), "契约与所选接口版本不一致");
+    }
+    /** Discovery consumes existing facts without silently changing historical/manual contracts. */
+    public TestingModel.Operation documented(TestingModel.Operation operation) {
+        if (snapshots == null || operation.implementations().size() != 1 || !"ANALYZED_CODE".equals(operation.source().kind())) return operation;
+        var impl = operation.implementations().getFirst();
+        return snapshots.find(ApiContractSnapshotStore.key(impl, operation.method(), operation.path()))
+                .map(s -> CodeOperationFactory.withContract(operation, s.context().contract())).orElse(operation);
     }
     private JsonElement get(String path) {
         try {

@@ -27,4 +27,20 @@ public final class CodeOperationFactory {
         String value = name.replaceAll("[^A-Za-z0-9_.-]", "_"); value = value.substring(0, Math.min(100, value.length()));
         return value.matches("^[A-Za-z_].*") ? value : "project_" + value;
     }
+    static Operation withContract(Operation original, RepositoryCatalogClient.Contract contract) {
+        RepositoryCatalogClient.validateContract(contract, original.implementations().getFirst(), original.method(), original.path());
+        return withContract(original, contract.inputs(), contract.requestSchema(), contract.responseSchema());
+    }
+    static Operation withContract(Operation original, Map<String, Port> inputs, Map<String, Object> request, Map<String, Object> response) {
+        var identity = new LinkedHashMap<String, Object>();
+        identity.put("version", ApiContractSnapshotStore.ANALYZER_REVISION);
+        identity.put("operation", original.operationId()); identity.put("system", original.system()); identity.put("service", original.service());
+        identity.put("implementations", original.implementations()); identity.put("method", original.method()); identity.put("path", original.path());
+        identity.put("inputs", inputs); identity.put("request", request); identity.put("response", response);
+        identity.put("capabilities", original.requiresCapabilities()); identity.put("security", original.securityProfile());
+        String digest = hash(identity);
+        return new Operation(original.operationId(), "contract_" + digest.substring(0, 32), original.system(), original.service(),
+                original.method(), original.path(), inputs, request, response, original.implementations(),
+                new Source("CODE_CONTRACT", original.implementations().getFirst().signature(), digest), original.requiresCapabilities(), original.securityProfile());
+    }
 }

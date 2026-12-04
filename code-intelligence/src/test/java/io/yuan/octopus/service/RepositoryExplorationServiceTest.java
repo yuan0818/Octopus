@@ -4,6 +4,47 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class RepositoryExplorationServiceTest {
+    @Test void readsMethodsBeyondTruncatedPreviewWithVersionedCoordinatesAndAllOverloads() {
+        var scopes=mock(RepositoryScopeService.class);var source=mock(GitMethodSourceClient.class);String commit="c".repeat(40);
+        var module=new RepositoryScopeService.Module(1L,"app","app","main",List.of("main"));
+        when(scopes.scopes()).thenReturn(List.of(new RepositoryScopeService.Scope("repo","Example","/repo",List.of(module))));
+        when(scopes.versions("repo","main",null)).thenReturn(List.of(new RepositoryScopeService.Version(commit,List.of(1L),List.of())));
+        when(source.tree(1L,commit)).thenReturn(List.of("app/LargeService.java"));
+        StringBuilder code=new StringBuilder("class LargeService {\n");
+        for(int i=0;i<600;i++)code.append("void filler"+i+"(){ work(); }\n");
+        code.append("void finish(){ task.setStatus(\"COMPLETED\"); String password=\"private-fixture\"; }\n");
+        code.append("void finish(int id){ task.setStatus(\"FAILED\"); }\n");
+        code.append("static final int MAX_DEPTH=30;\nint normalize(int depth){ return Math.min(depth,MAX_DEPTH); }\n}\n");
+        when(source.fetchBatch(eq(1L),eq(commit),anyList())).thenReturn(List.of(code.toString()));
+        var service=new RepositoryExplorationService(scopes,source);
+        var preview=service.read(new RepositoryExplorationService.ReadRequest("repo","main",commit,null,List.of("app/LargeService.java")));
+        assertTrue(preview.getFirst().truncated());assertFalse(preview.getFirst().text().contains("COMPLETED"));
+        var methods=service.readMethods(new RepositoryExplorationService.MethodRequest("repo","main",commit,List.of("app/LargeService.java#finish")));
+        assertEquals(2,methods.size());assertEquals(602,methods.getFirst().lineStart());assertEquals(603,methods.getLast().lineStart());
+        assertNotEquals(methods.getFirst().id(),methods.getLast().id());assertNotEquals(preview.getFirst().id(),methods.getFirst().id());
+        assertTrue(methods.getFirst().text().contains("COMPLETED"));assertFalse(methods.getFirst().text().contains("private-fixture"));
+        assertFalse(methods.getFirst().truncated());assertEquals("METHOD_CODE",methods.getFirst().kind());assertEquals(commit,methods.getFirst().commitId());
+        var limits=service.readMethods(new RepositoryExplorationService.MethodRequest("repo","main",commit,List.of("app/LargeService.java#normalize")));
+        assertTrue(limits.stream().anyMatch(e->e.kind().equals("FIELD_CODE") && e.text().contains("MAX_DEPTH = 30")));
+        for(String target:List.of("../LargeService.java#finish","app/Missing.java#finish","app/LargeService.java#missing"))
+            assertThrows(IllegalArgumentException.class,()->service.readMethods(new RepositoryExplorationService.MethodRequest("repo","main",commit,List.of(target))));
+    }
+    @Test void rawExplorationReachesUnindexedModuleAndKeepsOriginalCoordinates() {
+        var scopes=mock(RepositoryScopeService.class);var source=mock(GitMethodSourceClient.class);String commit="d".repeat(40);
+        var api=new RepositoryScopeService.Module(1L,"api","api","main",List.of("main"));var gateway=new RepositoryScopeService.Module(2L,"gateway","gateway","main",List.of("main"));
+        when(scopes.scopes()).thenReturn(List.of(new RepositoryScopeService.Scope("repo","Example","/repo",List.of(api,gateway))));
+        when(scopes.versions("repo","main",null)).thenReturn(List.of(new RepositoryScopeService.Version(commit,List.of(1L),List.of(2L))));
+        String file="gateway/src/Policy.kt";
+        var options=new io.yuan.octopus.infra.common.SourceExploration.Options(file,null,null,null,null,null,null,null,null,4501,4503);
+        var raw=new io.yuan.octopus.infra.common.SourceExploration.File(commit,file,"OK",4501,4503,4503,null,"class Policy : GlobalFilter",false,List.of());
+        when(source.explore(eq("file"),any(),eq(io.yuan.octopus.infra.common.SourceExploration.File.class))).thenReturn(raw);
+        var service=new RepositoryExplorationService(scopes,source);var request=new RepositoryExplorationService.ExploreRequest("repo","main",commit,options);var read=service.readFile(request);
+        assertEquals(2L,read.evidence().projectId());assertEquals(4501,read.evidence().lineStart());assertEquals(raw.text(),read.evidence().text());assertEquals("SOURCE_LINES",read.evidence().kind());
+        verify(source,never()).tree(anyLong(),anyString());verify(source,never()).fetchBatch(anyLong(),anyString(),anyList());
+        assertThrows(IllegalArgumentException.class,()->service.readFile(new RepositoryExplorationService.ExploreRequest("repo","main","e".repeat(40),options)));
+        when(source.explore(eq("file"),any(),eq(io.yuan.octopus.infra.common.SourceExploration.File.class))).thenReturn(new io.yuan.octopus.infra.common.SourceExploration.File("e".repeat(40),file,"OK",4501,4503,4503,null,raw.text(),false,List.of()));
+        assertThrows(IllegalStateException.class,()->service.readFile(request));
+    }
     @Test void propertiesAreReadableWithoutSelectingAnEnvironment() {
         var scopes=mock(RepositoryScopeService.class);var source=mock(GitMethodSourceClient.class);String commit="b".repeat(40);
         var module=new RepositoryScopeService.Module(1L,"app","app","main",List.of("main"));

@@ -39,6 +39,13 @@ final class WorkspaceSkillPolicy {
             require(contract.workflow().isEmpty() || contract.workflow().equals(actions),"计划顺序与任务工作流不符");
             require(actions.stream().map(a->AgentCapability.tool(a).artifact()).toList().containsAll(contract.expectedArtifacts()),"计划未覆盖任务的预期产物");
             AgentCapability.validateOrder(actions);
+            if(WorkspaceCaseGeneration.unified(skill)) {
+                require(new HashSet<>(actions).size()==actions.size(),"生成用例阶段不能重复");
+                require(actions.size()>=2 && actions.getLast().equals("CHECK_FLOW") && actions.get(actions.size()-2).equals("GENERATE_CASES"),"生成用例必须在准备完成后生成候选并检查最终草稿");
+                if(actions.contains("PLAN_FLOW") && actions.contains("FILL_FLOW"))require(actions.indexOf("PLAN_FLOW")<actions.indexOf("FILL_FLOW"),"请先规划步骤再补全");
+                if(skill.revision() >= 8) require(actions.getFirst().equals("GENERATE_API_DOCS"),"生成用例前必须检查并生成目标版本的 API 文档");
+                if(actions.contains("DESIGN_CASES"))require(actions.indexOf("DESIGN_CASES") == (skill.revision() >= 8 ? 1 : 0),"请先检查 API 契约，再读取源码与设计测试");
+            }
         }
         return plan;
     }

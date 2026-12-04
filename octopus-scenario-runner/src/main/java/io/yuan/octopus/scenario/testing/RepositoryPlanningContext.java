@@ -66,7 +66,7 @@ public class RepositoryPlanningContext {
             facts.put("adoptedBackground",Map.of("taskId",Objects.toString(background.taskId(),background.id()),"report",background.report()));
         } else warnings.add("此版本暂无已采用的仓库背景，本轮依据已分析接口目录、对话和参考文件规划");
         facts.put("warnings",warnings);facts.put("totalOperations",operations.size());
-        return new Resolved(candidates,facts,new Summary(selected,root.name(),operations.size(),candidates.size(),hasBackground,List.copyOf(warnings)));
+        return new Resolved(candidates.stream().map(catalog::documented).toList(),facts,new Summary(selected,root.name(),operations.size(),candidates.size(),hasBackground,List.copyOf(warnings)));
     }
     private static Set<String> terms(String text) {
         var terms=new LinkedHashSet<String>();

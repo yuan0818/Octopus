@@ -59,7 +59,7 @@ public class ModelIntentSource {
         var request = context(c, 1, null, List.of());
         int formatCorrections = 0;
         while (true) {
-            var response = models.casePlan(c.model(), new LinkedHashMap<>(request), c.timeout());
+            var response = models.casePlan(c.model(), io.yuan.octopus.scenario.testing.ModelEvidenceContext.fit(request, Set.of()), c.timeout());
             try {
                 var output = parseJson(response.content(), PlanOutput.class);
                 var groups = OrderedFlows.prefix(c.flow(), c.base());
@@ -103,7 +103,7 @@ public class ModelIntentSource {
         int formatCorrections = 0, semanticCorrections = 0;
         List<String> lastViolations = List.of();
         while (true) {
-            var response = models.casePlan(c.model(), new LinkedHashMap<>(request), c.timeout());
+            var response = models.casePlan(c.model(), io.yuan.octopus.scenario.testing.ModelEvidenceContext.fit(request, Set.of()), c.timeout());
             GenerationPlan next;
             try {
                 var output = parseJson(response.content(), PlanOutput.class);

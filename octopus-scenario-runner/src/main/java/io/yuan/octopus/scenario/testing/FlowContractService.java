@@ -50,13 +50,7 @@ public class FlowContractService {
                 });
                 var request = derived || original.requestSchema() == null ? contract.requestSchema() : original.requestSchema();
                 var response = derived || original.responseSchema() == null ? contract.responseSchema() : original.responseSchema();
-                var identity = new LinkedHashMap<String, Object>();
-                identity.put("version", 1); identity.put("original", original);
-                identity.put("inputs", inputs); identity.put("request", request); identity.put("response", response);
-                String digest = hash(identity);
-                operation = new Operation(original.operationId(), "contract_" + digest.substring(0, 32), original.system(), original.service(),
-                        original.method(), original.path(), inputs, request, response, original.implementations(),
-                        new Source("CODE_CONTRACT", impl.signature(), digest), original.requiresCapabilities(), original.securityProfile());
+                operation = CodeOperationFactory.withContract(original, inputs, request, response);
                 if(derived && canonical(inputs).equals(canonical(original.inputs())) && canonical(request).equals(canonical(original.requestSchema()))
                         && canonical(response).equals(canonical(original.responseSchema())))operation=original;
                 validator.validateOperation(operation); operation = store.saveOperation(operation);

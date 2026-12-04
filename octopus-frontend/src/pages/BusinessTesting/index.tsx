@@ -275,8 +275,8 @@ export default function BusinessTestingPage() {
     )?.title || s.testPointId;
   const runScenario = (r: Run) => scenarios.find((s) => s.id === r.scenarioId);
   const issues = flow ? flowIssues(flow, operations) : [];
-  const resolveCode = async (item: CatalogItem, method: string) => {
-    const reference = await codeOperation(item, method);
+  const resolveCode = async (item: CatalogItem, method: string, contract?: Operation) => {
+    const reference = contract || await codeOperation(item, method);
     const existing = operations.find((operation) => refOf(operation) === refOf(reference));
     if (existing) return existing;
     const captured = await api.saveOperation(reference);
@@ -440,7 +440,7 @@ export default function BusinessTestingPage() {
     </div>
   );
   const emptyAction = (
-    <Space wrap><AgentEntry primary task="CREATE_FLOW" label="让 Agent 创建用例" context={{repository:contextScope.repositoryKey ? contextScope : null}} /><Button icon={<PlusOutlined />} onClick={newFlow}>手动编写</Button></Space>
+    <Space wrap><AgentEntry primary task="GENERATE_CASES" label="让 Agent 创建用例" context={{repository:contextScope.repositoryKey ? contextScope : null}} /><Button icon={<PlusOutlined />} onClick={newFlow}>手动编写</Button></Space>
   );
   const flowList = () =>
     latestFlows.length ? (
@@ -698,7 +698,7 @@ export default function BusinessTestingPage() {
                   导入 / 新增外部 API
                 </Button>,
               )}
-              <ApiCatalog operations={operations} onOperation={setOperationDetail}
+              <ApiCatalog operations={operations}
                 onResolveCode={resolveCode} onConfigure={configure}
                 navigationState={readCatalogView(params)}
                 onNavigationChange={update => updateQuery(query => writeCatalogView(query, update(readCatalogView(query))))}

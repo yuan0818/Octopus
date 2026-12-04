@@ -46,6 +46,7 @@ class ProjectContextServiceTest {
         assertTrue(service.get("repo:1", "auth", "production").effective().variables().isEmpty());
         assertTrue(service.get("repo:2", "auth", "test").effective().variables().isEmpty());
         String prompt = canonical(service.modelContext("repo:1", "", "test"));
+        assertEquals(false,service.modelContext("repo:1","","test").get("baseUrlConfigured"));
         assertTrue(prompt.contains("tenant")); assertFalse(prompt.contains("fixture-tenant-value"));
         var reverted = save("repo:1", "auth", "test", own.own().version(), empty(), Map.of());
         assertEquals("fixture-tenant-value", reverted.effective().variables().getFirst().value());
@@ -78,6 +79,7 @@ class ProjectContextServiceTest {
         assertTrue(cipher.decrypt(row.credentialsEncrypted).contains("fixture-password"));
         assertFalse(canonical(result).contains("fixture-user")); assertFalse(canonical(result).contains("fixture-password"));
         assertTrue(result.own().credentials().get("accounts").hasPassword());
+        assertEquals(true,service.modelContext("repo:1","","test").get("baseUrlConfigured"));
         String prompt = canonical(service.modelContext("repo:1", "", "test"));
         assertFalse(prompt.contains("fixture-user")); assertFalse(prompt.contains("fixture-password"));
         assertFalse(prompt.contains("db.internal")); assertFalse(prompt.contains("https://"));

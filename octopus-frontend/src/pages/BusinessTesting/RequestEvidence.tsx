@@ -1,4 +1,5 @@
 import { Alert, Tag, Typography } from "antd";
+import { formatHttpBody } from "./runReportModel";
 
 export type HttpRequestEvidence = {
   method?: string;
@@ -52,6 +53,6 @@ export default function RequestEvidence({ request }: { request?: HttpRequestEvid
     <pre>{request.headers || "未采集"}</pre>
     <h4>请求体{request.bodyBytes ? ` · ${request.bodyBytes} 字节` : ""}</h4>
     <CaptureNotice evidence={request} subject="请求体" />
-    {request.body ? <pre>{request.body}</pre> : <p className="bt-muted">{request.captureStatus === "CAPTURED" && !request.bodyBytes ? "无请求体" : "未采集"}</p>}
+    {request.body ? <pre>{formatHttpBody(request)}</pre> : <p className="bt-muted">{request.captureStatus === "CAPTURED" && !request.bodyBytes ? "无请求体" : "未采集"}</p>}
   </section>;
 }

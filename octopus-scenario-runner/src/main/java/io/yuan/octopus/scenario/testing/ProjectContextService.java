@@ -201,6 +201,7 @@ public class ProjectContextService {
     public Map<String, Object> modelContext(String key, String module, String environment) {
         var context = resolve(key, module, environment).effective();
         return Map.of("modulePath", module, "description", context.description(), "businessRules", context.businessRules(),
+                "baseUrlConfigured",!context.baseUrl().isBlank(),
                 "environment", environment, "variables", context.variables().stream().map(v -> Map.of("key", v.key(), "type", v.type())).toList(), "connections", context.connections().stream()
                         .map(c -> Map.of("id", c.id(), "name", c.name(), "kind", c.kind(), "notes", c.notes())).toList());
     }

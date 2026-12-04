@@ -8,6 +8,142 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class EndpointContractServiceTest {
+    @Test void parameterContractsPreserveHeadersLiteralBoundsNestedValidationAndOptionalBodyPresence() {
+        var api=add("app.Api", """
+                package app;
+                class Api {
+                  String create(@RequestHeader("X-Token") @NotBlank @Size(min=3,max=20) @Pattern(regexp="\\\\d+") String token,
+                    @RequestParam(defaultValue="0") @Min(0) @Max(50) int limit, @RequestBody(required=false) Req req) { return null; }
+                }
+                """);
+        add("app.Req", """
+                package app; import java.util.List;
+                record Req(@NotNull @Size(min=1,max=3) List<Item> items,
+                  @Schema(minLength=2,maxLength=12,description="显示名称") String name,
+                  @DecimalMin(value="0.01",inclusive=false) java.math.BigDecimal price,
+                  @Schema(allowableValues={"small","large"}) String size) {}
+                """);
+        add("app.Item","package app; record Item(@NotBlank @Size(max=10) String code) {}"); sources();
+        var result=service.new Reader(snapshot,COMMIT).read(api,MethodInfo.builder().methodName("create").methodSignature("sig").parameterTypes("[\"String\",\"int\",\"app.Req\"]").build(),"POST","/test","feature");
+        var parameters=(Map<?,?>)result.requestSchema().get("x-octopus-parameters");
+        var header=(Map<?,?>)parameters.get("header.X-Token");
+        assertTrue(result.inputs().get("header.X-Token").required());
+        assertEquals(new java.math.BigDecimal("3"),header.get("minLength"));
+        assertEquals(new java.math.BigDecimal("20"),header.get("maxLength"));
+        assertEquals("\\d+",header.get("pattern"));
+        var query=(Map<?,?>)parameters.get("query.limit"); assertEquals("int32",query.get("format"));
+        assertEquals(new java.math.BigDecimal("50"),query.get("maximum"));
+        assertEquals(false,result.requestSchema().get("x-octopus-request-body-required"));
+        assertFalse(result.inputs().get("body.items").required());
+        assertTrue(((List<?>)result.requestSchema().get("required")).contains("items"));
+        var props=(Map<?,?>)result.requestSchema().get("properties");
+        assertEquals(new java.math.BigDecimal("3"),((Map<?,?>)props.get("items")).get("maxItems"));
+        assertEquals(new java.math.BigDecimal("12"),((Map<?,?>)props.get("name")).get("maxLength"));
+        assertEquals("显示名称",((Map<?,?>)props.get("name")).get("description"));
+        assertEquals(new java.math.BigDecimal("0.01"),((Map<?,?>)props.get("price")).get("exclusiveMinimum"));
+        assertEquals(List.of("small","large"),((Map<?,?>)props.get("size")).get("enum"));
+    }
+    @Test void groupedConstraintsAndNotRequiredDocumentationDoNotInventUnconditionalRequiredFields() {
+        var api=add("app.Api","package app; class Api { String create(@RequestBody Req req){return null;} }");
+        add("app.Req","package app; record Req(@NotNull(groups=Strict.class) @Size(min=10,groups=Strict.class) String name, @Schema(requiredMode=Schema.RequiredMode.NOT_REQUIRED) String optional) {}"); sources();
+        var result=service.new Reader(snapshot,COMMIT).read(api,MethodInfo.builder().methodName("create").methodSignature("sig").parameterTypes("[\"app.Req\"]").build(),"POST","/test","feature");
+        assertEquals(true,result.requestSchema().get("x-octopus-request-body-required"));
+        assertFalse(result.inputs().get("body.name").required()); assertFalse(result.inputs().get("body.optional").required());
+        var name=(Map<?,?>)((Map<?,?>)result.requestSchema().get("properties")).get("name");
+        assertFalse(name.containsKey("minLength")); assertTrue(name.containsKey("x-octopus-validation-annotations"));
+    }
+    @Test void explicitObjectContractsAndTypedExceptionHandlersDoNotBecomeArtificialMissingDtos() {
+        var api=add("app.Api", "package app; class Api { Object get() { return null; } }");
+        add("app.ErrorBody","package app; record ErrorBody(int code, String message) {}");
+        add("app.GlobalExceptionHandler", """
+                package app; @RestControllerAdvice class GlobalExceptionHandler {
+                  @ExceptionHandler(IllegalArgumentException.class) @ResponseStatus(HttpStatus.BAD_REQUEST) ErrorBody bad(){return null;}
+                  @ExceptionHandler(ValidationException.class) @ResponseStatus(HttpStatus.BAD_REQUEST) ErrorBody invalid(){return null;}
+                }
+                """); sources();
+        var result=service.new Reader(snapshot,COMMIT).read(api,MethodInfo.builder().methodName("get").methodSignature("sig").parameterTypes("[]").build(),"GET","/test","feature");
+        var body=(Map<?,?>)result.responseSchema().get("200"); assertFalse(body.containsKey("x-octopus-unresolved"));
+        var error=(Map<?,?>)result.responseSchema().get("400"); assertFalse(error.containsKey("x-octopus-unresolved"));
+        assertEquals(Set.of("code","message"),((Map<?,?>)error.get("properties")).keySet());
+        assertEquals(2,((List<?>)error.get("x-octopus-response-exceptions")).size());
+    }
+    @Test void configuredHeaderNamesRemainExplicitUnresolvedDeclarationsInsteadOfInvalidLiteralHeaders() {
+        var api=add("app.Api", "package app; class Api { String get(@RequestHeader(value=\"${app.header:X-Token}\",required=false) String token) { return null; } }"); sources();
+        var result=service.new Reader(snapshot,COMMIT).read(api,MethodInfo.builder().methodName("get").methodSignature("sig").parameterTypes("[\"String\"]").build(),"GET","/test","feature");
+        assertTrue(result.inputs().isEmpty());
+        assertTrue(result.requestSchema().containsKey("x-octopus-unresolved-parameters"));
+        assertTrue(result.warnings().stream().anyMatch(w->w.contains("名称依赖配置表达式")));
+    }
+    @Test void responseEntityLiteralStatusesAreFactsAndDynamicStatusNeverFallsBackTo200() {
+        var api=add("app.Api", """
+                package app; import org.springframework.http.ResponseEntity;
+                class Api {
+                  ResponseEntity<String> create(@RequestParam(defaultValue="5") @Min(1) int limit) {
+                    if (limit == 1) return ResponseEntity.status(201).body("created");
+                    if (limit == 2) return ResponseEntity.accepted().body("pending");
+                    return ResponseEntity.status(runtimeStatus()).body("dynamic");
+                  }
+                }
+                """); sources();
+        var result=service.new Reader(snapshot,COMMIT).read(api,MethodInfo.builder().methodName("create").methodSignature("sig").parameterTypes("[\"int\"]").build(),"POST","/test","feature");
+        assertEquals(Set.of("201","202","default"),result.responseSchema().keySet());
+        assertEquals(true,((Map<?,?>)result.responseSchema().get("default")).get("x-octopus-unresolved"));
+        assertFalse(result.inputs().get("query.limit").required());
+        var parameter=(Map<?,?>)((Map<?,?>)result.requestSchema().get("x-octopus-parameters")).get("query.limit");
+        assertEquals(new java.math.BigDecimal("5"),parameter.get("default"));
+        assertEquals(List.of("@Min(1)"),parameter.get("x-octopus-validation-annotations"));
+    }
+    @Test void emptyBodyAndClassLevelStatusAreDocumentedWithoutInventingJsonBodies() {
+        var api=add("app.Api", "package app; @ResponseStatus(HttpStatus.NO_CONTENT) class Api { void delete() {} }"); sources();
+        var result=service.new Reader(snapshot,COMMIT).read(api,MethodInfo.builder().methodName("delete").methodSignature("sig").parameterTypes("[]").build(),"DELETE","/test","feature");
+        assertEquals(Set.of("204"),result.responseSchema().keySet());
+        assertEquals("null",((Map<?,?>)result.responseSchema().get("204")).get("type"));
+    }
+    @Test void unscopedSameModuleAdviceDeclaresErrorsWithoutInventingUniformErrorBodies() {
+        var api = add("app.Api", "package app; class Api { String get() { return null; } }");
+        add("app.GlobalExceptionHandler", """
+                package app; @RestControllerAdvice class GlobalExceptionHandler {
+                  @ExceptionHandler(IllegalArgumentException.class) @ResponseStatus(HttpStatus.BAD_REQUEST) String bad() { return null; }
+                  @ExceptionHandler(NotFound.class) @ResponseStatus(HttpStatus.NOT_FOUND) String missing() { return null; }
+                }
+                """);
+        add("app.ScopedAdvice", "package app; @RestControllerAdvice(basePackages=\"elsewhere\") class ScopedAdvice { @ExceptionHandler(Exception.class) @ResponseStatus(HttpStatus.FORBIDDEN) String forbidden(){return null;} }");
+        add("app.ConditionalAdvice", "package app; @Profile(\"special\") @RestControllerAdvice class ConditionalAdvice { @ExceptionHandler(Exception.class) @ResponseStatus(HttpStatus.CONFLICT) String conflict(){return null;} }");
+        var foreign = add("other.RemoteAdvice", "package other; @RestControllerAdvice class RemoteAdvice { @ExceptionHandler(Exception.class) @ResponseStatus(HttpStatus.UNAUTHORIZED) String auth(){return null;} }");
+        foreign.setProjectId(2L); sources();
+        var result = service.new Reader(snapshot, COMMIT).read(api, MethodInfo.builder().methodName("get").methodSignature("sig").parameterTypes("[]").build(), "GET", "/test", "feature");
+        assertEquals(Set.of("200", "400", "404"), result.responseSchema().keySet());
+        var error = (Map<?, ?>) result.responseSchema().get("400");
+        assertEquals("string", error.get("type")); assertFalse(error.containsKey("properties"));
+        assertTrue(String.valueOf(error.get("x-octopus-response-condition")).contains("不代表该接口必然触发"));
+    }
+    @Test void typedResponsesIncludeCalledServiceAsyncStateUpdatesAndConstantsWithoutGuessingOverloads() {
+        var c = add("app.Api", "package app; class Api { Service service; Task get() { Task result = service.start(); return result; } }");
+        add("app.Service", """
+                package app; class Service {
+                  private static final int MAX_DEPTH = 30;
+                  Task task; Executor executor;
+                  Task start() { executor.execute(() -> finish()); choose(null); return task; }
+                  void finish() { if(MAX_DEPTH == 30) task.setStatus("COMPLETED"); }
+                  void choose(String value) { ambiguousString(); }
+                  void choose(Integer value) { ambiguousInteger(); }
+                  void unrelated() { destroy(); }
+                }
+                """);
+        add("app.Task", "package app; class Task { String status; void setStatus(String status) { this.status = status; } }"); sources();
+        var p = AnalyzedProjectEntity.builder().id(1L).repoConfigId(10L).build();
+        when(projects.findById(1L)).thenReturn(Optional.of(p)); when(projects.findAll()).thenReturn(List.of(p));
+        when(classes.findByProjectIdAndBranchAndCommitId(1L, "feature", COMMIT)).thenReturn(snapshot);
+        when(query.getEndpoints(1L, "feature", COMMIT)).thenReturn(List.of(new EndpointDTO("GET", "/task", "get", "app.Api", "Api", "app.Api.get():app.Task", 1L, "app", "feature", COMMIT)));
+        when(methods.findByClassInfoId(c.getId())).thenReturn(List.of(MethodInfo.builder().methodName("get").methodSignature("app.Api.get():app.Task").parameterTypes("[]").build()));
+        var result = service.sourceContext(1, "feature", COMMIT, "app.Api.get():app.Task", "GET", "/task");
+        String text = result.sources().toString();
+        assertTrue(text.contains("METHOD_CODE")); assertTrue(text.contains("FIELD_CODE"));
+        assertTrue(text.contains("setStatus(\"COMPLETED\")")); assertTrue(text.contains("MAX_DEPTH = 30"));
+        assertFalse(text.contains("ambiguousString()")); assertFalse(text.contains("ambiguousInteger()")); assertFalse(text.contains("destroy()"));
+        assertTrue(result.warnings().stream().anyMatch(w -> w.contains("重载")));
+        assertTrue(result.sources().stream().allMatch(s -> COMMIT.equals(s.commitId()) && s.lineStart() > 0));
+    }
     @Test void recordRequiredFieldsComeFromAnnotationsAndUnconditionalConstructorGuardsOnly() {
         var c=add("app.Api","package app; class Api { Req create(@RequestBody Req req){return req;} }");
         add("app.Req","""
@@ -25,6 +161,10 @@ class EndpointContractServiceTest {
         assertTrue(result.inputs().get("body.annotated").required());
         assertFalse(result.inputs().get("body.projectName").required());
         assertFalse(result.inputs().get("body.conditional").required());
+        var props=(Map<?,?>)result.requestSchema().get("properties");
+        assertEquals(java.math.BigDecimal.ONE,((Map<?,?>)props.get("projectPath")).get("minLength"));
+        assertEquals(true,((Map<?,?>)props.get("projectPath")).get("x-octopus-non-blank"));
+        assertFalse(((Map<?,?>)props.get("conditional")).containsKey("minLength"));
     }
     static final String COMMIT = "a".repeat(40);
     @Test void responseReferencesAreNullableButPrimitivesAndProvenNonNullMembersStayStrict() {

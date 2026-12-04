@@ -59,6 +59,38 @@ class CaseGenerationPersistenceTest {
         }
     }
 
+    @Test void unsavedDraftGeneratesDurableCandidatesWithoutConfirmationOrProbes() {
+        String database="draft_casegen_"+UUID.randomUUID();String taskId;
+        var flow=GenerationFixtures.flow(false);
+        var request=new TaskRequest("draft_request_123456789",flow.flowId(),flow.revision(),"happy",List.of(Strategy.RULE),List.of(),10,null,null,null,
+                new ProbeConfig(ProbeMode.OFF,null,null,null,null));
+        try(var app=open(database,"")) {
+            var store=app.getBean(CaseGenerationStore.class);var knowledge=GenerationFixtures.store(flow);
+            var models=mock(FlowModelClient.class);var gateway=new CaseGenerationEngineTest.FakeGateway();
+            var checks=new StaticChecks(GenerationFixtures.planner(knowledge),knowledge);
+            var engine=new CaseGenerationEngine(knowledge,new ModelIntentSource(models),new DataSlotFiller(models,null),checks,gateway,CaseGenerationEngine.Budget.DEFAULT,java.time.Clock.systemUTC());
+            var service=new CaseGenerationService(store,knowledge,engine,engine,mock(ProbeExecutionService.class),CaseGenerationEngine.Budget.DEFAULT);
+            try {
+                taskId=service.createDraft(request,flow,"workspace").id();var first=service.get(taskId);
+                assertTrue(Set.of("READY","NEEDS_INPUT").contains(first.state()),first.state()+": "+first.error());assertFalse(first.candidates().isEmpty());
+                assertTrue(first.candidates().stream().anyMatch(c->"READY_FOR_REVIEW".equals(c.status())));
+                assertEquals(taskId,service.createDraft(request,flow,"workspace").id());
+                assertEquals(TestingJson.canonical(flow),TestingJson.canonical(service.sourceFlow(taskId)));
+                assertTrue(gateway.submissions.isEmpty());assertEquals(0,gateway.environmentCalls);
+                verify(knowledge,never()).flow(anyString(),anyInt());verify(knowledge,never()).saveDraft(any());
+                var changed=new TestingModel.Flow(flow.flowId(),flow.revision(),"changed",flow.initialContext(),flow.nodes(),flow.dependencies(),flow.stateModels(),flow.testPoints(),flow.steps(),flow.cleanup());
+                assertThrows(IllegalArgumentException.class,()->service.createDraft(request,changed,"workspace"));
+                var probe=new TaskRequest(request.requestId(),flow.flowId(),flow.revision(),"happy",List.of(Strategy.RULE),List.of(),10,null,null,null,new ProbeConfig(ProbeMode.ON,"test",null,null,null));
+                assertThrows(IllegalArgumentException.class,()->service.createDraft(probe,flow,"workspace"));
+            } finally {service.close();}
+        }
+        try(var app=open(database,"")) {
+            var restored=app.getBean(CaseGenerationStore.class).get(taskId);
+            assertEquals(TestingJson.canonical(flow),TestingJson.canonical(restored.draftFlow));
+            assertFalse(restored.rounds.isEmpty());assertEquals(ProbeMode.OFF,restored.request.probe().mode());
+        }
+    }
+
     @Test
     void probeSubmissionIsIdempotentAndOrphansAreRecoveredWithoutReplay() throws Exception {
         try (var app = open("probe_" + UUID.randomUUID(), "")) {

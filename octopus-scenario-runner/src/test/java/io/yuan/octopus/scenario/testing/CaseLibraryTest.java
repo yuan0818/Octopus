@@ -62,7 +62,7 @@ class CaseLibraryTest {
         when(store.saveDraft(any())).thenAnswer(i->{Flow input=i.getArgument(0);assertEquals(current.get().definition().revision(),input.revision());var saved=revision(flow(input.revision()+1,input.testPoints()),"DRAFT");current.set(saved);return saved;});
         var task=mock(CaseGenerationService.TaskView.class);when(task.flowId()).thenReturn("flow");when(task.flowRevision()).thenReturn(1);
         var view=mock(CaseGenerationService.CandidateView.class);when(view.intentId()).thenReturn("intent");when(view.status()).thenReturn("READY_FOR_REVIEW");when(view.point()).thenReturn(candidate);
-        when(task.candidates()).thenReturn(List.of(view));when(generation.get("task")).thenReturn(task);
+        when(task.candidates()).thenReturn(List.of(view));when(generation.get("task")).thenReturn(task);when(generation.sourceFlow("task")).thenReturn(original.definition());
         when(generation.intent("task","intent")).thenReturn(new CaseGenerationService.IntentDetail(null,List.of(),List.of()));
         when(generation.apply(eq("task"),any())).thenReturn(new CaseGenerationService.ApplyResult("flow",1,original.hash(),List.of(candidate),List.of()));
         when(scenarios.findTop500ByFlowIdAndTestPointIdOrderByCreatedAtDesc(anyString(),anyString())).thenReturn(List.of());
@@ -77,6 +77,15 @@ class CaseLibraryTest {
         var retry=f.service.adopt("task",new CaseLibraryService.Adopt(2,adopted.flow().hash(),List.of("intent"),Map.of()));
         assertEquals(1,retry.skipped());verify(f.store,times(1)).saveDraft(any());
         assertEquals(1,f.service.list("","Octopus","GET /tasks","NORMAL","DRAFT",1,20).total());
+    }
+    @Test void adoptionFromUnsavedSnapshotComparesTheFrozenTemplateWithoutLookingUpItsRevision() {
+        var f=fixture(point("new",201,"same-condition"));var target=f.current.get();
+        when(f.generation.sourceFlow("task")).thenReturn(flow(0,target.definition().testPoints()));
+        when(f.generation.get("task").flowRevision()).thenReturn(0);
+        assertTrue(f.service.preview("task").compatible());
+        var adopted=f.service.adopt("task",new CaseLibraryService.Adopt(target.definition().revision(),target.hash(),List.of("intent"),Map.of()));
+        assertEquals("DRAFT",adopted.flow().status());assertEquals(1,adopted.updated());
+        verify(f.store,never()).flow(anyString(),anyInt());
     }
     @Test void changingOnlyTheJsonPathUpdatesTheStoredOracle() {
         var p=point("candidate",200,"same-condition");

@@ -2,7 +2,7 @@ import type { AgentContext, AgentSession, AgentTask } from '../../api/agentWorks
 export const emptyAgentContext = (): AgentContext => ({ repository: null, environment: 'test' });
 export const activeStates = new Set(['QUEUED', 'RUNNING']);
 export const stateLabels: Record<string, string> = { IDLE: '待开始', QUEUED: '排队中', RUNNING: '处理中', READY: '本轮完成', NEEDS_INPUT: '待补充', WAITING_EXECUTION: '待执行确认', PAUSED: '已暂停', FAILED: '未完成', PENDING: '待委派', COMPLETED: '已完成', BLOCKED: '待补充' };
-export const actionLabels: Record<string, string> = { REVIEW_CODE:'代码审查', ANALYZE_IMPACT:'分析变更影响', RUN_REGRESSION:'执行变更回归', OBSERVE_REGRESSION:'汇总回归结果', PLAN_FLOW: '链路规划', FILL_FLOW: '契约与参数补全', CHECK_FLOW: '静态检查', GENERATE_CASES: '测试覆盖生成', RUN_SCENARIO: '场景执行', OBSERVE_RUN: '结果观察', DIAGNOSE_RUN: '运行诊断', ANALYZE_REPOSITORY: '仓库背景分析', QUERY_REPOSITORY: '背景知识查询' };
+export const actionLabels: Record<string, string> = { GENERATE_API_DOCS:'API 文档前置检查', DESIGN_CASES:'源码取证与测试设计', REVIEW_CODE:'代码审查', ANALYZE_IMPACT:'分析变更影响', RUN_REGRESSION:'执行变更回归', OBSERVE_REGRESSION:'汇总回归结果', PLAN_FLOW: '链路规划', FILL_FLOW: '契约与参数补全', CHECK_FLOW: '静态检查', GENERATE_CASES: '测试覆盖生成', RUN_SCENARIO: '场景执行', OBSERVE_RUN: '结果观察', DIAGNOSE_RUN: '运行诊断', ANALYZE_REPOSITORY: '仓库背景分析', QUERY_REPOSITORY: '背景知识查询' };
 export const phaseLabels: Record<string, string> = { PLANNING: '规划', EXECUTING: '执行', OBSERVING: '观察' };
 export function currentTurn(session: AgentSession | null) { return session?.turns.at(-1); }
 export function currentArtifacts(session: AgentSession | null) {

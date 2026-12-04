@@ -52,7 +52,7 @@ public class StaticChecks {
         TestIR ir = null;
         ExecutionProfile profile = null;
         try {
-            ir = planner.planCandidate(confirmed, candidate);
+            ir = "DRAFT".equals(confirmed.status()) ? planner.planDraftCandidate(confirmed, candidate) : planner.planCandidate(confirmed, candidate);
             if (polls != null) polls.verify(ir, store::operation);
         } catch (IllegalArgumentException | IllegalStateException e) {
             String message = e.getMessage() == null ? "候选未通过校验" : e.getMessage();

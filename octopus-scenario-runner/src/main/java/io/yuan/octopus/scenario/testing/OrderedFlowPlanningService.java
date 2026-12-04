@@ -33,6 +33,9 @@ public class OrderedFlowPlanningService {
         return generate(request,null,List.of());
     }
     public Candidate generate(Request request,Flow baseline,List<AgentWorkspaceModel.Memory> memories) {
+        return generate(request,baseline,memories,null);
+    }
+    public Candidate generate(Request request,Flow baseline,List<AgentWorkspaceModel.Memory> memories,Object testDesign) {
         require(request.goal()!=null && !request.goal().isBlank() && request.goal().length()<=12000,"请填写业务目标，最多 12000 字");
         require(request.operationRefs()!=null && request.operationRefs().size()<=300 && request.operationRefs().stream().allMatch(r->r!=null && !r.isBlank()),"最多选择 300 个候选 API 版本");
         var history=request.history()==null?List.<Message>of():request.history();
@@ -61,6 +64,7 @@ public class OrderedFlowPlanningService {
             context.put("baseline",baseline);
         }
         context.put("memories",memories);
+        if(testDesign!=null)context.put("testDesign",testDesign);
         int formatRepairs=0,semanticRepairs=0;
         while(true) {
             var response=client.planOrdered(request.model(),context);

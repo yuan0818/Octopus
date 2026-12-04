@@ -8,6 +8,8 @@ public record AgentCapability(String id, String name, String description, long r
     public record Reference(String title, String content, String type) {}
     public record Tool(String id, String label, String artifact, boolean requiresApproval) {}
     public static final List<Tool> TOOLS = List.of(
+        new Tool("GENERATE_API_DOCS","检查并生成 API 文档","API_DOCUMENTATION",false),
+        new Tool("DESIGN_CASES","读取源码与设计测试","CASES",false),
         new Tool("REVIEW_CODE","代码审查","REVIEW",false), new Tool("PLAN_FLOW","规划链路","FLOW",false), new Tool("FILL_FLOW","补全链路","CHAIN",false),
         new Tool("CHECK_FLOW","校验链路","CHECK",false), new Tool("GENERATE_CASES","生成用例","CASES",false),
         new Tool("RUN_SCENARIO","运行测试","RUN",true), new Tool("OBSERVE_RUN","观察运行","OBSERVATION",false),

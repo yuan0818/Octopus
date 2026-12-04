@@ -29,7 +29,7 @@ test('legacy impact hands off exact versions and requires context before regress
 test('artifact delegation prepares the selected action and unsaved draft without a server session', () => {
   const draft={flowId:'draft',revision:0,nodes:[{id:'call'}]};
   const entry=readAgentEntry('',{context:{repository:null,environment:'test'},draft,task:'FILL_FLOW',goal:'补齐参数'});
-  assert.equal(entry.task,'FILL_FLOW');assert.deepEqual(entry.draft,draft);assert.equal(entry.goal,'补齐参数');
+  assert.equal(entry.task,'GENERATE_CASES');assert.deepEqual(entry.draft,draft);assert.equal(entry.goal,'补齐参数');
   const run=readAgentEntry(new URL(agentTaskPath('RUN_SCENARIO','scenarioId=stable&flowId=flow&flowRevision=2'),'http://localhost').search);
   assert.equal(run.context.scenarioId,'stable');assert.equal(run.context.flowRevision,2);
   assert.equal(builtinTaskRequirement(run.task,run.context,false),'');

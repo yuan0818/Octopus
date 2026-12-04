@@ -31,6 +31,12 @@ public class AgentWorkspaceTools {
     ApiTestPlanningService apiTestPlanning;
     @org.springframework.beans.factory.annotation.Autowired
     AgentCodeReview codeReview;
+    @org.springframework.beans.factory.annotation.Autowired
+    ProjectContextService projectContexts;
+    @org.springframework.beans.factory.annotation.Autowired
+    ApiDocumentationService documentation;
+    @org.springframework.beans.factory.annotation.Autowired
+    FlowContractService contracts;
     public AgentWorkspaceTools(BusinessKnowledgeStore knowledge,OrderedFlowPlanningService planning,FlowChainService chains,
             ScenarioPlanner validator,BusinessTestExecutionService execution,ExecutionDefaultsService defaults,BusinessTestRunRepository runs,
             RunTriageService triage,RepositoryAnalysisService analysis,RepositoryKnowledgeChat chat,RepositoryCatalogClient catalog,CaseGenerationService cases,AgentRegressionWorkflow regression) {
@@ -90,9 +96,16 @@ public class AgentWorkspaceTools {
     private void confirmChainMemory(Session s,Flow draft) {
         for(var turn:s.turns)for(var task:turn.tasks)if(task.plan.action()==Action.FILL_FLOW && task.childId!=null && "COMPLETED".equals(task.state)) {
             var child=chains.get(task.childId);
-            if(child.state()==FlowChainService.State.READY && canonical(atRevision(child.candidate(),draft.revision())).equals(canonical(draft)))
+            // Generation may append reviewable test points after filling. Confirm only the unchanged
+            // filled structure and original oracles; never accept a stale child after manual edits.
+            if(child.state()==FlowChainService.State.READY && containsFilledFlow(draft,atRevision(child.candidate(),draft.revision())))
                 chains.confirm(child.id(),new FlowChainService.Confirm(hash(child.original()),hash(child.candidate())));
         }
+    }
+    static boolean containsFilledFlow(Flow draft,Flow filled) {
+        var originalPoints=new Flow(draft.flowId(),draft.revision(),draft.name(),draft.initialContext(),draft.nodes(),draft.dependencies(),draft.stateModels(),filled.testPoints(),draft.steps(),draft.cleanup());
+        return canonical(originalPoints).equals(canonical(filled)) && filled.testPoints().stream().allMatch(point->
+                draft.testPoints().stream().anyMatch(current->current.id().equals(point.id()) && canonical(current).equals(canonical(point))));
     }
     public ExecutionProfile executionProfile(Session s,Turn turn) {
         var c=turn.context;require(c.scenarioId()!=null && !c.scenarioId().isBlank(),"请先选择已确认的测试场景");
@@ -129,13 +142,17 @@ public class AgentWorkspaceTools {
                 yield new Result(true,false,batch.id(),"回归结论："+batch.verdict()+"；通过 "+batch.counts().pass()+"，失败 "+batch.counts().fail()+"，无法判定 "+batch.counts().inconclusive()+"，跳过/错误 "+(batch.counts().skipped()+batch.counts().error()),artifact(task,"REGRESSION","回归结果",Map.of("batchId",batch.id(),"summary",batch)),null);
             }
             case REVIEW_CODE -> codeReview.execute(turn,task);
+            case GENERATE_API_DOCS -> prepareDocumentation(s,turn,task,progress);
+            case DESIGN_CASES -> designCases(s,turn,task,progress);
             case PLAN_FLOW -> {
                 Flow base=s.draft==null?s.baseline:s.draft.flow();if(base!=null && base.nodes().isEmpty())base=null;
                 var history=s.messages.stream().filter(m->!Objects.equals(m.turnId(),turn.id)).skip(Math.max(0,s.messages.size()-13))
                         .map(m->new OrderedFlowPlanningService.Message(m.role(),m.content().substring(0,Math.min(3500,m.content().length())))).toList();
                 var refs=c.repository()==null && base!=null?base.nodes().stream().map(FlowNode::operationRef).distinct().toList():List.<String>of();
                 var request=new OrderedFlowPlanningService.Request(goal,refs,c.model(),history,turn.documents,s.draft==null?null:s.draft.plan(),c.repository());
-                var candidate=planning.generate(request,base,turn.recalledMemories);
+                var design=s.artifacts.stream().filter(a->turn.tasks.stream().anyMatch(t->t.plan.action()==Action.DESIGN_CASES && t.id.equals(a.id())))
+                        .reduce((a,b)->b).map(AgentWorkspaceService::planningArtifact).map(Artifact::data).orElse(null);
+                var candidate=design==null?planning.generate(request,base,turn.recalledMemories):planning.generate(request,base,turn.recalledMemories,design);
                 yield new Result(true,candidate.flow().nodes().isEmpty(),null,Objects.toString(candidate.plan().reply(),"已生成链路草稿，请审阅变更"),
                         artifact(task,"FLOW","链路规划",Map.of("changes",AgentFlowEvolution.changes(base,candidate.flow()),"questions",candidate.plan().questions())),candidate.flow().nodes().isEmpty()?null:candidate);
             }
@@ -157,20 +174,12 @@ public class AgentWorkspaceTools {
             }
             case CHECK_FLOW -> {
                 try {validator.validateFlow(flow(s));yield done(task,"CHECK","静态检查",Map.of("valid",true,"message","静态检查通过；尚未证明实际业务运行通过"),"静态检查通过，实际运行尚未验证");}
-                catch(IllegalArgumentException e) {yield new Result(true,true,null,e.getMessage(),artifact(task,"CHECK","静态检查",Map.of("valid",false,"message",e.getMessage())),null);}
+                catch(IllegalArgumentException e) {yield new Result(true,!WorkspaceCaseGeneration.unified(turn.skill),null,"执行前仍需补齐："+e.getMessage(),artifact(task,"CHECK","静态检查",Map.of("valid",false,"message",e.getMessage())),null);}
             }
             case GENERATE_CASES -> {
+                if(WorkspaceCaseGeneration.unified(turn.skill))yield generateDraftCases(s,turn,task,goal);
                 if(c.flowId()==null || c.flowRevision()==null || s.draft!=null && (s.baseline==null || !canonical(s.draft.flow()).equals(canonical(s.baseline)))) {
-                    require(c.repository()!=null,"请先选择仓库版本，或选择已确认链路");
-                    var taskContext=new LinkedHashMap<String,Object>();
-                    taskContext.put("currentFlow",s.draft==null?s.baseline:s.draft.flow());
-                    taskContext.put("history",s.messages.stream().skip(Math.max(0,s.messages.size()-8)).map(m->Map.of("role",m.role(),"content",m.content().substring(0,Math.min(2500,m.content().length())))).toList());
-                    taskContext.put("memories",turn.recalledMemories);
-                    var previous=s.artifacts.stream().filter(a->task.id.equals(a.id()) && "CASES".equals(a.kind())).findFirst()
-                            .map(a->read(canonical(a.data()),ApiTestPlanningService.Result.class)).orElse(null);
-                    var design=apiTestPlanning.generate(c.repository(),turn.goal,c.model(),turn.documents,taskContext,previous,
-                            update->progress.accept(artifact(task,"CASES","API 测试设计",update)));
-                    yield new Result(true,design.testItems().isEmpty(),null,design.reply(),artifact(task,"CASES","API 测试设计",design),null);
+                    yield designCases(s,turn,task,progress);
                 }
                 var base=flow(s);var revision=knowledge.flow(base.flowId(),base.revision());
                 require("CONFIRMED".equals(revision.status()) && canonical(base).equals(canonical(revision.definition())),"请先审阅并确认当前链路版本，再扩展测试覆盖");
@@ -221,8 +230,114 @@ public class AgentWorkspaceTools {
             }
         };
     }
+    private Result designCases(Session s,Turn turn,Task task,java.util.function.Consumer<Artifact> progress) {
+        var c=turn.context;
+        require(c.repository()!=null,"请先选择仓库版本，或选择已确认链路");
+        var taskContext=new LinkedHashMap<String,Object>();
+        taskContext.put("currentFlow",s.draft==null?s.baseline:s.draft.flow());
+        taskContext.put("history",s.messages.stream().skip(Math.max(0,s.messages.size()-8)).map(m->Map.of("role",m.role(),"content",m.content().substring(0,Math.min(2500,m.content().length())))).toList());
+        taskContext.put("memories",turn.recalledMemories);
+        if(c.environment()!=null && !c.environment().isBlank()) {
+            var modules=c.repository().modulePaths();
+            if(modules==null || modules.isEmpty())modules=catalog.scope(c.repository().repositoryKey()).modules().stream()
+                    .filter(m->m.branches().contains(c.repository().branch())).map(RepositoryCatalogClient.Module::modulePath).distinct().toList();
+            var backgrounds=new ArrayList<Map<String,Object>>();
+            backgrounds.add(projectContexts.modelContext(c.repository().repositoryKey(),"",c.environment()));
+            for(String module:modules)if(!module.isEmpty())backgrounds.add(projectContexts.modelContext(c.repository().repositoryKey(),module,c.environment()));
+            taskContext.put("environment",c.environment());taskContext.put("configuredContexts",backgrounds);
+        }
+        s.artifacts.stream().filter(a->"API_DOCUMENTATION".equals(a.kind()) && turn.tasks.stream().anyMatch(t->t.id.equals(a.id())))
+                .reduce((a,b)->b).ifPresent(a->{
+                    Object digest=a.data() instanceof Map<?,?> map?map.get("digest"):null;
+                    if(digest instanceof String value) {
+                        var report=documentation.document(value).exploration();
+                        if(report!=null && report.scope()!=null && Objects.equals(report.scope().repositoryKey(),c.repository().repositoryKey()) && Objects.equals(report.scope().branch(),c.repository().branch()) && Objects.equals(report.scope().commitId(),c.repository().commitId()))
+                            taskContext.put("apiDocumentationExploration",report);
+                    }
+                });
+        var previous=s.artifacts.stream().filter(a->task.id.equals(a.id()) && "CASES".equals(a.kind())).findFirst()
+                .map(a->read(canonical(a.data()),ApiTestPlanningService.Result.class)).orElse(null);
+        var design=apiTestPlanning.generate(c.repository(),turn.goal,c.model(),turn.documents,taskContext,previous,
+                update->progress.accept(artifact(task,"CASES","API 测试设计",update)));
+        return new Result(true,design.testItems().isEmpty(),null,design.reply(),artifact(task,"CASES","API 测试设计",design),null);
+    }
+    private Result prepareDocumentation(Session session, Turn turn, Task task, java.util.function.Consumer<Artifact> progress) {
+        var base = session.draft == null ? session.baseline : session.draft.flow();
+        boolean prepareFlow = WorkspaceCaseGeneration.unified(turn.skill) && base != null && !base.nodes().isEmpty()
+                && turn.tasks.stream().noneMatch(t -> t.plan.action() == Action.PLAN_FLOW);
+        if (prepareFlow && turn.context.repository() != null) {
+            var target = turn.context.repository();
+            var projects = catalog.scope(target.repositoryKey()).modules().stream().map(RepositoryCatalogClient.Module::projectId).toList();
+            for (var node : base.nodes()) for (var impl : knowledge.operation(node.operationRef()).implementations()) if (projects.contains(impl.projectId()))
+                require(target.branch().equals(impl.branch()) && target.commitId().equals(impl.commitId()), "已有链路引用的 API 与目标提交不同，请先生成适配目标版本的链路用例");
+        }
+        FlowContractService.Prepared prepared = prepareFlow ? contracts.prepare(base) : null;
+        var scope = prepared == null ? turn.context.repository() : null;
+        var refs = prepared != null ? prepared.operations().stream().map(Operation::ref).toList()
+                : scope == null && base != null ? base.nodes().stream().map(FlowNode::operationRef).distinct().toList() : List.<String>of();
+        var explorationCheckpoint=session.artifacts.stream().filter(a->a.id().equals(task.id) && "API_DOCUMENTATION".equals(a.kind()))
+                .map(a->GSON.toJsonTree(a.data())).filter(j->j.isJsonObject() && j.getAsJsonObject().has("exploration"))
+                .map(j->GSON.fromJson(j.getAsJsonObject().get("exploration"),ApiDocumentationExploration.Report.class)).findFirst().orElse(null);
+        var generated = documentation.generate(new ApiDocumentationService.GenerateRequest(scope, refs,turn.context.model(),turn.goal,turn.context.repository()),
+                count -> progress.accept(artifact(task,"API_DOCUMENTATION","API 文档",Map.of("state","READING","completedApis",count))),
+                report -> progress.accept(artifact(task,"API_DOCUMENTATION","API 文档",Map.of("state","EXPLORING","exploration",report))),explorationCheckpoint);
+        long partial = generated.entries().stream().filter(e -> "PARTIAL".equals(e.status())).count();
+        var data = new LinkedHashMap<String,Object>(); data.put("state","READY"); data.put("digest",generated.digest());
+        data.put("scope",generated.scope()); data.put("apiCount",generated.entries().size()); data.put("partialCount",partial);
+        if(generated.exploration()!=null)data.put("explorationState",generated.exploration().state());
+        data.put("warnings",generated.warnings()); data.put("analyzerRevision",generated.analyzerRevision());
+        OrderedFlowPlanningService.Candidate candidate = null;
+        if (prepared != null && !canonical(prepared.flow()).equals(canonical(base))) {
+            var prior = session.draft;
+            var plan = prior == null ? new OrderedFlowPlanningService.Plan(base.name(),List.of(),List.of(),prepared.warnings(),"已更新草稿引用的 API 契约，保留参数与断言") : prior.plan();
+            candidate = new OrderedFlowPlanningService.Candidate(prepared.flow(),plan,turn.context.model(),refs,hash(prepared.operations()),prepared.operations(),prior == null ? null : prior.repository());
+        }
+        return new Result(true,false,null,"已检查并保存 " + generated.entries().size() + " 个 API 的版本化文档" + (partial == 0 ? "" : "，其中 " + partial + " 个包含明确标记的解析缺口")
+                + (generated.exploration()!=null && !"COMPLETE".equals(generated.exploration().state())?"；跨模块探索尚有未解析项，详见文档记录":""),
+                artifact(task,"API_DOCUMENTATION","API 文档",data),candidate);
+    }
+
+    private Result generateDraftCases(Session s,Turn turn,Task task,String goal) {
+        var base=flow(s);var c=turn.context;
+        require(!base.testPoints().isEmpty(),"流程缺少基础测试点，请先补充测试目标");
+        String point=c.testPointId()!=null?c.testPointId():base.testPoints().getFirst().id();
+        require(base.testPoints().stream().anyMatch(p->p.id().equals(point)),"选定的基础测试点不在当前草稿中");
+        var request=new TaskRequest(task.id,base.flowId(),base.revision(),point,List.of(Strategy.RULE,Strategy.MODEL),List.of(),20,
+                goal.substring(0,Math.min(4000,goal.length())),c.model(),null,new ProbeConfig(ProbeMode.OFF,null,null,null,null));
+        var child=task.childId==null?cases.createDraft(request,base,"agent-workspace"):cases.get(task.childId);
+        if("PENDING".equals(task.state) && "FAILED".equals(child.state()) && !"TASK_TIMEOUT".equals(child.errorCode())) {
+            child=cases.resume(child.id());return waiting(child.id(),"已从用例生成检查点继续");
+        }
+        if(Set.of("QUEUED","RUNNING").contains(child.state()))return waiting(child.id(),"正在根据当前草稿生成测试候选并检查依据");
+        if(!Set.of("READY","NEEDS_INPUT").contains(child.state()))return new Result(true,true,child.id(),
+                Objects.toString(child.error(),"用例生成尚未完成"),artifact(task,"CASES","测试覆盖候选",Map.of("taskId",child.id(),"draft",true,"result",child)),null);
+        var questions=new LinkedHashSet<String>(child.questions());
+        if(c.environment()==null || c.environment().isBlank())questions.add("尚未选择环境；运行前需补齐环境、凭据和测试数据，并校验参数与预期");
+        var points=new ArrayList<>(base.testPoints());
+        var ready=child.candidates().stream().filter(candidate->"READY_FOR_REVIEW".equals(candidate.status())).map(CaseGenerationService.CandidateView::intentId).toList();
+        if(!ready.isEmpty())for(var incoming:cases.apply(child.id(),new CaseGenerationService.ApplyRequest(ready,Map.of(),null)).points()) {
+            var current=new Flow(base.flowId(),base.revision(),base.name(),base.initialContext(),base.nodes(),base.dependencies(),base.stateModels(),points,base.steps(),base.cleanup());
+            var match=CaseLibraryPolicy.match(current,incoming);
+            if("NEW".equals(match.action()))points.add(incoming);
+            else if(!"DUPLICATE".equals(match.action()))questions.add("候选「"+incoming.title()+"」与已有用例重合，保留原配置，请在候选详情中比较后采纳");
+        }
+        for(var candidate:child.candidates())if(!"READY_FOR_REVIEW".equals(candidate.status()))
+            questions.add("候选「"+candidate.title()+"」待补齐："+String.join("；",candidate.reasons()));
+        var next=new Flow(base.flowId(),base.revision(),base.name(),base.initialContext(),base.nodes(),base.dependencies(),base.stateModels(),points,base.steps(),base.cleanup());
+        var prior=s.draft;
+        if(prior!=null)questions.addAll(prior.plan().questions());
+        var plan=new OrderedFlowPlanningService.Plan(next.name(),prior==null?List.of():prior.plan().steps(),prior==null?List.of():prior.plan().assumptions(),List.copyOf(questions),"用例草稿已生成，等待审阅与保存；尚未执行测试");
+        var candidate=new OrderedFlowPlanningService.Candidate(next,plan,c.model(),prior==null?List.of():prior.searchedOperationRefs(),prior==null?null:prior.catalogHash(),prior==null?List.of():prior.operations(),prior==null?null:prior.repository());
+        return new Result(true,false,child.id(),"生成 "+child.candidates().size()+" 项候选，"+(points.size()-base.testPoints().size())+" 项已加入待审阅草稿；其余缺口保留在候选中，尚未执行测试",
+                artifact(task,"CASES","测试覆盖候选",Map.of("taskId",child.id(),"flowId",child.flowId(),"flowRevision",child.flowRevision(),"state",child.state(),"questions",List.copyOf(questions),"candidates",child.candidates(),"draft",true)),candidate);
+    }
+
     static String executionGoal(Turn turn,Task task) {
         String goal=turn.skill!=null && !turn.skill.execution().workflow().isEmpty()?turn.goal:task.plan.goal();
+        if (Set.of(Action.DESIGN_CASES, Action.PLAN_FLOW, Action.FILL_FLOW, Action.GENERATE_CASES, Action.CHECK_FLOW).contains(task.plan.action())
+                && turn.goal != null && !turn.goal.isBlank() && !turn.goal.equals(goal))
+            goal = "用户完整目标：\n" + turn.goal + "\n\n当前子任务：\n" + goal;
+        if (goal.length() > 12000) goal = goal.substring(0, 12000);
         if(turn.skill==null)return goal;
         int limit=Set.of(Action.ANALYZE_REPOSITORY,Action.QUERY_REPOSITORY).contains(task.plan.action())?6000:12000;
         String guidance="\n\n验收要求："+turn.skill.execution().acceptanceCriteria()+"\n技能执行说明：\n"+turn.skill.guidance(goal);

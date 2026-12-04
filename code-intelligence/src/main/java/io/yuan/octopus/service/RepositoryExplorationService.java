@@ -11,6 +11,7 @@ public class RepositoryExplorationService {
     public record Inventory(String repositoryKey, String name, String branch, String commitId, String environment,
                             List<RepositoryScopeService.Module> modules, List<String> files, List<String> warnings) {}
     public record ReadRequest(String repositoryKey, String branch, String commitId, String environment, List<String> files) {}
+    public record MethodRequest(String repositoryKey, String branch, String commitId, List<String> targets) {}
     private final RepositoryScopeService scopes;
     private final GitMethodSourceClient source;
     public RepositoryExplorationService(RepositoryScopeService scopes, GitMethodSourceClient source) { this.scopes=scopes; this.source=source; }
@@ -28,6 +29,37 @@ public class RepositoryExplorationService {
         if (!version.missingProjectIds().isEmpty()) warnings.add("部分模块缺少类型索引；本次仍读取同一提交的目录和文件，相关契约覆盖需确认");
         warnings.add("源码按模型计划逐项读取；只覆盖已读取文件。未读取的文件、动态部署配置和运行时凭据不能视为已分析。");
         return new Inventory(key,scope.name(),branch,commit,null,List.copyOf(modules.values()),files,List.copyOf(warnings));
+    }
+
+    public record ExploreRequest(String repositoryKey,String branch,String commitId,io.yuan.octopus.infra.common.SourceExploration.Options options) {}
+    public record FileRead(io.yuan.octopus.infra.common.SourceExploration.File file,EndpointContractService.SourceEvidence evidence) {}
+    private io.yuan.octopus.infra.common.SourceExploration.Target target(ExploreRequest request) {
+        if(request==null || request.options()==null)throw new IllegalArgumentException("缺少工具参数");
+        if(request.commitId()==null || !request.commitId().matches("[a-fA-F0-9]{40}"))throw new IllegalArgumentException("需要完整提交编号");
+        scopes.scopes().stream().filter(s->s.key().equals(request.repositoryKey())).findFirst().orElseThrow(()->new IllegalArgumentException("仓库不存在"));
+        var version=scopes.versions(request.repositoryKey(),request.branch(),null).stream().filter(v->v.commitId().equals(request.commitId())).findFirst().orElseThrow(()->new IllegalArgumentException("尚未分析此提交"));
+        return new io.yuan.octopus.infra.common.SourceExploration.Target(version.projectIds().getFirst(),request.commitId(),request.options());
+    }
+    public io.yuan.octopus.infra.common.SourceExploration.Tree tree(ExploreRequest request) {
+        var result=source.explore("tree",target(request),io.yuan.octopus.infra.common.SourceExploration.Tree.class);
+        if(!request.commitId().equals(result.commitId()))throw new IllegalStateException("目录版本不匹配");return result;
+    }
+    public io.yuan.octopus.infra.common.SourceExploration.Search search(ExploreRequest request) {
+        var result=source.explore("search",target(request),io.yuan.octopus.infra.common.SourceExploration.Search.class);
+        if(!request.commitId().equals(result.commitId()))throw new IllegalStateException("搜索版本不匹配");return result;
+    }
+    public FileRead readFile(ExploreRequest request) {
+        var target=target(request);var result=source.explore("file",target,io.yuan.octopus.infra.common.SourceExploration.File.class);
+        if(!request.commitId().equals(result.commitId()) || !request.options().path().equals(result.path()))throw new IllegalStateException("源码版本或路径不匹配");
+        EndpointContractService.SourceEvidence evidence=null;
+        if(result.status().equals("OK") && !result.text().isEmpty()) {
+            String id=UUID.nameUUIDFromBytes((request.repositoryKey()+":"+request.commitId()+":"+result.path()+":"+result.startLine()+":"+result.endLine()+":"+result.text()).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+            long owner=scopes.scopes().stream().filter(s->s.key().equals(request.repositoryKey())).findFirst().orElseThrow().modules().stream()
+                    .filter(m->m.modulePath().equals(".") || m.modulePath().isEmpty() || result.path().startsWith(m.modulePath()+"/"))
+                    .max(Comparator.comparingInt(m->m.modulePath().length())).map(RepositoryScopeService.Module::projectId).orElse(target.projectId());
+            evidence=new EndpointContractService.SourceEvidence(id,owner,request.commitId(),result.path(),result.startLine(),result.endLine(),"SOURCE_LINES",result.text(),result.truncated());
+        }
+        return new FileRead(result,evidence);
     }
 
     public List<EndpointContractService.SourceEvidence> read(ReadRequest request) {
@@ -58,6 +90,60 @@ public class RepositoryExplorationService {
             safe=safe.substring(0,Math.min(14000,safe.length()));
             String id=UUID.nameUUIDFromBytes((request.commitId()+":"+file).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
             result.add(new EndpointContractService.SourceEvidence(id,owner.projectId(),request.commitId(),file,1,(int)Math.max(1,raw.lines().count()),kind,safe,truncated));
+            if(truncated && file.endsWith(".java"))parser.parse(raw).getResult().ifPresent(unit->{
+                String methods=unit.findAll(com.github.javaparser.ast.body.CallableDeclaration.class).stream()
+                        .map(m->(com.github.javaparser.ast.body.CallableDeclaration<?>)m)
+                        .map(m->file+"#"+m.getNameAsString()+" (lines "+m.getBegin().map(p->p.line).orElse(1)+"-"+m.getEnd().map(p->p.line).orElse(1)+")")
+                        .distinct().collect(java.util.stream.Collectors.joining("\n"));
+                result.add(new EndpointContractService.SourceEvidence(id+"-methods",owner.projectId(),request.commitId(),file,1,
+                        (int)Math.max(1,raw.lines().count()),"SOURCE_INDEX",methods.substring(0,Math.min(10000,methods.length())),methods.length()>10000));
+            });
+        }
+        return result;
+    }
+    /** Targeted reads keep original source coordinates and reach methods beyond the file preview. */
+    public List<EndpointContractService.SourceEvidence> readMethods(MethodRequest request) {
+        if(request.targets()==null || request.targets().isEmpty() || request.targets().size()>3
+                || new HashSet<>(request.targets()).size()!=request.targets().size())throw new IllegalArgumentException("每次读取一至三个不同方法");
+        var index=inventory(request.repositoryKey(),request.branch(),request.commitId(),null);
+        var result=new ArrayList<EndpointContractService.SourceEvidence>();
+        var parser=new JavaParser(new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE));
+        for(String target:request.targets()) {
+            if(target==null || !target.matches(".+\\.java#[A-Za-z_$][A-Za-z0-9_$]*"))throw new IllegalArgumentException("方法格式应为文件路径#方法名");
+            String file=target.substring(0,target.lastIndexOf('#')),name=target.substring(target.lastIndexOf('#')+1);
+            if(!index.files().contains(file))throw new IllegalArgumentException("文件不属于所选仓库提交");
+            var owner=index.modules().stream().filter(m->m.modulePath().equals(".") || file.startsWith(m.modulePath()+"/"))
+                    .max(Comparator.comparingInt(m->m.modulePath().length())).orElse(index.modules().getFirst());
+            var texts=source.fetchBatch(owner.projectId(),request.commitId(),List.of(new GitMethodSourceClient.SourceItem(file,1,4000)));
+            if(texts.isEmpty() || texts.getFirst()==null)throw new IllegalStateException("所选文件暂不可读取");
+            var parsed=parser.parse(texts.getFirst());
+            if(!parsed.isSuccessful())throw new IllegalArgumentException("源码无法完整解析，无法按方法取证；请记录覆盖缺口");
+            var methods=parsed.getResult().orElseThrow().findAll(com.github.javaparser.ast.body.CallableDeclaration.class).stream()
+                    .map(m->(com.github.javaparser.ast.body.CallableDeclaration<?>)m)
+                    .filter(m->m.getNameAsString().equals(name)).toList();
+            if(methods.isEmpty())throw new IllegalArgumentException("所选文件中未找到方法，请使用源码索引中的方法名");
+            if(methods.size()>8)throw new IllegalArgumentException("方法重载过多，请缩小取证范围");
+            for(var method:methods) {
+                int start=method.getBegin().orElseThrow().line,end=method.getEnd().orElseThrow().line;
+                String safe=ModelSourceSanitizer.sanitizeRepository(method.clone());
+                String id=UUID.nameUUIDFromBytes((request.commitId()+":"+target+":"+start+":"+end).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+                result.add(new EndpointContractService.SourceEvidence(id,owner.projectId(),request.commitId(),file,start,end,"METHOD_CODE",
+                        safe.substring(0,Math.min(14000,safe.length())),safe.length()>14000));
+                var names=new HashSet<String>();
+                method.findAll(com.github.javaparser.ast.expr.NameExpr.class).forEach(n->names.add(n.getNameAsString()));
+                method.findAll(com.github.javaparser.ast.expr.FieldAccessExpr.class).forEach(n->names.add(n.getNameAsString()));
+                method.findAncestor(com.github.javaparser.ast.body.TypeDeclaration.class).ifPresent(type->{
+                    for(var field:((com.github.javaparser.ast.body.TypeDeclaration<?>)type).getFields()) {
+                        if(field.getVariables().stream().noneMatch(v->names.contains(v.getNameAsString())))continue;
+                        int fieldStart=field.getBegin().orElseThrow().line,fieldEnd=field.getEnd().orElseThrow().line;
+                        String fieldId=UUID.nameUUIDFromBytes((request.commitId()+":"+file+":field:"+fieldStart+":"+fieldEnd).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+                        if(result.stream().anyMatch(e->e.id().equals(fieldId)))continue;
+                        String text=ModelSourceSanitizer.sanitizeRepository(field.clone());
+                        result.add(new EndpointContractService.SourceEvidence(fieldId,owner.projectId(),request.commitId(),file,fieldStart,fieldEnd,"FIELD_CODE",
+                                text.substring(0,Math.min(14000,text.length())),text.length()>14000));
+                    }
+                });
+            }
         }
         return result;
     }

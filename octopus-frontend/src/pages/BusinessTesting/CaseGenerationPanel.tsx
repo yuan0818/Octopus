@@ -27,7 +27,7 @@ export default function CaseGenerationPanel({ flow, saved, onAdopted }: { flow: 
   const [selected, setSelected] = useState<string[]>([]);
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [details, setDetails] = useState<Record<string, IntentDetail>>({});
-  const confirmed = !!flow.steps && saved?.status === "CONFIRMED" && JSON.stringify(saved.definition) === JSON.stringify(flow);
+  const savedDraft = !!flow.steps && !!saved && JSON.stringify(saved.definition) === JSON.stringify(flow);
   useEffect(() => { setSelected([]); setDecisions({}); setDetails({}); }, [task?.id]);
   useEffect(() => { setDetails({}); }, [task?.round]);
   useEffect(() => {
@@ -35,7 +35,7 @@ export default function CaseGenerationPanel({ flow, saved, onAdopted }: { flow: 
     let alive = true;
     void caseGeneration.get(linkedTask).then(next => {
       if (!alive) return;
-      if (next.flowId !== flow.flowId || next.flowRevision !== flow.revision) throw new Error("候选所属流程版本与当前流程不同");
+      if (next.flowId !== flow.flowId) throw new Error("候选所属流程版本与当前流程不同");
       setTask(next); setOpen(true);
     }).catch(error => { if (alive) message.error(errorText(error, "无法读取所选用例候选，请检查流程版本")); });
     return () => { alive = false; };
@@ -45,7 +45,7 @@ export default function CaseGenerationPanel({ flow, saved, onAdopted }: { flow: 
     if (!open) return;
     let alive = true;
     void caseGeneration.recent(flow.flowId).then(list => {
-      const matching = list.filter(t => t.flowRevision === flow.revision);
+      const matching = list;
       const active = matching.find(t => !isTerminal(t.state)) || matching[0];
       if (alive && active && !linkedTask) void caseGeneration.get(active.id).then(v => { if (alive) setTask(v); });
     }).catch(() => undefined);
@@ -66,7 +66,7 @@ export default function CaseGenerationPanel({ flow, saved, onAdopted }: { flow: 
   }, [task, details, message]);
 
   const apply = async () => {
-    if (!task || !saved || saved.hash !== task.flowHash) { message.error("流程已改变，请基于重新确认的版本生成候选"); return; }
+    if (!task || !savedDraft) { message.error("请先保存当前流程，再比较并采纳候选"); return; }
     const issues = selectionIssues(task, selected, decisions);
     if (issues.length) { message.error(issues.join("；")); return; }
     setBusy(true);
@@ -83,7 +83,7 @@ export default function CaseGenerationPanel({ flow, saved, onAdopted }: { flow: 
   const running = !!task && !isTerminal(task.state);
 
   return <>
-    <Button disabled={!confirmed} title={confirmed ? undefined : "先保存并确认当前流程"} onClick={() => setOpen(true)}>查看生成建议</Button>
+    <Button disabled={!savedDraft} title={savedDraft ? undefined : "先保存当前流程草稿"} onClick={() => setOpen(true)}>查看生成建议</Button>
     <DetailPage title="用例建议" open={open} width={1040} onClose={() => setOpen(false)}
       extra={<Space>
         {running && <Button danger onClick={() => task && void caseGeneration.cancel(task.id).then(setTask)}>取消任务</Button>}
@@ -91,7 +91,7 @@ export default function CaseGenerationPanel({ flow, saved, onAdopted }: { flow: 
         <Button loading={busy} disabled={!task || !isTerminal(task.state) || !selected.length} onClick={()=>{if(!task)return;setBusy(true);void caseGeneration.reject(task.id,selected).then(t=>{setTask(t);setSelected([]);setComparisonReload(x=>x+1);message.success("已拒绝选中建议");}).catch(e=>message.error(errorText(e,"拒绝失败"))).finally(()=>setBusy(false));}}>拒绝选中</Button>
         <Button type="primary" loading={busy} disabled={!task || !comparison?.compatible || !selected.length || task.candidates.some(c=>selected.includes(c.intentId)&&c.status!=="READY_FOR_REVIEW"&&!(c.group==="CONTRADICTED"&&decisions[c.intentId]==="DEFECT"))} onClick={() => void apply()}>采纳并入库</Button>
       </Space>}>
-      <Alert type="info" showIcon message="正常、异常与边界用例" description="基于源码和已确认流程生成。展开用例核对预期与证据，采纳后保存为库内草稿；更新已有用例时保留历史版本。" />
+      <Alert type="info" showIcon message="正常、异常与边界用例" description="基于源码和固定流程快照生成。展开用例核对预期与证据，采纳后保存为库内草稿；更新已有用例时保留历史版本。" />
       {!task && <Empty description="尚无生成建议，请点击「生成正常与异常用例」。" />}
       {task && <TaskProgress task={task} />}
       {comparisonError&&<Alert type="error" message={comparisonError}/>}

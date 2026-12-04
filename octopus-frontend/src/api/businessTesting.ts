@@ -31,9 +31,40 @@ export interface Operation {
   requiresCapabilities: string[];
   securityProfile: string | null;
 }
+export interface ApiCatalogDetail {
+  operation: Operation;
+  status: string;
+  warnings: string[];
+  covered: boolean;
+  document: { digest: string; openApi: unknown; warnings: string[] } | null;
+}
+export interface ApiCatalogDetailRequest {
+  operationRef?: string;
+  endpoint?: { projectId: number; branch: string; commitId: string; signature: string; httpMethod: string; path: string };
+  project?: string;
+  module?: string;
+}
 export interface Binding {
   source: string;
   value: unknown;
+}
+export interface ApiDocumentationExploration {
+  state: string; summary: string;
+  scope: { repositoryKey: string; branch: string; commitId: string } | null;
+  findings: { title: string; description: string; condition: string; operationRefs: string[]; evidenceIds: string[] }[];
+  questions: string[];
+  sources: { id: string; filePath: string; lineStart: number; lineEnd: number; text: string; truncated: boolean }[];
+  reads: { action: string; targets: string[]; sourceCount: number; options?: unknown; result?: unknown }[];
+}
+export interface ApiDocumentationSnapshot {
+  digest: string;
+  scope: { repositoryKey: string; modulePaths?: string[]; branch: string; commitId: string } | null;
+  analyzerRevision: number;
+  exploration?: ApiDocumentationExploration | null;
+  entries: { operation: Operation; snapshotKey: string | null; snapshotDigest: string | null; status: string; warnings: string[];
+    sources: { id: string; filePath: string; lineStart: number; lineEnd: number; kind: string; text: string; truncated: boolean }[] }[];
+  documents: Record<string, { digest: string; openApi: unknown; warnings: string[] }>;
+  warnings: string[];
 }
 export interface Output {
   key: string;
@@ -249,10 +280,12 @@ export const caseGeneration = {
 };
 
 export const businessTesting = {
+  catalogDetail: (body: ApiCatalogDetailRequest) => http.post<ApiCatalogDetail>("/catalog/detail", body).then(r => r.data),
   caseCandidates: (body: {flowId:string;flowRevision:number;testPointId:string;limit:number;rejectionStatus?:number;rejectionEvidence?:string}) => http.post<{flowHash:string;candidates:CaseCandidate[];total:number;truncated:boolean;warnings:string[]}>("/case-candidates",body).then(r=>r.data),
   /** Phase 2.3：LLM 负向用例草稿（不保存；结构由平台按负向规则构造） */
   negativeSuggestions: (body: {flowId:string;flowRevision:number;testPointId:string;limit:number;goal?:string}) => http.post<{flowHash:string;candidates:CaseCandidate[];rationales:string[];questions:string[];model:string|null}>("/case-candidates/negative-suggestions",body,{timeout:270000}).then(r=>r.data),
   exportDocumentation: (operationRefs:string[],title:string) => http.post<{digest:string;openApi:unknown;warnings:string[]}>("/documentation/export",{operationRefs,title}).then(r=>r.data),
+  documentationSnapshot: (digest: string) => http.get<ApiDocumentationSnapshot>(`/documentation/snapshots/${encodeURIComponent(digest)}`).then(r => r.data),
   compareDocumentation: (before:string,after:string) => http.get<{path:string;before:unknown;after:unknown}[]>("/documentation/compare",{params:{before,after}}).then(r=>r.data),
   planOrdered: (body: OrderedPlanRequest) => http.post<OrderedPlanCandidate>("/ordered-flows/plan",body,{timeout:1100000}).then(r=>r.data),
   uploadPlanningDocument: (file: File) => {

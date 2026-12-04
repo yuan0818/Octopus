@@ -6,6 +6,7 @@ import { businessTesting as api, type Run, type Scenario, type FlowRevision } fr
 import AgentEntry from '../AgentWorkspace/AgentEntry';
 import RequestEvidence, { CaptureNotice, type ExecutionSample, type CheckEvidence } from './RequestEvidence';
 import { errorText, scenarioIR, statusLabel, refOf, download } from './workbenchModel';
+import { formatHttpBody } from './runReportModel';
 import './workbench.css';
 import './run-report.css';
 
@@ -60,7 +61,7 @@ export default function RunReportPage() {
           <div className="run-http-pair"><div><h3>Request</h3><RequestEvidence request={sample.request}/></div><div><h3>Response</h3>{sample.response?<section className="bt-request-evidence" aria-label="实际响应详情">
             {sample.response.captureStatus==='UNAVAILABLE'&&<Alert type="warning" message="未收到完整 HTTP 响应，以下为采集到的错误信息。"/>}
             <div className="bt-request-heading"><strong>HTTP {sample.response.status}</strong>{sample.response.redacted&&<Tag>敏感值已脱敏</Tag>}<Typography.Text copyable={{text:`${sample.response.status}\n${sample.response.headers||''}\n\n${sample.response.body||''}`}}>复制响应文本</Typography.Text></div>
-            <h4>响应头</h4><pre>{sample.response.headers||'无响应头'}</pre><h4>响应体 · {sample.response.bodyBytes||0} 字节{sample.response.bodyEncoding==='base64'?' · Base64':''}</h4><CaptureNotice evidence={sample.response} subject="响应体"/>{sample.response.body?<pre>{sample.response.body}</pre>:<p className="bt-muted">{sample.response.bodyBytes?'未采集':'（空响应体）'}</p>}
+            <h4>响应头</h4><pre>{sample.response.headers||'无响应头'}</pre><h4>响应体 · {sample.response.bodyBytes||0} 字节{sample.response.bodyEncoding==='base64'?' · Base64':''}</h4><CaptureNotice evidence={sample.response} subject="响应体"/>{sample.response.body?<pre>{formatHttpBody(sample.response)}</pre>:<p className="bt-muted">{sample.response.bodyBytes?'未采集':'（空响应体）'}</p>}
           </section>:<Alert type="info" message="本次运行未保存响应，请重新运行后查看。"/>}</div></div>
           <h3>检查点明细</h3><Checks checks={sample.checks}/>{sample.failure&&<Alert type="error" message={sample.failure}/>}</article>)}
         {entries.filter(s=>!s.label.startsWith('step:')&&s.checks?.length).map((s,i)=><section key={`${s.label}:${i}`}><h3>{s.label.startsWith('verify:')?'数据检查':'跨调用检查'}</h3><Checks checks={s.checks}/></section>)}

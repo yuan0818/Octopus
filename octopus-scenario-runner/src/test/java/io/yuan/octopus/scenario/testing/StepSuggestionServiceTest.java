@@ -8,6 +8,84 @@ import org.mockito.ArgumentCaptor;
 import java.util.*;
 
 class StepSuggestionServiceTest {
+    @Test void repeatedEndpointsRetainTheirBusinessStepLabelsInModelContext() {
+        var f = fixture.flow;
+        fixture.flow = new Flow(f.flowId(), f.revision(), f.name(), f.initialContext(), f.nodes(), List.of(), f.stateModels(), f.testPoints(),
+                List.of(new FlowStep("negative", "空路径应被拒绝", "SERIAL", f.nodes(), List.of())));
+        service.suggest(request("create"));
+        var context = ArgumentCaptor.forClass(Map.class); verify(fixture.llm).step(any(), context.capture(), any());
+        assertTrue(canonical(((Map<?, ?>) context.getValue().get("path")).get("steps")).contains("空路径应被拒绝"));
+    }
+    @Test void unsupportedSelectionPathGetsSafeCapabilityFeedbackAndCanRecoverWithoutInventingAnOutput() {
+        var good = fixture.llm.step("fixture", Map.of(), null);
+        var bad = new StepSuggestionService.Patch(fixture.fill("create", new Binding("context", "test.user"),
+                List.of(new Output("selected.id", "$.body.data[?(@.name=='private-value')].id", "string", false))), List.of(),
+                new StepMemoryService.MemoryDraft("选择目标", List.of(), List.of(), List.of("source-1")), List.of(), List.of());
+        when(fixture.llm.step(any(), any(), any())).thenReturn(new FlowModelClient.Response(canonical(bad), "fixture"), good);
+        clearInvocations(fixture.llm);
+        var result = service.suggest(request("create"));
+        var payload = ArgumentCaptor.forClass(Map.class); verify(fixture.llm, times(2)).step(any(), payload.capture(), any());
+        String feedback = canonical(payload.getAllValues().get(1).get("patchFeedback"));
+        assertTrue(feedback.contains("不支持过滤")); assertFalse(feedback.contains("private-value"));
+        assertFalse(result.flow().nodes().getFirst().outputs().stream().anyMatch(o -> o.key().equals("selected.id")));
+    }
+    @Test void currentStepSeesFutureInputContractsBeforeDecidingResponseExtractions() {
+        var future = new Operation("query", "v1", "shop", "orders", "GET", "/orders", Map.of(), null, null,
+                fixture.operation.implementations(), new Source("ANALYZED_CODE", "fixture", ""), List.of(), null);
+        when(fixture.store.operation(future.ref())).thenReturn(future);
+        var impl = future.implementations().getFirst();
+        when(fixture.catalog.contract(impl, "GET", "/orders")).thenReturn(new RepositoryCatalogClient.Contract(impl.projectId(), impl.branch(), impl.commitId(), impl.signature(), "GET", "/orders",
+                Map.of("query.orderId", new Port("query", "orderId", "string", true, null)), Map.of(), Map.of(), List.of()));
+        var old = fixture.flow.nodes().get(1);
+        fixture.flow = fixture.flow.withCalls(List.of(fixture.flow.nodes().getFirst(), new FlowNode(old.id(), old.label(), future.ref(), Map.of(), List.of(), List.of(), 0)), fixture.flow.testPoints());
+        service.suggest(request("create"));
+        var context = ArgumentCaptor.forClass(Map.class); verify(fixture.llm).step(any(), context.capture(), any());
+        var downstream = ((Map<?, ?>) context.getValue().get("path")).get("downstreamInputs");
+        assertTrue(canonical(downstream).contains("query.orderId"));
+        assertTrue(canonical(downstream).contains("\"required\":true"));
+        verify(fixture.store, never()).saveDraft(any());
+    }
+    @Test void preparationDeclaresConfiguredInputsWithoutSendingTheirValuesAndPreservesHumanDefinitions() {
+        definition = new ProjectContextService.Definition("", "", "https://private-environment.test", List.of(), List.of(
+                new ProjectContextService.EnvironmentVariable("analysis.projectPath", "string", "/private/fixture/repo"),
+                new ProjectContextService.EnvironmentVariable("test.user", "integer", 42)));
+        var contracts = mock(FlowContractService.class);
+        when(contracts.prepare(fixture.flow, "create")).thenReturn(new FlowContractService.Prepared(fixture.flow, List.of(fixture.operation), List.of()));
+        service = new StepSuggestionService(contracts, fixture.catalog, fixture.context, fixture.store, fixture.llm, memories);
+        var prepared = service.prepare(new StepSuggestionService.Prepare(fixture.flow, "create", "test"));
+        assertEquals(new Variable("string", false), prepared.flow().initialContext().get("analysis.projectPath"));
+        assertEquals(fixture.flow.initialContext().get("test.user"), prepared.flow().initialContext().get("test.user"));
+        assertTrue(prepared.warnings().stream().anyMatch(w -> w.contains("类型不匹配")));
+        assertEquals(fixture.flow.nodes(), prepared.flow().nodes());
+        assertFalse(canonical(prepared).contains("/private/fixture/repo"));
+        respond("create", new Binding("context", "analysis.projectPath"), List.of(), List.of());
+        service.suggest(new StepSuggestionService.Request(prepared.flow(), "create", "test", "使用配置的路径", "fixture", Map.of(), List.of("userId")));
+        var context = ArgumentCaptor.forClass(Map.class); verify(fixture.llm).step(any(), context.capture(), any());
+        assertTrue(canonical(context.getValue().get("path")).contains("analysis.projectPath"));
+        assertFalse(canonical(context.getValue()).contains("/private/fixture/repo"));
+    }
+    @Test void preparationDoesNotChooseBetweenConflictingModuleVariablesOrShadowOutputs() {
+        definition = new ProjectContextService.Definition("", "", "", List.of(), List.of(
+                new ProjectContextService.EnvironmentVariable("analysis.projectPath", "string", "/one"),
+                new ProjectContextService.EnvironmentVariable("order.id", "string", "configured-id")));
+        var other = new ProjectContextService.Definition("", "", "", List.of(), List.of(
+                new ProjectContextService.EnvironmentVariable("analysis.projectPath", "string", "/two")));
+        var modules = List.of(new RepositoryCatalogClient.Module(52, "orders", "orders", "master", List.of("master")),
+                new RepositoryCatalogClient.Module(52, "alternate", "alternate", "master", List.of("master")));
+        when(fixture.catalog.scopes()).thenReturn(List.of(new RepositoryCatalogClient.Scope("repo:1", "Platform", "/repo", modules)));
+        when(fixture.context.resolve("repo:1", "alternate", "test")).thenReturn(new ProjectContextService.Resolved(
+                new ProjectContextService.View("repo:1", "alternate", "test", 1L, other, Map.of(), null), other, Map.of(), false, true));
+        var old = fixture.flow.nodes().getFirst();
+        var first = new FlowNode(old.id(), old.label(), old.operationRef(), old.inputs(), List.of(new Output("order.id", "$.body.id", "string", false)), old.states(), old.waitMillis());
+        var flow = fixture.flow.withCalls(List.of(first, fixture.flow.nodes().get(1)), fixture.flow.testPoints());
+        var contracts = mock(FlowContractService.class);
+        when(contracts.prepare(flow, "create")).thenReturn(new FlowContractService.Prepared(flow, List.of(fixture.operation), List.of()));
+        service = new StepSuggestionService(contracts, fixture.catalog, fixture.context, fixture.store, fixture.llm, memories);
+        var prepared = service.prepare(new StepSuggestionService.Prepare(flow, "create", "test"));
+        assertEquals(flow.initialContext(), prepared.flow().initialContext());
+        assertTrue(prepared.warnings().stream().anyMatch(w -> w.contains("不同值或类型")));
+        assertTrue(prepared.warnings().stream().anyMatch(w -> w.contains("输出重名")));
+    }
     @Test void chainConsumesStoredTestDesignSourcesAndCitesThemInItsMemory() {
         service.agentEvidence=mock(AgentEvidenceService.class);
         var reference=new AgentEvidenceService.Reference("session","design","digest");

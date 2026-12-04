@@ -6,6 +6,8 @@ import java.util.*;
 public class ApiDocumentationController {
     private final ApiDocumentationService service;
     public ApiDocumentationController(ApiDocumentationService service) {this.service=service;}
+    @PostMapping("/generate") public ApiDocumentationService.Generated generate(@RequestBody ApiDocumentationService.GenerateRequest request) {return service.generate(request);}
+    @GetMapping("/snapshots/{digest}") public ApiDocumentationService.Generated snapshot(@PathVariable String digest) {return service.document(digest);}
     @PostMapping("/export") public ApiDocumentationService.Document export(@RequestBody ApiDocumentationService.ExportRequest request) {return service.export(request);}
     @GetMapping("/compare") public List<ApiDocumentationService.Difference> compare(@RequestParam String before,@RequestParam String after) {return service.compare(before,after);}
     @GetMapping("/capabilities") public Map<String,Object> capabilities() {return Map.of("openApiVersions",List.of("3.0","3.1"),"completeVersionSupport",false,

@@ -26,9 +26,9 @@ test('explicit tasks require appropriate objects without preventing ordinary dis
   assert.match(builtinTaskRequirement('RUN_SCENARIO', context, false), /测试场景/);
   assert.match(builtinTaskRequirement('RUN_SCENARIO', { ...context, scenarioId: 'scenario', environment: '' }, false), /执行环境/);
   assert.match(builtinTaskRequirement('RUN_SCENARIO', { ...context, scenarioId: 'scenario', environment: null }, false), /执行环境/);
-  assert.match(builtinTaskRequirement('FILL_FLOW', context, false), /已有链路/);
+  assert.match(builtinTaskRequirement('FILL_FLOW', context, false), /已有流程/);
   assert.equal(builtinTaskRequirement('FILL_FLOW', context, true), '');
-  assert.match(builtinTaskRequirement('CREATE_FLOW', context, true), /演进链路/);
+  assert.equal(builtinTaskRequirement('CREATE_FLOW', context, true), '');
   assert.match(builtinTaskRequirement('QUERY_REPOSITORY', context, false), /仓库/);
   const scoped = { ...context, repository: { repositoryKey: 'orders', branch: 'main', commitId: 'a'.repeat(40) } };
   assert.equal(builtinTaskRequirement('CREATE_FLOW', scoped, false), '');
@@ -63,4 +63,22 @@ test('code review is discoverable by review and requires a fixed source entry',(
   assert.equal(builtinTaskRequirement('REVIEW_CODE',selected,false),'');
   assert.equal(capabilityRequirement({execution:{requiredContext:['repository','reviewTarget']}},selected,false),'');
   assert.equal(skillRequiresModel({execution:{workflow:['REVIEW_CODE']}}),true);
+});
+
+
+test('generation is the only public flow task and accepts drafts without an environment', () => {
+  for (const query of ['新建链路', '演进链路', '补全链路', 'generate cases']) {
+    assert.deepEqual(filterBuiltinTasks(query).map(t => t.id), ['GENERATE_CASES']);
+  }
+  assert.deepEqual(capabilityOptions(['CREATE_FLOW','EVOLVE_FLOW','FILL_FLOW','GENERATE_CASES'].map(id=>({id}))).map(t=>t.id), ['GENERATE_CASES']);
+  assert.equal(builtinTaskRequirement('GENERATE_CASES', { repository:null, environment:'' }, true), '');
+  assert.match(builtinTaskRequirement('GENERATE_CASES', { repository:null }, false), /仓库版本或已有流程/);
+});
+
+
+test('API documentation is a fixed source-only workflow with a pinned repository', () => {
+  assert.deepEqual(filterBuiltinTasks('生成API文档').map(t => t.id), ['GENERATE_API_DOCS']);
+  assert.match(builtinTaskRequirement('GENERATE_API_DOCS', {repository:null}, false), /仓库/);
+  assert.equal(builtinTaskRequirement('GENERATE_API_DOCS', {repository:{repositoryKey:'repo',branch:'main',commitId:'a'.repeat(40)}}, false), '');
+  assert.equal(skillRequiresModel({execution:{workflow:['GENERATE_API_DOCS']}}), false);
 });

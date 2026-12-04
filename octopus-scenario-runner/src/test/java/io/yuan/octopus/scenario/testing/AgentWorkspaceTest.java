@@ -16,6 +16,33 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 class AgentWorkspaceTest {
+    @Test void refiningDesignPreservesOriginalAndNewlySavedFlowWhileRunningOnlyReadOnlyDesign() throws Exception {
+        try(var app=open("refine_"+UUID.randomUUID())) {
+            var store=app.getBean(AgentWorkspaceStore.class);var tools=mock(AgentWorkspaceTools.class);
+            var service=new AgentWorkspaceService(store,model(),tools,false);
+            try {
+                var s=service.create(create(context("a".repeat(40))));
+                var design=new ApiTestPlanningService.Result("DRAFT","旧结论",s.context.repository(),List.of(
+                        new ApiTestPlanningService.Item("T1","任务终态","STATE",List.of(),List.of("查询任务"),List.of("成功终态"),List.of("e1"),"API",List.of())),List.of("状态待查"),List.of(),List.of());
+                store.update(s.id,current->{
+                    var turn=new Turn();turn.id="original";turn.requestId="original_request_123";turn.context=current.context;turn.state="READY";turn.goal="设计任务用例";turn.createdAt=Instant.now().toString();
+                    var task=new Task();task.id="design-task";task.plan=new TaskPlan(Action.DESIGN_CASES,turn.goal,"取证");task.state="COMPLETED";turn.tasks.add(task);
+                    current.turns.add(turn);current.artifacts.add(new Artifact(task.id,"CASES","测试设计",design,Instant.now().toString()));
+                    current.context=new Context(current.context.repository(),"saved-flow",1,null,null,"test",null);
+                });
+                var before=store.get(s.id);
+                var next=service.command(s.id,"refine-design",new Command(before.revision,"design-task",null,null));
+                assertEquals(2,next.turns.size());assertEquals(List.of(Action.DESIGN_CASES),next.current().tasks.stream().map(t->t.plan.action()).toList());
+                assertEquals("saved-flow",next.current().context.flowId());assertEquals("saved-flow",next.context.flowId());
+                assertEquals(2,next.artifacts.size());assertEquals(canonical(next.artifacts.getFirst().data()),canonical(next.artifacts.getLast().data()));
+                when(tools.execute(any(),any(),any(),any())).thenAnswer(call->{Task task=call.getArgument(2);
+                    return new AgentWorkspaceTools.Result(true,false,null,"已复核",artifact(task),null);});
+                service.advance(s.id,"refine-worker");
+                assertEquals("READY",store.get(s.id).current().state);assertEquals("旧结论",read(canonical(store.get(s.id).artifacts.getFirst().data()),ApiTestPlanningService.Result.class).reply());
+                verify(tools,times(1)).execute(any(),any(),argThat(t->t.plan.action()==Action.DESIGN_CASES),any());
+            } finally {service.close();}
+        }
+    }
     @Configuration @EnableTransactionManagement static class Transactions {}
     static AnnotationConfigApplicationContext open(String name) throws Exception {
         var jdbc=new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:"+name+";MODE=MySQL;DB_CLOSE_DELAY=-1","sa",""));
@@ -37,8 +64,8 @@ class AgentWorkspaceTest {
     }
     static Artifact artifact(Task task) {return new Artifact(task.id,io.yuan.octopus.infra.common.AgentCapability.tool(task.plan.action().name()).artifact(),"fixture",Map.of("evidence","fixture"),Instant.now().toString());}
     static FlowModelClient.Response answer(String tasks) {
-        String skill=tasks.contains("PLAN_FLOW")?"CREATE_FLOW":"QUERY_REPOSITORY";
-        return new FlowModelClient.Response("{\"skillId\":\""+skill+"\",\"intent\":\""+(skill.equals("CREATE_FLOW")?"CREATE":"EXPLORE")+"\",\"reply\":\"已理解目标\",\"tasks\":"+tasks+",\"memorySuggestions\":[\"退款需支付完成\"]}","fixture");
+        String skill=tasks.contains("PLAN_FLOW")?"GENERATE_CASES":"QUERY_REPOSITORY";
+        return new FlowModelClient.Response("{\"skillId\":\""+skill+"\",\"intent\":\""+(skill.equals("GENERATE_CASES")?"VERIFY":"EXPLORE")+"\",\"reply\":\"已理解目标\",\"tasks\":"+tasks+",\"memorySuggestions\":[\"退款需支付完成\"]}","fixture");
     }
 
     @Test void historyAttachmentsFailureRetryAndRequestIdempotencySurviveRestart() throws Exception {
@@ -211,11 +238,43 @@ class AgentWorkspaceTest {
         io.yuan.octopus.infra.common.BuiltinCapabilities.all().forEach(c->capabilities.put(c.id(),c));
         for(var task:BuiltinTask.values()) {
             var capability=capabilities.get(task.name());
+            if(Set.of(BuiltinTask.CREATE_FLOW,BuiltinTask.EVOLVE_FLOW,BuiltinTask.FILL_FLOW).contains(task)) {assertNull(capability);continue;}
             assertNotNull(capability,task.name());
             assertEquals(task.intent,capability.execution().intent(),task.name());
             assertEquals(task.primaryAction.name(),capability.execution().primaryAction(),task.name());
             assertEquals(task.allowedActions.stream().map(Enum::name).collect(java.util.stream.Collectors.toSet()),
                     new HashSet<>(capability.execution().allowedActions()),task.name());
+        }
+    }
+    @Test void legacyEntryRunsUnifiedPipelineAndResumesGenerationWithoutReplanningOrAutoAdoption() throws Exception {
+        try(var app=open("unified_"+UUID.randomUUID())) {
+            var store=app.getBean(AgentWorkspaceStore.class);var model=model();var tools=mock(AgentWorkspaceTools.class);
+            var scoped=context("a".repeat(40));var c=new Context(scoped.repository(),null,null,null,null,null,null);
+            var candidate=new OrderedFlowPlanningService.Candidate(TestingFixtures.flow(),new OrderedFlowPlanningService.Plan("测试",List.of(),List.of(),List.of("需配置环境")),"model",List.of(),"hash",List.of(),null);
+            when(model.workspacePlan(any(),anyMap())).thenReturn(new FlowModelClient.Response(canonical(new Plan("VERIFY","生成用例",List.of(new TaskPlan(Action.GENERATE_CASES,"业务覆盖","目标")),List.of(),"GENERATE_CASES")),"model"));
+            when(tools.execute(any(),any(),any(),any())).thenAnswer(call->{
+                Task task=call.getArgument(2);
+                if(task.plan.action()==Action.GENERATE_CASES && task.childId==null)return new AgentWorkspaceTools.Result(false,false,"stable-child","生成中",null,null);
+                return new AgentWorkspaceTools.Result(true,false,task.childId,"已生成待审阅设计",artifact(task),Set.of(Action.PLAN_FLOW,Action.GENERATE_CASES).contains(task.plan.action())?candidate:null);
+            });
+            String id;
+            try(var service=new AgentWorkspaceService(store,model,tools,false)) {
+                var s=service.create(create(c));id=s.id;
+                var request=new Send("legacy_create_123456",s.revision,"生成订单用例",c,List.of(),BuiltinTask.CREATE_FLOW);
+                service.send(id,request);service.send(id,request);service.advance(id,"first");
+                var checkpoint=store.get(id);assertEquals(BuiltinTask.GENERATE_CASES,checkpoint.current().builtinTask);
+                assertEquals(1,checkpoint.turns.size());assertEquals("RUNNING",checkpoint.current().state);
+                assertEquals(List.of(Action.GENERATE_API_DOCS,Action.DESIGN_CASES,Action.PLAN_FLOW,Action.GENERATE_CASES,Action.CHECK_FLOW),checkpoint.current().tasks.stream().map(t->t.plan.action()).toList());
+                assertEquals("stable-child",checkpoint.current().tasks.get(3).childId);assertNotNull(checkpoint.draft);
+            }
+            clearInvocations(model);
+            try(var service=new AgentWorkspaceService(store,model,tools,false)) {
+                service.advance(id,"restarted");var finished=store.get(id);
+                assertEquals("READY",finished.current().state);assertTrue(finished.current().tasks.stream().allMatch(t->"COMPLETED".equals(t.state)));
+                assertNotNull(finished.draft);assertNull(finished.applied);
+                verify(model,never()).workspacePlan(any(),anyMap());verify(tools,never()).apply(any());verify(tools,never()).executionProfile(any(),any());
+                verify(tools,times(1)).execute(any(),any(),argThat(t->t.plan.action()==Action.GENERATE_CASES && "stable-child".equals(t.childId)),any());
+            }
         }
     }
     @Test void selectedTaskAllowsClarificationButCannotBeSubstitutedOrEscalated() {

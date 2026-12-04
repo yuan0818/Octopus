@@ -3,7 +3,7 @@ import type { ContextScope } from './projectContext';
 import type { Flow, FlowRevision, OrderedPlanCandidate, PlanningDocument } from './businessTesting';
 
 const http = axios.create({ baseURL: '/business-testing/api/business-testing/agent', timeout: 130000 });
-export type BuiltinTask = 'REVIEW_CODE' | 'CREATE_FLOW' | 'EVOLVE_FLOW' | 'FILL_FLOW' | 'GENERATE_CASES' | 'RUN_SCENARIO' | 'DIAGNOSE_RUN' | 'ANALYZE_REPOSITORY' | 'QUERY_REPOSITORY' | 'REGRESSION';
+export type BuiltinTask = 'GENERATE_API_DOCS' | 'REVIEW_CODE' | 'CREATE_FLOW' | 'EVOLVE_FLOW' | 'FILL_FLOW' | 'GENERATE_CASES' | 'RUN_SCENARIO' | 'DIAGNOSE_RUN' | 'ANALYZE_REPOSITORY' | 'QUERY_REPOSITORY' | 'REGRESSION';
 export interface SkillContract {
   intent: string; primaryAction: string; allowedActions: string[]; requiredContext: string[]; workflow: string[];
   expectedArtifacts: string[]; acceptanceCriteria: string; maxSteps: number;

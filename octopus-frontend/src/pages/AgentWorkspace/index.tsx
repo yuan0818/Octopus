@@ -1,5 +1,6 @@
 import DetailPage from "../../components/DetailPage";
 import { ApiTestDesign } from './ApiTestDesign';
+import { ApiDocumentation } from './ApiDocumentation';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert, App, Button, Drawer, Empty, Input, Modal, Select, Segmented, Spin, Tag } from 'antd';
@@ -150,9 +151,9 @@ function Workspace({ sessionId }: { sessionId?: string }) {
     { task: 'ANALYZE_REPOSITORY', goal: '梳理入口到各业务模块的调用关系，核对鉴权、配置和数据流转规则，保留源码证据与待确认项。' },
     { task: 'QUERY_REPOSITORY', goal: '根据已采用背景，说明入口有哪些签名、加密和请求头要求，并列出依据与待确认项。' },
   ] : [
-    { task: 'CREATE_FLOW', goal: '从订单仓库建立登录、下单和支付确认链路' },
-    { task: 'EVOLVE_FLOW', goal: '对比新版本契约，更新已有链路并保留人工配置' },
-    { task: 'EVOLVE_FLOW', goal: '给现有链路补上退款功能和异常场景' },
+    { task: 'GENERATE_CASES', goal: '从订单仓库建立登录、下单和支付确认链路' },
+    { task: 'GENERATE_CASES', goal: '对比新版本契约，更新已有链路并保留人工配置' },
+    { task: 'GENERATE_CASES', goal: '给现有链路补上退款功能和异常场景' },
     { task: 'REGRESSION', goal: '分析版本变更的影响，确认后执行回归并汇总结果' },
   ];
   const historyPanel = <div className="aw-history-content">
@@ -179,16 +180,17 @@ function Workspace({ sessionId }: { sessionId?: string }) {
   const closePanel = () => { setPanelOpen(false); document.getElementById('aw-panel-toggle')?.focus(); };
   const completedTasks = turn?.tasks.filter(task => task.state === 'COMPLETED').length || 0;
   const activeTask = turn?.tasks.find(task => task.state !== 'COMPLETED');
-  const flowPreview = !currentFlow ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="规划或关联链路后，草稿会出现在这里" /> : <><h2>{currentFlow.name}</h2>
+  const flowPreview = !currentFlow ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="生成用例后，流程、预期与待确认项会出现在这里" /> : <><h2>{currentFlow.name}</h2>
               {session?.draft && <div className="aw-change-list"><strong>相对基线的变更</strong><ul>{flowChanges(session).map((change, i) => <li key={i}>{change}</li>)}</ul></div>}
               {currentFlow.steps?.map((step, i) => <article className="aw-flow-step" key={step.id}><header><span>{i + 1}</span><strong>{step.label}</strong><Tag>{step.mode === 'PARALLEL' ? '并行' : '串行'}</Tag></header>{step.calls.map(call => <p key={call.id}>{operationLabels.get(call.operationRef) || call.label}</p>)}</article>)}
+              {!!currentFlow.testPoints.length && <section aria-label="草稿中的用例"><h3>用例 · {currentFlow.testPoints.length}</h3>{currentFlow.testPoints.map(point => <details key={point.id}><summary>{point.title}</summary><pre>{JSON.stringify({ inputs: point.inputOverrides, assertions: point.assertions }, null, 2)}</pre></details>)}</section>}
               {!!session?.draft?.plan.questions.length && <Alert type="warning" message="待确认问题" description={<ul>{session.draft.plan.questions.map((q, i) => <li key={i}>{q}</li>)}</ul>} />}
               {!!session?.draft?.repository?.warnings.length && <Alert type="info" message="分析范围" description={<ul>{session.draft.repository.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>} />}
-              {session?.draft && <Button type="primary" block disabled={working || busy} icon={<CheckOutlined />} onClick={() => void perform(async () => { const next = session.applied ? session : await agentWorkspace.apply(session.id, session.revision); setSession(next); navigate(`/business-testing/flows?flowId=${encodeURIComponent(next.applied!.definition.flowId)}&flowRevision=${next.applied!.definition.revision}`); })}>{session.applied ? '打开已保存草稿' : '采用草稿并进入编辑器'}</Button>}
+              {session?.draft && <Button type="primary" block disabled={working || busy} icon={<CheckOutlined />} onClick={() => void perform(async () => { const next = session.applied ? session : await agentWorkspace.apply(session.id, session.revision); setSession(next); navigate(`/business-testing/flows?flowId=${encodeURIComponent(next.applied!.definition.flowId)}&flowRevision=${next.applied!.definition.revision}`); })}>{session.applied ? '打开已保存草稿' : '采用用例草稿并进入编辑器'}</Button>}
             </>;
-  const renderArtifact = (a: AgentArtifact) => <details className="aw-artifact" key={a.id}><summary>{a.title}<span>{new Date(a.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></summary>{a.kind === 'CASES' && Array.isArray(a.data.testItems) ? <ApiTestDesign data={a.data} /> : a.kind === 'IMPACT' ? <ImpactPreview data={a.data} flows={flows} /> : <pre>{JSON.stringify(a.data, null, 2)}</pre>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/flows?flowId=${encodeURIComponent(a.data.flowId as string)}&flowRevision=${a.data.flowRevision}&caseTaskId=${encodeURIComponent(a.data.taskId as string)}`)}>审阅并采用用例候选</Button>}{a.kind === 'REVIEW' && typeof a.data.sessionId === 'string' && <Button type="link" onClick={() => navigate(`/review?session=${encodeURIComponent(a.data.sessionId as string)}`)}>查看审查结果与建议</Button>}{typeof a.data.batchId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/results?view=batches&id=${encodeURIComponent(a.data.batchId as string)}`)}>查看回归结果</Button>}{typeof a.data.runId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/runs?runId=${encodeURIComponent(a.data.runId as string)}`)}>查看运行详情</Button>}</details>;
+  const renderArtifact = (a: AgentArtifact) => <details className="aw-artifact" key={a.id}><summary>{a.title}<span>{new Date(a.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></summary>{a.kind === 'API_DOCUMENTATION' ? <ApiDocumentation key={String(a.data.digest || a.id)} data={a.data} /> : a.kind === 'CASES' && Array.isArray(a.data.testItems) ? <ApiTestDesign data={a.data} /> : a.kind === 'IMPACT' ? <ImpactPreview data={a.data} flows={flows} /> : <pre>{JSON.stringify(a.data, null, 2)}</pre>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft === true && outputIds.has(a.id) && currentFlow?.flowId === a.data.flowId && <Button type="link" onClick={() => openPanel('flow')}>审阅用例草稿</Button>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft !== true && <Button type="link" onClick={() => navigate(`/business-testing/flows?flowId=${encodeURIComponent(a.data.flowId as string)}&flowRevision=${a.data.flowRevision}&caseTaskId=${encodeURIComponent(a.data.taskId as string)}`)}>审阅并采用用例候选</Button>}{a.kind === 'REVIEW' && typeof a.data.sessionId === 'string' && <Button type="link" onClick={() => navigate(`/review?session=${encodeURIComponent(a.data.sessionId as string)}`)}>查看审查结果与建议</Button>}{typeof a.data.batchId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/results?view=batches&id=${encodeURIComponent(a.data.batchId as string)}`)}>查看回归结果</Button>}{typeof a.data.runId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/runs?runId=${encodeURIComponent(a.data.runId as string)}`)}>查看运行详情</Button>}</details>;
   const inspector = <div className="aw-inspector-content" id="aw-inspector">
-          <Segmented block value={view} onChange={setView} options={[{ value: 'tasks', label: '任务进展' }, { value: 'flow', label: testDesign ? '测试设计' : '链路草稿' }, { value: 'memory', label: '记忆' }]} />
+          <Segmented block value={view} onChange={setView} options={[{ value: 'tasks', label: '任务进展' }, { value: 'flow', label: '用例草稿' }, { value: 'memory', label: '记忆' }]} />
           <div className="aw-inspector-body">
             {view === 'tasks' && <>{!turn ? <div className="aw-inspector-empty"><RobotOutlined /><h3>从目标到可检查的结果</h3><p>这里会展示委派任务、执行状态和观察证据。</p></div> : <>
               <div className="aw-phase-track">{['PLANNING', 'EXECUTING', 'OBSERVING'].map(p => <span key={p} className={turn.phase === p ? 'is-active' : ''}>{phaseLabels[p]}</span>)}</div>

@@ -20,6 +20,19 @@ class BusinessFlowSuggestionServiceTest {
             assertEquals(Math.min(limit,32000),config.getValue().getMaxTokens());assertEquals(220,config.getValue().getRequestTimeoutSeconds());
         }
     }
+    @Test void explorationUsesConfiguredOutputSchemaAndServerOwnedEvidenceReferences() {
+        for(String mode:List.of("none","json_object","json_schema"))for(boolean documentation:List.of(true,false)) {
+            var registry=mock(ModelRegistry.class);var llm=mock(LLMIntegrationService.class);var model=new ModelConfig("configured","openai","fixture","https://model.example.com",32000,0.2);
+            model.setApiKey("fixture");model.setStructuredOutput(mode);when(registry.getAllConfigs()).thenReturn(Map.of("configured",model));
+            when(llm.callOnce(any(),any(),any())).thenReturn(new LLMAdapter.LLMResponse("{}","fixture",1,1));
+            var request=new BusinessFlowSuggestionService.VerificationRequest("configured",Map.of("operations",List.of(Map.of("ref","op@1")),"allowedEvidenceIds",List.of("source-1"),"outputSchema","UNTRUSTED_SCHEMA"),240);
+            var service=new BusinessFlowSuggestionService(registry,llm);if(documentation)service.apiDocumentationPlan(request);else service.apiTestPlan(request);
+            var config=ArgumentCaptor.forClass(LLMConfig.class);var system=ArgumentCaptor.forClass(String.class);verify(llm).callOnce(system.capture(),any(),config.capture());
+            assertTrue(system.getValue().contains("SEARCH_TEXT"));assertTrue(system.getValue().contains("source-1"));assertFalse(system.getValue().contains("UNTRUSTED_SCHEMA"));
+            if(mode.equals("none"))assertNull(config.getValue().getResponseFormat());else assertEquals(mode,config.getValue().getResponseFormat().type());
+            if(mode.equals("json_schema"))assertEquals(io.yuan.octopus.infra.common.SourceExplorationOutput.schema(documentation,List.of("source-1"),List.of("op@1")),config.getValue().getResponseFormat().schema());
+        }
+    }
     @Test void synthesisHasItsOwnOutputBudgetAndPropagatesCompletionMetadataWithinConfiguredLimit() {
         for(int configuredLimit:List.of(8000,1000000))for(String stage:List.of("ANALYZE","SYNTHESIZE")) {
             var registry=mock(ModelRegistry.class);var llm=mock(LLMIntegrationService.class);

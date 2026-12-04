@@ -1,3 +1,4 @@
+import ApiContractDetail from "./ApiContractDetail";
 import DetailPage from "../../components/DetailPage";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
@@ -21,12 +22,11 @@ import type {
   RepositoryScope,
   RepositoryVersion,
 } from "../../types";
-import { businessTesting, type Operation } from "../../api/businessTesting";
+import { type Operation } from "../../api/businessTesting";
 import type { ContextScope } from "../../api/projectContext";
 import type { CatalogViewState } from "./navigationModel";
-import { httpMethods } from "./codeOperationModel";
 import { EmptyState, Field } from "./FormControls";
-import { errorText, hasOperationSchemas, download, refOf } from "./workbenchModel";
+import { errorText, hasOperationSchemas } from "./workbenchModel";
 import {
   buildCatalog,
   filterCatalog,
@@ -46,7 +46,6 @@ const testChoices = (item: CatalogItem) => item.endpoint
 
 export default function ApiCatalog({
   operations,
-  onOperation,
   onResolveCode,
   onConfigure,
   onPick,
@@ -58,8 +57,7 @@ export default function ApiCatalog({
   pickDisabled = false,
 }: {
   operations: Operation[];
-  onOperation: (operation: Operation) => void;
-  onResolveCode: (item: CatalogItem, method: string) => Promise<Operation>;
+  onResolveCode: (item: CatalogItem, method: string, contract?: Operation) => Promise<Operation>;
   onConfigure: (operation: Operation) => void;
   onPick?: (operation: Operation) => void;
   onBackground?: (repositoryKey: string, modulePath?: string) => void;
@@ -71,7 +69,6 @@ export default function ApiCatalog({
 }) {
   const { message } = App.useApp();
   const [usingCode, setUsingCode] = useState("");
-  const [codeMethod, setCodeMethod] = useState("");
   const [scopes, setScopes] = useState<RepositoryScope[]>([]);
   const [endpoints, setEndpoints] = useState<EndpointInfo[]>([]);
   const [versions, setVersions] = useState<RepositoryVersion[]>([]);
@@ -93,12 +90,9 @@ export default function ApiCatalog({
     changeView(current => ({ ...current, selection: typeof update === "function" ? update(current.selection) : update, page: 1 }));
   const { branch, commitId } = selection;
   const [detail, setDetail] = useState<CatalogItem | null>(null);
-  // 切换查看的 API 时清空上一次选择的方法
-  const [codeMethodFor, setCodeMethodFor] = useState(detail?.key);
-  if (codeMethodFor !== detail?.key) { setCodeMethodFor(detail?.key); setCodeMethod(""); }
   const applyCode = async (item: CatalogItem, action: "pick" | "configure") => {
-    const method = item.method === "*" ? codeMethod : item.method;
-    if (!method) { setDetail(item); return; }
+    const method = item.method;
+    if (method === "*") { setDetail(item); return; }
     setUsingCode(item.key);
     try {
       const operation = await onResolveCode(item, method);
@@ -339,7 +333,7 @@ export default function ApiCatalog({
         <Tooltip title="刷新目录"><Button aria-label="刷新目录" icon={<ReloadOutlined />} loading={loading} onClick={() => setReload(n => n + 1)} /></Tooltip>
       </div>}
       {!onPick && <div className="bt-catalog-heading">
-        <p>代码分析发现的接口会自动出现在目录中。选择项目或模块查看列表，展开到 API 可查看实现位置。</p>
+        <p>代码分析发现的接口会自动出现在目录中。选择项目或模块查看列表，展开到 API 可查看 API 契约与用例覆盖状态。</p>
         <Space>
         {onBackground && <Button disabled={!scope} onClick={() => scope && onBackground(scope.key, selection.moduleKey)}>项目 / 模块背景</Button>}
         <Button
@@ -511,7 +505,7 @@ export default function ApiCatalog({
                       </small></>}
                     </div>
                     {!onPick && <Tag color={item.operations.some(hasOperationSchemas) ? "green" : "blue"}>
-                      {item.operations.some(hasOperationSchemas) ? "测试已配置" : item.endpoint ? "代码已发现" : "待完善测试配置"}
+                      {item.operations.some(hasOperationSchemas) ? "已有契约" : item.endpoint ? "代码已发现" : "契约待完善"}
                     </Tag>}
                     <div className="bt-catalog-row-actions">
                       {onPick && picked(item) > 0 && <span className="bt-compact-picked">已选 {picked(item)}</span>}
@@ -526,7 +520,7 @@ export default function ApiCatalog({
                       )}
                       {onPick && testChoices(item).length > 1 && (
                         <Button icon={<PlusOutlined />} disabled={pickDisabled} onClick={() => setDetail(item)}>
-                          选择版本
+                          查看契约
                         </Button>
                       )}
                       {!testChoices(item).length && item.endpoint && <Button
@@ -564,84 +558,10 @@ export default function ApiCatalog({
         title="API 详情"
         width={660}
       >
-        {detail && (
-          <>
-            <div className="bt-endpoint-title">
-              <span className={`bt-method ${detail.method.toLowerCase()}`}>
-                {detail.method}
-              </span>
-              <code>{detail.path}</code>
-            </div>
-            <dl className="bt-catalog-facts">
-              <dt>项目</dt>
-              <dd>{detail.rootName}</dd>
-              <dt>模块</dt>
-              <dd>{detail.moduleName}</dd>
-              <dt>分支</dt>
-              <dd>{detail.branch || "未关联"}</dd>
-              <dt>分析版本</dt>
-              <dd>{detail.commitId || "未关联"}</dd>
-              {detail.endpoint && (
-                <>
-                  <dt>实现类</dt>
-                  <dd>{detail.endpoint.qualifiedClassName}</dd>
-                  <dt>实现方法</dt>
-                  <dd>{detail.endpoint.signature}</dd>
-                </>
-              )}
-            </dl>
-            {detail.endpoint && (
-              <Alert
-                type="info"
-                showIcon
-                message="已从代码声明中发现"
-                description="代码 API 已自动进入目录，可直接添加步骤。这里列出静态分析声明与实现位置，可能包含客户端声明；测试参数和预期响应需要单独配置。"
-              />
-            )}
-            {!!testChoices(detail).length && (
-              <section style={{ marginTop: 24 }}>
-                <h3>关联的测试配置</h3>
-                <Space direction="vertical" style={{ width: "100%" }}>
-                  {testChoices(detail).map((o) => (
-                    <div key={operationKey(o)} className="bt-catalog-contract-choice">
-                      <span>{o.system} / {o.service} · {operationKey(o)}</span>
-                      <Space wrap>
-                        {onPick && <Button
-                          type="primary"
-                          disabled={pickDisabled} onClick={() => { setDetail(null); onPick(o); }}
-                        >
-                          添加步骤
-                        </Button>}
-                        <Button onClick={() => { setDetail(null); onConfigure(o); }}>配置测试</Button>
-                        <Button onClick={() => { setDetail(null); onOperation(o); }}>
-                          查看参数与契约
-                        </Button>
-                        <Button onClick={async()=>{
-                          try {const document=await businessTesting.exportDocumentation([refOf(o)],`${o.method} ${o.path}`);
-                            download(`${o.operationId}-${o.revision}.openapi.json`,JSON.stringify(document.openApi,null,2));
-                            document.warnings.forEach(w=>message.warning(w));
-                          }catch(e){message.error(errorText(e));}
-                        }}>导出 OpenAPI 文档</Button>
-                      </Space>
-                    </div>
-                  ))}
-                </Space>
-              </section>
-            )}
-            {detail.endpoint && !testChoices(detail).length && (
-              <section style={{ marginTop: 24 }}>
-                {detail.method === "*" && <Field label="请求方法">
-                  <Select value={codeMethod || undefined} placeholder="代码未限定方法，请选择本次测试的方法"
-                    options={httpMethods.map((value) => ({ value }))} onChange={setCodeMethod} />
-                </Field>}
-                <Button type="primary" loading={usingCode === detail.key}
-                  disabled={!!usingCode || (onPick && pickDisabled) || !detail.endpoint.projectId || !detail.branch || !detail.commitId || (detail.method === "*" && !codeMethod)}
-                  onClick={() => void applyCode(detail, onPick ? "pick" : "configure")}
-                >{onPick ? "添加步骤" : "配置测试"}</Button>
-              </section>
-            )}
-          </>
-        )}
+        {detail && <ApiContractDetail key={detail.key} item={detail}
+          onPick={onPick ? async operation => { const captured = await onResolveCode(detail, operation.method, operation); setDetail(null); onPick(captured); } : undefined}
+          pickDisabled={pickDisabled} />}
+
       </DetailPage>
     </div>
   );

@@ -53,5 +53,14 @@ test('obsolete custom skill links open a plain draft without selecting an implem
   const entry=readAgentEntry('?task=contract-evolution&repository=other');
   assert.equal(entry.task,null);
   assert.equal(entry.context.repository,null);
-  assert.equal(readAgentEntry('?task=EVOLVE_FLOW').task,'EVOLVE_FLOW');
+  assert.equal(readAgentEntry('?task=EVOLVE_FLOW').task,'GENERATE_CASES');
+});
+
+
+test('legacy flow links retain their purpose and version in the unified entry', () => {
+  for (const [id, phrase] of [['CREATE_FLOW','规划'],['EVOLVE_FLOW','更新'],['FILL_FLOW','补齐']]) {
+    const entry=readAgentEntry(`?task=${id}&flowId=flow&flowRevision=2`);
+    assert.equal(entry.task,'GENERATE_CASES');assert.ok(entry.goal.includes(phrase));
+    assert.equal(entry.context.flowId,'flow');assert.equal(entry.context.flowRevision,2);
+  }
 });

@@ -7,6 +7,7 @@ import static io.yuan.octopus.scenario.testing.TestingModel.*;
 
 import io.yuan.octopus.scenario.generation.CaseGenerationEngine.*;
 import io.yuan.octopus.scenario.testing.*;
+import io.yuan.octopus.scenario.testing.TestingModel.Flow;
 import jakarta.annotation.PreDestroy;
 import java.time.Clock;
 import java.time.Instant;
@@ -92,14 +93,26 @@ public class CaseGenerationService {
     // ------------------------------------------------------------------ API
 
     public TaskView create(TaskRequest request, String user) {
+        return create(request, user, null);
+    }
+
+    public TaskView createDraft(TaskRequest request, Flow draft, String user) {
+        require(request != null && draft != null && draft.flowId().equals(request.flowId()) && draft.revision() == request.flowRevision(), "生成依据与草稿版本不一致");
+        require(request.probe() != null && request.probe().mode() == ProbeMode.OFF, "草稿生成不能开启业务探测");
+        return create(request, user, read(canonical(draft), Flow.class));
+    }
+
+    private TaskView create(TaskRequest request, String user, Flow draft) {
         require(request != null && request.requestId() != null && request.requestId().matches("[A-Za-z0-9_-]{16,64}"), "生成任务缺少请求标识");
         CaseGenerationEngine.validate(request);
-        var revision = knowledge.flow(request.flowId(), request.flowRevision());
-        require("CONFIRMED".equals(revision.status()), "请先确认作为生成依据的流程版本");
+        var revision = draft == null ? knowledge.flow(request.flowId(), request.flowRevision())
+                : new FlowRevision(draft, hash(draft), "DRAFT", null, null);
+        require(draft != null || "CONFIRMED".equals(revision.status()), "请先确认作为生成依据的流程版本");
         var task = new Task();
         task.id = UUID.randomUUID().toString();
         task.request = request;
-        task.requestHash = hash(request);
+        task.draftFlow = draft;
+        task.requestHash = draft == null ? hash(request) : hash(List.of(request, draft));
         task.createdAt = Instant.now().toString();
         task.updatedAt = task.createdAt;
         task.createdBy = user;
@@ -111,6 +124,12 @@ public class CaseGenerationService {
     }
 
     public TaskView get(String id) { return view(store.get(id)); }
+
+    /** Source for review/adoption, including drafts that never had a saved revision. */
+    public Flow sourceFlow(String id) {
+        var task = store.get(id);
+        return task.draftFlow == null ? knowledge.flow(task.request.flowId(), task.request.flowRevision()).definition() : task.draftFlow;
+    }
 
     public List<TaskSummary> recent(String flowId) { return store.recent(flowId).stream().map(CaseGenerationService::summary).toList(); }
 

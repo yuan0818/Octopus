@@ -91,4 +91,106 @@ class ApiTestPlanningServiceTest {
         assertNull(ApiTestPlanningService.resolveFile("../Service.java",List.of("api/Service.java")));
         assertNull(ApiTestPlanningService.resolveFile("Service.java",List.of("api/Service.java","other/Service.java")));
     }
+    @Test void naturalLanguageGoalCanExploreImplementationBeforeContract() {
+        setup();when(catalog.readFiles(any(),anyList())).thenReturn(List.of(evidence("service","api/Service.java",commit)));
+        var files=new ApiTestPlanningService.Decision("READ_FILES",List.of(),List.of("api/Service.java"),"读取实现",List.of(),List.of());
+        var api=new ApiTestPlanningService.Decision("READ_API",List.of(operation.ref()),List.of(),"读取契约",List.of(),List.of());
+        when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(files),"fixture"),
+                new FlowModelClient.Response(canonical(api),"fixture"),new FlowModelClient.Response(canonical(files),"fixture"),
+                new FlowModelClient.Response(canonical(done("service")),"fixture"));
+        var result=service.generate(scope,"本地源码分析到产物一致性验证",null,List.of());
+        assertEquals(List.of("READ_FILES","READ_API"),result.reads().stream().map(ApiTestPlanningService.ReadEvent::action).toList());
+        var order=inOrder(catalog);order.verify(catalog).readFiles(any(),anyList());order.verify(catalog).sourceContext(any(),anyString(),anyString());
+    }
+    @Test void browsesSearchesAndReadsUnindexedCrossModuleSourceBeforeApiThenResumesFromEvidence() {
+        setup();String path="gateway/src/Policy.kt";
+        when(catalog.inventory("repo:1","main",commit,null)).thenReturn(new RepositoryCatalogClient.Inventory("repo:1","app","main",commit,null,
+                List.of(new RepositoryCatalogClient.Module(1,"api","api","main",List.of("main")),new RepositoryCatalogClient.Module(2,"gateway","gateway","main",List.of("main"))),List.of("api/Service.java",path),List.of()));
+        var options=new io.yuan.octopus.infra.common.SourceExploration.Options(path,null,null,null,null,null,null,null,null,4001,4003);
+        var source=new RepositoryCatalogClient.SourceEvidence("filter",2,commit,path,4001,4003,"SOURCE_LINES","class Policy : GlobalFilter",false);
+        when(catalog.explore(eq(scope),eq("tree"),any(),eq(io.yuan.octopus.infra.common.SourceExploration.Tree.class))).thenReturn(new io.yuan.octopus.infra.common.SourceExploration.Tree(commit,"",List.of(new io.yuan.octopus.infra.common.SourceExploration.Entry("gateway","DIRECTORY")),2,null,false));
+        when(catalog.explore(eq(scope),eq("search"),any(),eq(io.yuan.octopus.infra.common.SourceExploration.Search.class))).thenReturn(new io.yuan.octopus.infra.common.SourceExploration.Search(commit,List.of(new io.yuan.octopus.infra.common.SourceExploration.Match(path,4001,4001,source.text(),false)),1,1,List.of(),null,true));
+        when(catalog.explore(eq(scope),eq("file"),any(),eq(RepositoryCatalogClient.FileRead.class))).thenReturn(new RepositoryCatalogClient.FileRead(new io.yuan.octopus.infra.common.SourceExploration.File(commit,path,"OK",4001,4003,4003,null,source.text(),false,List.of()),source));
+        var tree=new ApiTestPlanningService.Decision("LIST_TREE",null,null,"浏览",null,null,io.yuan.octopus.infra.common.SourceExploration.Options.root());
+        var search=new ApiTestPlanningService.Decision("SEARCH_TEXT",null,null,"搜索",null,null,new io.yuan.octopus.infra.common.SourceExploration.Options("",null,null,40,"GlobalFilter",false,true,"**/*.kt",null,null,null));
+        var read=new ApiTestPlanningService.Decision("READ_FILE",null,null,"读实现",null,null,options);
+        var api=new ApiTestPlanningService.Decision("READ_API",List.of(operation.ref()),List.of(),"读契约",null,null);
+        when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(tree),"fixture"),new FlowModelClient.Response(canonical(search),"fixture"),new FlowModelClient.Response(canonical(read),"fixture"),new FlowModelClient.Response(canonical(api),"fixture"),new FlowModelClient.Response(canonical(done("filter")),"fixture"));
+        var result=service.generate(scope,"生成业务用例",null,List.of());
+        assertEquals("DRAFT",result.state());assertEquals(List.of("LIST_TREE","SEARCH_TEXT","READ_FILE","READ_API"),result.reads().stream().map(ApiTestPlanningService.ReadEvent::action).toList());
+        assertTrue(result.sources().contains(source));
+        reset(model);when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(done("filter")),"fixture"));
+        var resumed=service.generate(scope,"生成业务用例",null,List.of(),Map.of(),TestingJson.read(canonical(result),ApiTestPlanningService.Result.class),r->{});
+        assertEquals("DRAFT",resumed.state());verify(catalog,times(1)).explore(eq(scope),eq("file"),any(),eq(RepositoryCatalogClient.FileRead.class));
+    }
+    @Test void exhaustedLegacyFileBudgetCanStillReadMissingContractOnResume() {
+        setup();
+        var reads=new ArrayList<ApiTestPlanningService.ReadEvent>();
+        for(int i=0;i<6;i++)reads.add(new ApiTestPlanningService.ReadEvent("READ_FILES",List.of("api/Service.java"),1));
+        var large=new RepositoryCatalogClient.SourceEvidence("service",1,commit,"api/Service.java",1,4000,"REPOSITORY_CODE","x".repeat(125000),true);
+        var checkpoint=new ApiTestPlanningService.Result("ANALYZING","取证中",scope,List.of(),List.of(),List.of(large),reads);
+        var api=new ApiTestPlanningService.Decision("READ_API",List.of(operation.ref()),List.of(),"补齐契约",List.of(),List.of());
+        when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(api),"fixture"),
+                new FlowModelClient.Response(canonical(done("service")),"fixture"));
+        var result=service.generate(scope,"本地源码分析到产物一致性验证",null,List.of(),Map.of(),checkpoint,r->{});
+        assertEquals("DRAFT",result.state());assertEquals(7,result.reads().size());
+        verify(catalog,never()).readFiles(any(),anyList());verify(catalog).sourceContext(any(),anyString(),anyString());
+    }
+    @Test void reportsMissingContractAndInvalidConclusionSeparately() {
+        var d=done("service");
+        assertTrue(assertThrows(IllegalArgumentException.class,()->ApiTestPlanningService.validate(d,Set.of("service"),false)).getMessage().contains("READ_API"));
+        var blank=new ApiTestPlanningService.Decision("DONE",List.of(),List.of(),"",d.testItems(),d.questions());
+        assertEquals("交付结论不能为空",assertThrows(IllegalArgumentException.class,()->ApiTestPlanningService.validate(blank,Set.of("service"),true)).getMessage());
+        var longReply=new ApiTestPlanningService.Decision("DONE",List.of(),List.of(),"x".repeat(6001),d.testItems(),d.questions());
+        assertEquals("交付结论不能超过 6000 字，请压缩摘要",assertThrows(IllegalArgumentException.class,()->ApiTestPlanningService.validate(longReply,Set.of("service"),true)).getMessage());
+    }
+    @Test void exhaustedPreviewBudgetStillAllowsTargetedMethodEvidence() {
+        setup();
+        var reads=new ArrayList<ApiTestPlanningService.ReadEvent>();
+        for(int i=0;i<6;i++)reads.add(new ApiTestPlanningService.ReadEvent("READ_FILES",List.of("api/Service.java"),1));
+        var checkpoint=new ApiTestPlanningService.Result("ANALYZING","取证中",scope,List.of(),List.of(),List.of(evidence("preview","api/Service.java",commit)),reads);
+        var method=new RepositoryCatalogClient.SourceEvidence("finish",1,commit,"api/Service.java",400,420,"METHOD_CODE","void finish(){ task.setStatus(\"COMPLETED\"); }",false);
+        when(catalog.readMethods(scope,List.of("api/Service.java#finish"))).thenReturn(List.of(method));
+        var request=new ApiTestPlanningService.Decision("READ_METHODS",List.of(),List.of("api/Service.java#finish"),"补齐终态",List.of(),List.of());
+        when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(request),"fixture"),
+                new FlowModelClient.Response(canonical(done("finish")),"fixture"));
+        var result=service.generate(scope,"/api/analysis/local",null,List.of(),Map.of(),checkpoint,r->{});
+        assertEquals("DRAFT",result.state());assertEquals("READ_METHODS",result.reads().getLast().action());
+        verify(catalog,never()).readFiles(any(),anyList());assertEquals(List.of("finish"),result.testItems().getFirst().evidenceIds());
+    }
+    @Test void contextCompactionPreservesFocusedMethodIncludingItsTerminalTransition() {
+        var preview=new RepositoryCatalogClient.SourceEvidence("preview",1,commit,"api/Large.java",1,4000,"REPOSITORY_CODE","x".repeat(150000),true);
+        var method=new RepositoryCatalogClient.SourceEvidence("terminal",1,commit,"api/Large.java",600,900,"METHOD_CODE","work();\n".repeat(2000)+"task.setStatus(\"COMPLETED\");",false);
+        var context=new LinkedHashMap<String,Object>();context.put("sources",List.of(preview,method));context.put("other","x".repeat(70000));
+        ApiTestPlanningService.fitContext(context);
+        var compact=(List<RepositoryCatalogClient.SourceEvidence>)context.get("sources");
+        assertEquals(method,compact.get(1));assertTrue(compact.getFirst().text().length()<preview.text().length());
+        assertTrue(canonical(context).length()<200000);assertTrue(compact.get(1).text().endsWith("task.setStatus(\"COMPLETED\");"));
+    }
+    @Test void longChainContractsLeaveImplementationBudgetAndRestoreOnRetry() {
+        setup();
+        var operations=new ArrayList<TestingModel.Operation>();
+        for(int i=0;i<12;i++)operations.add(CodeOperationFactory.create(new RepositoryCatalogClient.Endpoint(1,"main",commit,
+                "app.Api.step"+i+"():app.Task","GET","/api/steps/"+i),"app","api"));
+        when(repositories.resolve(any(),anyString(),anySet())).thenReturn(new RepositoryPlanningContext.Resolved(operations,Map.of(),null));
+        when(catalog.sourceContext(any(),anyString(),anyString())).thenAnswer(i->{
+            String path=i.getArgument(2);var op=operations.stream().filter(o->o.path().equals(path)).findFirst().orElseThrow();
+            var contract=new RepositoryCatalogClient.Contract(1,"main",commit,op.implementations().getFirst().signature(),"GET",path,Map.of(),Map.of(),Map.of(),List.of());
+            return new RepositoryCatalogClient.SourceContext(contract,List.of(evidence(path,"api/Api.java",commit)),List.of());
+        });
+        when(catalog.readFiles(any(),anyList())).thenReturn(List.of(evidence("service","api/Service.java",commit)));
+        when(model.apiTestPlan(any(),anyMap(),any())).thenAnswer(i->{
+            Map<String,Object> context=i.getArgument(1);
+            assertEquals(12,((Map<?,?>)context.get("contracts")).size());
+            var sources=(List<RepositoryCatalogClient.SourceEvidence>)context.get("sources");
+            var decision=sources.stream().anyMatch(s->s.id().equals("service"))?done("service"):
+                    new ApiTestPlanningService.Decision("READ_FILES",List.of(),List.of("api/Service.java"),"读取实现",List.of(),List.of());
+            return new FlowModelClient.Response(canonical(decision),"fixture");
+        });
+        var goal=String.join("、",operations.stream().map(TestingModel.Operation::path).toList());
+        var result=service.generate(scope,goal,null,List.of());assertEquals("DRAFT",result.state());
+        var resumed=service.generate(scope,"验证完整链路",null,List.of(),Map.of(),result,r->{});
+        assertEquals("DRAFT",resumed.state());assertEquals(13,resumed.reads().size());
+        verify(catalog,times(24)).sourceContext(any(),anyString(),anyString());verify(catalog,times(1)).readFiles(any(),anyList());
+    }
 }

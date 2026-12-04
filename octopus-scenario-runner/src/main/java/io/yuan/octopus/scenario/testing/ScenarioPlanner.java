@@ -93,10 +93,20 @@ public class ScenarioPlanner {
      * 校验规则与确认后生成场景完全相同，包括“仅凭状态码不足”和负向用例的无副作用断言要求。
      */
     public TestIR planCandidate(FlowRevision confirmed, TestPoint candidate) {
+        return planCandidate(confirmed, candidate, true);
+    }
+
+    /** Validate a design with the same oracle/binding rules, without saving or confirming a scenario. */
+    public TestIR planDraftCandidate(FlowRevision draft, TestPoint candidate) {
+        require("DRAFT".equals(draft.status()), "Expected an unconfirmed draft");
+        return planCandidate(draft, candidate, false);
+    }
+
+    private TestIR planCandidate(FlowRevision confirmed, TestPoint candidate, boolean requireConfirmed) {
         require(candidate != null, "Candidate test point required");
         IrValidator.identifier(candidate.id(), "test point");
         require(confirmed.definition().testPoints().stream().noneMatch(p -> p.id().equals(candidate.id())), "Candidate id collides with a confirmed test point");
-        return plan(confirmed, candidate, List.of(), true);
+        return plan(confirmed, candidate, List.of(), requireConfirmed, true);
     }
 
     private TestIR plan(
@@ -114,6 +124,11 @@ public class ScenarioPlanner {
 
     private TestIR plan(
             FlowRevision revision, TestPoint point, List<String> evidence, boolean confirmed) {
+        return plan(revision, point, evidence, confirmed, confirmed);
+    }
+
+    private TestIR plan(
+            FlowRevision revision, TestPoint point, List<String> evidence, boolean confirmed, boolean completeContract) {
         require(
                 !confirmed || "CONFIRMED".equals(revision.status()),
                 "Only confirmed flow revisions can generate scenarios");
@@ -163,7 +178,7 @@ public class ScenarioPlanner {
             if(ExtensionUsage.uses(node.preparation())) capabilities.add(ExtensionUsage.CAPABILITY);
             if(node.poll()!=null) capabilities.add(PollChecks.CAPABILITY);
             require(
-                    !confirmed
+                    !completeContract
                             || operation.requestSchema() != null
                                     && operation.responseSchema() != null,
                     "API contract incomplete: "

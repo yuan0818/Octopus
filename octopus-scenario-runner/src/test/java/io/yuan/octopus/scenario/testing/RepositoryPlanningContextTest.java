@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 class RepositoryPlanningContextTest {
     private static final String COMMIT="a".repeat(40);
     private final RepositoryCatalogClient catalog=mock(RepositoryCatalogClient.class);
+    @org.junit.jupiter.api.BeforeEach void retainUndocumentedOperations() { when(catalog.documented(any())).thenAnswer(i -> i.getArgument(0)); }
     private final RepositoryAnalysisService analysis=mock(RepositoryAnalysisService.class);
     private final RepositoryPlanningContext context=new RepositoryPlanningContext(catalog,analysis);
     private final RepositoryPlanningContext.Scope selected=new RepositoryPlanningContext.Scope("repo:orders",null,"main",COMMIT);

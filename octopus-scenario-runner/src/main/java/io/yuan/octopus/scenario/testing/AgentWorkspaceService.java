@@ -75,10 +75,12 @@ public class AgentWorkspaceService implements AutoCloseable {
         var before=store.get(sessionId);
         var priorTurn=before.turns.stream().filter(t->t.requestId.equals(request.requestId())).findFirst();
         if(priorTurn.isPresent()) {require(priorTurn.get().requestHash.equals(requestHash),"同一消息标识不能用于不同内容");return before;}
-        String selectedId=request.skillId()!=null?request.skillId():request.builtinTask()==null?null:request.builtinTask().name();
+        String requestedId=request.skillId()!=null?request.skillId():request.builtinTask()==null?null:request.builtinTask().name();
+        String selectedId=io.yuan.octopus.infra.common.BuiltinCapabilities.canonicalId(requestedId);
+        var selectedTask=selectedId==null?null:Arrays.stream(BuiltinTask.values()).filter(t->t.name().equals(selectedId)).findFirst().orElse(null);
         var selectedSkill=selectedId==null?null:skills().stream().filter(c->c.id().equals(selectedId)).findFirst()
             .orElseThrow(()->new IllegalArgumentException("任务暂不可用，请重新选择"));
-        if(selectedSkill!=null && request.skillRevision()!=null)require(selectedSkill.revision()==request.skillRevision(),"任务能力已更新，请刷新页面后重新发送");
+        if(selectedSkill!=null && request.skillRevision()!=null && Objects.equals(requestedId,selectedId))require(selectedSkill.revision()==request.skillRevision(),"任务能力已更新，请刷新页面后重新发送");
         var baseline=Objects.equals(context.flowId(),before.context.flowId()) && Objects.equals(context.flowRevision(),before.context.flowRevision())?before.baseline:tools.baseline(context);
         var updated=store.update(sessionId,s->{
             var prior=s.turns.stream().filter(t->t.requestId.equals(request.requestId())).findFirst();
@@ -91,11 +93,11 @@ public class AgentWorkspaceService implements AutoCloseable {
                 boolean differentRepository=context.flowId()==null && !Objects.equals(context.repository()==null?null:context.repository().repositoryKey(),s.context.repository()==null?null:s.context.repository().repositoryKey());
                 s.context=context;s.baseline=baseline;if(differentFlow || differentRepository) {s.draft=null;s.applied=null;}
             }
-            validateBuiltinContext(request.builtinTask(),context,s.draft==null?s.baseline:s.draft.flow());
+            validateBuiltinContext(selectedTask,context,s.draft==null?s.baseline:s.draft.flow());
             if(selectedSkill!=null)WorkspaceSkillPolicy.context(selectedSkill,context,s.draft==null?s.baseline:s.draft.flow());
             s.documents=new ArrayList<>(documents);
             var turn=new Turn();turn.id=id();turn.requestId=request.requestId();turn.requestHash=requestHash;turn.goal=goal;turn.context=context;turn.createdAt=now();turn.documents=new ArrayList<>(documents);
-            turn.builtinTask=request.builtinTask();turn.skill=selectedSkill;
+            turn.builtinTask=selectedTask;turn.skill=selectedSkill;
             s.turns.add(turn);s.messages.add(new Message(id(),"user",goal,now(),documents.stream().map(PlanningDocuments.Document::name).toList(),turn.id));
             if("新会话".equals(s.title))s.title=goal.substring(0,Math.min(60,goal.length()));
             event(turn,"PLANNING","消息与参考文件已保存，准备规划任务");
@@ -117,6 +119,31 @@ public class AgentWorkspaceService implements AutoCloseable {
                         // execution keeps its task-scoped idempotency key and is never re-sent.
                         if(RETRYABLE.contains(task.plan.action())) {task.attempt++;task.childId=null;}});
                     event(t,"RESUMED","继续未完成的任务；失败的只读子任务（代码审查、仓库分析）将重新发起，已发出的业务请求不会重放");}
+                case "refine-design" -> {
+                    require(!s.archived && !working(t) && (t==null || !"WAITING_EXECUTION".equals(t.state)),"请先暂停当前任务再复核设计");
+                    require(s.turns.size()<100,"当前会话已达 100 轮，请新建会话继续");
+                    var source=s.turns.stream().filter(previous->previous.tasks.stream().anyMatch(task->task.id.equals(command.taskId())
+                            && Set.of(Action.DESIGN_CASES,Action.GENERATE_CASES).contains(task.plan.action()) && "COMPLETED".equals(task.state))).findFirst()
+                            .orElseThrow(()->new IllegalArgumentException("请选择已完成的源码测试设计"));
+                    var original=s.artifacts.stream().filter(a->a.id().equals(command.taskId()) && "CASES".equals(a.kind())).findFirst().orElseThrow();
+                    var design=read(canonical(original.data()),ApiTestPlanningService.Result.class);
+                    require(design.scope()!=null && design.testItems()!=null && !design.testItems().isEmpty(),"产物不是可复核的源码测试设计");
+                    require(canonical(source.context.repository()).equals(canonical(s.context.repository()))
+                            && Objects.equals(source.context.environment(),s.context.environment()),"请先恢复测试设计对应的仓库版本与环境");
+                    // An explicit read-only continuation keeps its old artifact and source evidence.
+                    // It must not expand into flow planning, filling or business execution.
+                    var next=new Turn();next.id=id();next.requestId=id();next.context=s.context;next.createdAt=now();next.documents=new ArrayList<>(source.documents);
+                    next.goal=source.goal+"\n复核已有测试设计：逐项对照本轮源码原文与已有环境配置，消除可自动查明的待确认项；不要沿用上一稿关于脱敏或缺失的推断。保留真实覆盖限制与业务决策问题，只更新测试设计，不调整链路或执行业务请求。";
+                    next.requestHash=hash(List.of(original.id(),next.goal));
+                    var task=new Task();task.id=id();task.plan=new TaskPlan(Action.DESIGN_CASES,next.goal,"复核已保存设计与源码证据");next.tasks.add(task);
+                    next.plan=new Plan("VERIFY","复核已有测试设计，保留上一稿供对照",List.of(task.plan),List.of(),null);
+                    // A new refinement refreshes source representations (including sanitizer changes),
+                    // while ordinary failure/resume continues using its in-progress checkpoint.
+                    var checkpoint=new ApiTestPlanningService.Result(design.state(),design.reply(),design.scope(),design.testItems(),design.questions(),List.of(),List.of());
+                    s.turns.add(next);s.artifacts.add(new Artifact(task.id,"CASES","API 测试设计",checkpoint,now()));
+                    s.messages.add(new Message(id(),"user","复核已有测试设计，减少本可自动查明的待确认项",now(),List.of(),next.id));
+                    event(next,"PLANNING","保留原稿并刷新源码证据，定向复核测试设计；不安排后续链路操作");
+                }
                 case "execute" -> {require(!s.archived && t!=null && "WAITING_EXECUTION".equals(t.state),"当前没有待确认的业务执行");
                     var task=t.tasks.stream().filter(x->x.id.equals(command.taskId()) && Set.of(Action.RUN_SCENARIO,Action.RUN_REGRESSION).contains(x.plan.action()) && !"COMPLETED".equals(x.state)).findFirst().orElseThrow(()->new IllegalArgumentException("执行任务已变化"));
                     task.executionApproved=true;t.state="QUEUED";event(t,"EXECUTION_APPROVED","用户已确认本轮测试范围与环境");}
@@ -262,7 +289,7 @@ public class AgentWorkspaceService implements AutoCloseable {
                 }
                 if(turn.skill!=null) {
                     WorkspaceSkillPolicy.context(turn.skill,turn.context,s.draft==null?s.baseline:s.draft.flow());
-                    return WorkspaceSkillPolicy.plan(turn.skill,proposed);
+                    return WorkspaceSkillPolicy.plan(turn.skill,WorkspaceCaseGeneration.arrange(s,turn,proposed));
                 }
                 return proposed;
             } catch(IllegalArgumentException e) {if(attempt==2)throw e;context.put("formatError",e.getMessage());}
@@ -296,9 +323,9 @@ public class AgentWorkspaceService implements AutoCloseable {
         switch(task) {
             case REVIEW_CODE -> AgentCodeReview.validate(c);
             case REGRESSION -> AgentRegressionWorkflow.validate(c);
-            case CREATE_FLOW,ANALYZE_REPOSITORY,QUERY_REPOSITORY -> require(c.repository()!=null && c.repository().repositoryKey()!=null && !c.repository().repositoryKey().isBlank(),"请在任务上下文中选择仓库、分支和提交");
+            case GENERATE_API_DOCS,CREATE_FLOW,ANALYZE_REPOSITORY,QUERY_REPOSITORY -> require(c.repository()!=null && c.repository().repositoryKey()!=null && !c.repository().repositoryKey().isBlank(),"请在任务上下文中选择仓库、分支和提交");
             case EVOLVE_FLOW,FILL_FLOW -> require(hasFlow,"请在任务上下文中选择已有链路，或先规划链路草稿");
-            case GENERATE_CASES -> require(c.repository()!=null || c.flowId()!=null && c.flowRevision()!=null,"请选择仓库版本或已确认链路");
+            case GENERATE_CASES -> require(c.repository()!=null || hasFlow,"请选择仓库版本或已有流程草稿");
             case RUN_SCENARIO -> require(c.scenarioId()!=null && !c.scenarioId().isBlank(),"请在任务上下文中选择测试场景");
             case DIAGNOSE_RUN -> require(c.runId()!=null && !c.runId().isBlank(),"请在任务上下文中选择运行记录");
         }

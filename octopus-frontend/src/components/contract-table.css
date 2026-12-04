@@ -1,0 +1,8 @@
+.api-contract-table { overflow-x:auto; margin:8px 0 14px; }
+.api-contract-table table { width:100%; min-width:760px; border-collapse:collapse; table-layout:fixed; font-size:12px; }
+.api-contract-table th,.api-contract-table td { padding:9px 10px; border:1px solid var(--oct-border-subtle); text-align:left; vertical-align:top; overflow-wrap:anywhere; }
+.api-contract-table thead th { background:var(--oct-bg-layout); font-weight:600; }
+.api-contract-table th:first-child { width:19%; }
+.api-contract-table th:nth-child(5) { width:22%; }
+.api-contract-table tbody th { font-weight:500; }
+.api-contract-table code { white-space:pre-wrap; overflow-wrap:anywhere; }

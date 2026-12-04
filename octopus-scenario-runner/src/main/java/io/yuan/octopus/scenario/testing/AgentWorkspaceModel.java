@@ -6,14 +6,15 @@ import java.util.*;
 /** Durable user conversation and delegations; model output is never an executable tool name or URL. */
 public final class AgentWorkspaceModel {
     private AgentWorkspaceModel() {}
-    public enum Action { REVIEW_CODE, PLAN_FLOW, FILL_FLOW, CHECK_FLOW, GENERATE_CASES, RUN_SCENARIO, OBSERVE_RUN, DIAGNOSE_RUN, ANALYZE_REPOSITORY, QUERY_REPOSITORY, ANALYZE_IMPACT, RUN_REGRESSION, OBSERVE_REGRESSION }
-    /** Selectable built-in tasks; scope must equal the code-owned capability of the same ID (BuiltinCapabilities). */
+    public enum Action { GENERATE_API_DOCS, REVIEW_CODE, DESIGN_CASES, PLAN_FLOW, FILL_FLOW, CHECK_FLOW, GENERATE_CASES, RUN_SCENARIO, OBSERVE_RUN, DIAGNOSE_RUN, ANALYZE_REPOSITORY, QUERY_REPOSITORY, ANALYZE_IMPACT, RUN_REGRESSION, OBSERVE_REGRESSION }
+    /** Current built-ins plus legacy IDs needed by saved snapshots and old clients. */
     public enum BuiltinTask {
+        GENERATE_API_DOCS("生成API文档","EXPLORE",Action.GENERATE_API_DOCS),
         REVIEW_CODE("代码审查","EXPLORE",Action.REVIEW_CODE),
         CREATE_FLOW("新建链路","CREATE",Action.PLAN_FLOW,Action.FILL_FLOW,Action.CHECK_FLOW,Action.GENERATE_CASES),
         EVOLVE_FLOW("演进链路","EVOLVE",Action.PLAN_FLOW,Action.FILL_FLOW,Action.CHECK_FLOW),
         FILL_FLOW("补全链路","EVOLVE",Action.FILL_FLOW,Action.CHECK_FLOW),
-        GENERATE_CASES("生成用例","VERIFY",Action.GENERATE_CASES,Action.CHECK_FLOW),
+        GENERATE_CASES("生成用例","VERIFY",Action.GENERATE_CASES,Action.GENERATE_API_DOCS,Action.DESIGN_CASES,Action.PLAN_FLOW,Action.FILL_FLOW,Action.CHECK_FLOW),
         RUN_SCENARIO("运行测试","VERIFY",Action.RUN_SCENARIO,Action.OBSERVE_RUN),
         DIAGNOSE_RUN("诊断运行","DIAGNOSE",Action.DIAGNOSE_RUN,Action.OBSERVE_RUN),
         ANALYZE_REPOSITORY("分析仓库","EXPLORE",Action.ANALYZE_REPOSITORY),

@@ -58,6 +58,20 @@ public class GitMethodSourceClient {
         catch (java.io.IOException e) { throw new IllegalStateException("仓库目录服务不可用"); }
     }
 
+    public <T> T explore(String action, io.yuan.octopus.infra.common.SourceExploration.Target target, Class<T> type) {
+        if(!java.util.Set.of("tree","search","file").contains(action))throw new IllegalArgumentException("未知源码工具");
+        try {
+            var request=HttpRequest.newBuilder(URI.create(baseUrl+"/api/source/explore/"+action)).timeout(Duration.ofSeconds(30))
+                    .header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(target))).build();
+            var response=httpClient.send(request,HttpResponse.BodyHandlers.ofString());
+            var root=com.google.gson.JsonParser.parseString(response.body()).getAsJsonObject();
+            if(response.statusCode()==400)throw new IllegalArgumentException(root.has("message")?root.get("message").getAsString():"源码工具参数无效");
+            if(response.statusCode()!=200 || !root.has("data") || root.get("data").isJsonNull())throw new IllegalStateException("源码探索服务不可用");
+            return GSON.fromJson(root.get("data"),type);
+        } catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException("源码探索已中断");}
+        catch(java.io.IOException e){throw new IllegalStateException("源码探索服务不可用",e);}
+    }
+
     /**
      * @return 按 items 顺序的文本列表；git 不可达/条目未找到时对应位置为 null
      *         （调用方自行决定回退策略）

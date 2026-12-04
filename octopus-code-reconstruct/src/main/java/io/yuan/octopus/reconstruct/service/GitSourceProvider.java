@@ -151,7 +151,6 @@ public class GitSourceProvider {
                     var mode = tree.getFileMode(0);
                     if (!mode.equals(org.eclipse.jgit.lib.FileMode.REGULAR_FILE) && !mode.equals(org.eclipse.jgit.lib.FileMode.EXECUTABLE_FILE)) continue;
                     paths.add(tree.getPathString());
-                    if (paths.size() > 30000) throw new IllegalArgumentException("仓库目录超过三万个文件，暂不支持完整编排分析");
                 }
                 return java.util.List.copyOf(paths);
             }
@@ -224,7 +223,7 @@ public class GitSourceProvider {
      * 此时将路径记入 {@link #missingRepoPaths} 以避免重复尝试打开不存在的仓库
      * （{@link ConcurrentHashMap} 不允许 null value）。
      */
-    private Repository getRepository(long projectId) {
+    Repository getRepository(long projectId) {
         String repoPath = repoPathCache.computeIfAbsent(projectId, this::resolveRepoPath);
         if (repoPath == null) {
             // computeIfAbsent 不缓存 null：查不到配置时每次都会重新查库，符合预期（配置可能补上）

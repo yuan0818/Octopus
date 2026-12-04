@@ -90,14 +90,14 @@ public class CaseLibraryService {
         var task=generation.get(taskId);var target=latest(task.flowId());
         var applied=task.candidates().isEmpty()?new CaseGenerationService.ApplyResult(task.flowId(),task.flowRevision(),task.flowHash(),List.of(),List.of()):generation.apply(taskId,new CaseGenerationService.ApplyRequest(task.candidates().stream().map(CaseGenerationService.CandidateView::intentId).toList(),Map.of(),null));
         var byIntent=new HashMap<String,TestPoint>();applied.points().forEach(p->byIntent.put(p.generatedFrom().intentId(),p));
-        return new Preview(target.definition().revision(),target.hash(),CaseLibraryPolicy.templateHash(target.definition()).equals(CaseLibraryPolicy.templateHash(store.flow(task.flowId(),task.flowRevision()).definition())),
+        return new Preview(target.definition().revision(),target.hash(),CaseLibraryPolicy.templateHash(target.definition()).equals(CaseLibraryPolicy.templateHash(generation.sourceFlow(taskId))),
                 task.candidates().stream().map(c->{if("REJECTED".equals(c.status()))return new Comparison(c.intentId(),"REJECTED",null,null);var match=CaseLibraryPolicy.match(target.definition(),byIntent.getOrDefault(c.intentId(),c.point()));return new Comparison(c.intentId(),match.action(),match.pointId(),match.title());}).toList());
     }
     public Adopted adopt(String taskId,Adopt request) {
         require(request!=null && request.intentIds()!=null && !request.intentIds().isEmpty(),"请选择要采纳的用例");
         var task=generation.get(taskId);var target=latest(task.flowId());
         if(target.definition().revision()!=request.targetRevision() || !target.hash().equals(request.expectedHash()))throw new RunSubmissionStore.Conflict("用例库已有新版本，请刷新建议后重新采纳");
-        require(CaseLibraryPolicy.templateHash(target.definition()).equals(CaseLibraryPolicy.templateHash(store.flow(task.flowId(),task.flowRevision()).definition())),"业务流程已变更，请基于当前版本重新生成用例");
+        require(CaseLibraryPolicy.templateHash(target.definition()).equals(CaseLibraryPolicy.templateHash(generation.sourceFlow(taskId))),"业务流程已变更，请基于当前版本重新生成用例");
         for(String id:request.intentIds()) {
             var c=task.candidates().stream().filter(x->x.intentId().equals(id)).findFirst().orElseThrow(()->new IllegalArgumentException("候选不存在"));
             boolean ready="READY_FOR_REVIEW".equals(c.status());
@@ -130,7 +130,7 @@ public class CaseLibraryService {
             var f=latest.get(s.flowId());if(f==null)continue;
             var task=generation.get(s.id());int duplicates=0;int rejected=(int)task.candidates().stream().filter(c->"REJECTED".equals(c.status())).count();
             if(Set.of("READY","NEEDS_INPUT").contains(s.state()))duplicates=(int)preview(s.id()).items().stream().filter(m->"DUPLICATE".equals(m.action())).count();
-            result.add(new Suggestion(s.id(),s.flowId(),s.flowRevision(),f.definition().name(),s.state(),task.candidates().size()-duplicates-rejected,duplicates,s.createdAt()));
+            result.add(new Suggestion(s.id(),s.flowId(),f.definition().revision(),f.definition().name(),s.state(),task.candidates().size()-duplicates-rejected,duplicates,s.createdAt()));
         }
         return result;
     }

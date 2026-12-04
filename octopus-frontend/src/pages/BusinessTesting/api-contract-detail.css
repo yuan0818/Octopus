@@ -1,0 +1,16 @@
+.bt-api-contract-detail { max-width: 1440px; margin: 0 auto; }
+.bt-contract-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.bt-contract-heading .bt-endpoint-title { margin: 0; min-width: 0; }
+.bt-contract-heading .ant-tag { margin: 0; }
+.bt-contract-section { margin-top: 24px; padding: 22px 24px; border: 1px solid var(--oct-border-subtle); background: var(--oct-bg-container); border-radius: 10px; }
+.bt-contract-section h2 { margin: 0 0 16px; font-size: 18px; }
+.bt-contract-section h3 { margin: 20px 0 10px; font-size: 14px; }
+.bt-contract-section .api-contract-table table { font-size: 13px; }
+.bt-contract-section .ant-tabs-nav { margin-bottom: 18px; }
+.bt-contract-source { margin-top: 12px; color: var(--oct-text-secondary); overflow-wrap: anywhere; font-size: 12px; }
+.bt-contract-source summary, .bt-contract-notes summary { cursor: pointer; }
+.bt-contract-notes { margin-top: 20px; overflow-wrap: anywhere; }
+.bt-contract-method { display: flex; align-items: center; gap: 12px; margin-top: 20px; }
+.bt-contract-method .ant-select { min-width: 250px; }
+.bt-contract-loading { text-align: center; padding: 48px 0; }
+@media (max-width: 640px) { .bt-contract-section { padding: 16px 12px; } }

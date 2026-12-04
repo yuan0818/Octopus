@@ -65,7 +65,7 @@ public class EndpointContractService {
         var reader = new Reader(snapshot, commitId, includeSource);
         var contract = reader.read(owner, method, httpMethod, path, branch);
         var warnings = new ArrayList<>(contract.warnings());
-        if (includeSource) warnings.add("源码范围为当前入口、可解析的直接返回方法和 DTO；未自动覆盖网关链路、动态配置或全部下游调用");
+        if (includeSource) warnings.add("源码范围为当前入口、有限深度内可唯一解析的调用方法及字段和 DTO；未自动覆盖网关链路、动态配置或全部下游调用");
         warnings.addAll(reader.sourceWarnings);
         return new SourceContext(contract, List.copyOf(reader.evidence.values()), warnings);
     }
@@ -109,20 +109,54 @@ public class EndpointContractService {
             if (method == null) warnings.add("无法读取该方法的参数声明");
             else {
                 capture(method, declaration, "ENTRY_METHOD");
+                declaredErrorResponses(owner, declaration, response);
+                if (includeSource && declaration != null) captureCalls(method, declaration);
                 for (var parameter : method.getParameters()) {
                     String type = qualified(parameter.getType(), declaration, Map.of());
                     AnnotationExpr binding = annotation(parameter, "RequestBody", "RequestParam", "RequestHeader", "PathVariable");
                     if (binding == null) {
-                        if (!type.matches(".*(HttpServletRequest|HttpServletResponse|Principal|BindingResult|Model|ModelMap)$"))
+                        if (!type.matches(".*(HttpServletRequest|HttpServletResponse|Principal|BindingResult|Model|ModelMap)$")) {
                             warnings.add("参数 " + parameter.getNameAsString() + " 未声明 HTTP 绑定位置，需补充确认");
+                            request.put("x-octopus-unresolved", true);
+                        }
                         continue;
                     }
                     String location = switch (simple(binding.getNameAsString())) { case "RequestBody" -> "body"; case "RequestHeader" -> "header"; case "PathVariable" -> "path"; default -> "query"; };
                     String name = stringValue(binding, "name", stringValue(binding, "value", parameter.getNameAsString()));
                     var schema = schema(type, declaration, new HashSet<>(), 0, true);
+                    declaredValidation(parameter, schema);
+                    if (name.contains("${") || name.contains("#{")) {
+                        // The declared expression is a fact; its evaluated header/parameter name is not.
+                        @SuppressWarnings("unchecked") var unresolved = (List<Object>) request.computeIfAbsent("x-octopus-unresolved-parameters", key -> new ArrayList<>());
+                        unresolved.add(Map.of("location",location,"nameExpression",name,"schema",schema,"required",
+                                "path".equals(location) || !"false".equals(value(binding, "required")) && value(binding, "defaultValue") == null,
+                                "x-octopus-unresolved",true));
+                        warnings.add("参数 " + parameter.getNameAsString() + " 的 " + location + " 名称依赖配置表达式：" + name);
+                        continue;
+                    }
+                    String defaultValue = stringValue(binding, "defaultValue", null);
+                    if (defaultValue != null) {
+                        if (defaultValue.contains("${") || defaultValue.contains("#{")) {
+                            schema.put("x-octopus-default-expression", defaultValue);
+                            warnings.add("参数 " + name + " 的默认值依赖运行环境表达式");
+                        } else {
+                            try {
+                                Object literal = switch (Objects.toString(schema.get("type"), "")) {
+                                    case "integer", "number" -> new java.math.BigDecimal(defaultValue);
+                                    case "boolean" -> {
+                                        if (!Set.of("true", "false").contains(defaultValue)) throw new IllegalArgumentException();
+                                        yield Boolean.valueOf(defaultValue);
+                                    }
+                                    default -> defaultValue;
+                                };
+                                schema.put("default", literal);
+                            } catch (IllegalArgumentException invalid) { schema.put("x-octopus-unresolved", true); warnings.add("参数 " + name + " 的声明默认值无法按类型解析"); }
+                        }
+                    }
                     boolean required = "path".equals(location) || !"false".equals(value(binding, "required")) && value(binding, "defaultValue") == null;
                     if (location.equals("body")) {
                         request.putAll(schema);
+                        request.put("x-octopus-request-body-required", required);
                         // Field ports allow independent context bindings without inventing JSON templates.
                         if (schema.get("properties") instanceof Map<?, ?> properties && !properties.isEmpty()) {
                             for (var property : properties.entrySet()) {
@@ -137,15 +171,37 @@ public class EndpointContractService {
                         }
                     } else if (schema.get("type") instanceof String t && !Set.of("object", "array").contains(t)) {
                         String key = portKey(location, name); inputs.put(key, new Port(location, name, t, required, null)); parameters.put(key, schema);
-                    } else warnings.add("参数 " + name + " 需要额外的结构化参数序列化规则");
+                    } else { request.put("x-octopus-unresolved", true); warnings.add("参数 " + name + " 需要额外的结构化参数序列化规则"); }
                 }
                 String responseType = qualified(method.getType(), declaration, Map.of());
                 if (!responseType.contains("<") && declaration != null) responseType = delegatedResponse(method, declaration, responseType);
-                if (responseType.startsWith("org.springframework.http.ResponseEntity<")) responseType = responseType.substring(responseType.indexOf('<') + 1, responseType.length() - 1);
+                boolean responseEntity = responseType.matches("(?:org\\.springframework\\.http\\.)?ResponseEntity(?:<.*>)?");
+                if (responseEntity && responseType.contains("<")) responseType = responseType.substring(responseType.indexOf('<') + 1, responseType.length() - 1);
                 Map<String, Object> body = schema(responseType, declaration, new HashSet<>(), 0, false);
                 var status = annotation(method, "ResponseStatus");
-                String code = status == null ? "200" : statusCode(value(status, "code") != null ? value(status, "code") : value(status, "value"));
-                if (code != null) response.put(code, body); else warnings.add("响应状态码无法静态解析");
+                if (status == null && declaration != null) status = annotation(declaration, "ResponseStatus");
+                if (responseEntity) {
+                    var target = method;
+                    var returns = method.findAll(ReturnStmt.class).stream().filter(r -> r.findAncestor(MethodDeclaration.class).orElse(null) == target
+                            && r.findAncestor(com.github.javaparser.ast.expr.LambdaExpr.class).isEmpty()).toList();
+                    var codes = new LinkedHashSet<String>();
+                    for (var returned : returns) codes.addAll(responseEntityCodes(returned.getExpression().orElse(null)));
+                    if (codes.isEmpty()) codes.add("default");
+                    for (String code : codes) {
+                        var declared = new LinkedHashMap<String,Object>(code.equals("204") || code.equals("304") ? Map.of("type", "null") : body);
+                        declared.put("x-octopus-response-origin", "RESPONSE_ENTITY_LITERAL");
+                        if (code.equals("default")) {
+                            declared.put("x-octopus-unresolved", true); declared.put("x-octopus-response-origin", "DYNAMIC_RESPONSE_STATUS");
+                            warnings.add("ResponseEntity 存在无法静态解析的状态码，需沿返回逻辑继续取证");
+                        }
+                        response.put(code, declared);
+                    }
+                } else {
+                    String code = status == null ? "200" : statusCode(value(status, "code") != null ? value(status, "code") : value(status, "value"));
+                    if (code == null) { code = "default"; body.put("x-octopus-unresolved", true); warnings.add("响应状态码无法静态解析"); }
+                    body.put("x-octopus-response-origin", status == null ? "SPRING_MVC_DEFAULT" : "RESPONSE_STATUS_ANNOTATION");
+                    response.put(code, body);
+                }
                 if (annotation(method, "Decrypt", "Encrypt") != null || declaration != null && annotation(declaration, "Decrypt", "Encrypt") != null)
                     warnings.add("该接口声明了加解密处理；字段结构不等于线上的明密文格式，需要项目背景提供加解密与鉴权规则");
             }
@@ -207,8 +263,24 @@ public class EndpointContractService {
                 case "float", "double", "Float", "Double", "java.lang.Float", "java.lang.Double", "java.math.BigDecimal" -> "number";
                 default -> null;
             };
-            if (primitive != null) return new LinkedHashMap<>(Map.of("type", primitive));
-            if (type.equals("void") || type.equals("Void")) return new LinkedHashMap<>();
+            if (primitive != null) {
+                var result = new LinkedHashMap<String,Object>(); result.put("type",primitive); result.put("x-java-type",type);
+                String format = switch (type) {
+                    case "int", "Integer", "java.lang.Integer", "short", "Short", "java.lang.Short", "byte", "Byte", "java.lang.Byte" -> "int32";
+                    case "long", "Long", "java.lang.Long" -> "int64";
+                    case "float", "Float", "java.lang.Float" -> "float";
+                    case "double", "Double", "java.lang.Double" -> "double";
+                    case "UUID", "java.util.UUID" -> "uuid";
+                    case "java.time.LocalDate" -> "date";
+                    case "java.time.Instant", "java.time.OffsetDateTime" -> "date-time";
+                    default -> null;
+                };
+                if (format != null) result.put("format",format);
+                return result;
+            }
+            // Object is an explicitly unconstrained declaration, not a missing DTO definition.
+            if (Set.of("Object", "java.lang.Object").contains(type)) return new LinkedHashMap<>(Map.of("x-java-type",type));
+            if (Set.of("void", "Void", "java.lang.Void").contains(type)) return new LinkedHashMap<>(Map.of("type", "null"));
             if (depth > 7 || fields > 500 || !stack.add(type)) return unknown(type, "递归或规模限制");
             try {
                 Type parsed = parser.parseType(type).getResult().orElse(null);
@@ -240,16 +312,23 @@ public class EndpointContractService {
                         fields++; String name = jsonName(field, variable.getNameAsString());
                         var property = schema(qualified(variable.getType(), decl, variables), decl, stack, depth + 1, input);
                         responseNullability(property, variable.getType(), field, input, false);
+                        declaredValidation(field, property);
                         description(field, property); properties.put(name, property);
-                        if (annotation(field, "NotNull", "NotBlank", "NotEmpty") != null) required.add(name);
+                        if (requiredByDeclaration(field)) required.add(name);
                     }
                 }
                 if (decl instanceof RecordDeclaration record) for (var p : record.getParameters()) {
                     if (ignored(p, input)) continue; fields++;
                     var property = schema(qualified(p.getType(), decl, variables), decl, stack, depth + 1, input);
                     responseNullability(property, p.getType(), p, input, rejectsNull(record,p.getNameAsString()));
+                    declaredValidation(p, property);
+                    if ("string".equals(property.get("type")) && rejects(record,p.getNameAsString(),e -> trueForEmptyString(e,p.getNameAsString(),false))) {
+                        bound(property,"minLength",java.math.BigDecimal.ONE,true);
+                        property.put("x-octopus-constraint-origin","RECORD_CONSTRUCTOR_GUARD");
+                        if (rejects(record,p.getNameAsString(),e -> trueForEmptyString(e,p.getNameAsString(),true))) property.put("x-octopus-non-blank",true);
+                    }
                     properties.put(jsonName(p, p.getNameAsString()), property);
-                    if(input && (annotation(p,"NotNull","NotBlank","NotEmpty")!=null || rejectsNull(record,p.getNameAsString())))
+                    if(input && (requiredByDeclaration(p) || rejectsNull(record,p.getNameAsString())))
                         required.add(jsonName(p,p.getNameAsString()));
                 }
                 Map<String, Object> result = new LinkedHashMap<>(); result.put("type", "object"); result.put("properties", properties);
@@ -295,6 +374,90 @@ public class EndpointContractService {
                 warnings.add("响应包含未指定泛型的包装返回分支；已展开服务方法声明的响应字段，其他分支可能不包含这些字段");
             return result.size() == 1 ? result.iterator().next() : fallback;
         }
+        /** Preserve each handler's declared body and applicability, without asserting endpoint reachability. */
+        private void declaredErrorResponses(ClassInfo endpoint, TypeDeclaration<?> owner, Map<String, Object> response) {
+            if (owner != null && owner.getMethods().stream().anyMatch(m -> annotation(m, "ExceptionHandler") != null)) return;
+            for (var candidate : snapshot.stream().filter(c -> Objects.equals(c.getProjectId(), endpoint.getProjectId())
+                    && c.getQualifiedName().matches(".*(?:Advice|ExceptionHandler)$")).limit(32).toList()) {
+                var type = declaration(candidate.getQualifiedName()); if (type == null) continue;
+                var advice = annotation(type, "RestControllerAdvice");
+                if (advice == null || advice.isSingleMemberAnnotationExpr() || advice.isNormalAnnotationExpr() && !advice.asNormalAnnotationExpr().getPairs().isEmpty()) continue;
+                if (type.getAnnotations().stream().anyMatch(a -> simple(a.getNameAsString()).startsWith("Conditional") || simple(a.getNameAsString()).equals("Profile"))) continue;
+                for (var handler : type.getMethods()) {
+                    if (annotation(handler, "ExceptionHandler") == null) continue;
+                    var status = annotation(handler, "ResponseStatus"); if (status == null) continue;
+                    String code = statusCode(value(status, "code") != null ? value(status, "code") : value(status, "value"));
+                    if (code == null || Integer.parseInt(code) < 400) continue;
+                    var body = schema(qualified(handler.getType(),type,Map.of()),type,new HashSet<>(),0,false);
+                    String exception = annotation(handler,"ExceptionHandler").toString();
+                    var prior = response.get(code);
+                    if (prior instanceof Map<?,?> existing) {
+                        var previousBody = new LinkedHashMap<>(existing);
+                        previousBody.keySet().removeIf(k -> String.valueOf(k).startsWith("x-octopus-response-"));
+                        if (!previousBody.equals(body)) {
+                            body = new LinkedHashMap<>(Map.of("x-octopus-unresolved",true,
+                                    "x-octopus-response-variants",List.of(previousBody,body)));
+                        }
+                    }
+                    var exceptions = new ArrayList<String>();
+                    if (prior instanceof Map<?,?> existing && existing.get("x-octopus-response-exceptions") instanceof List<?> declared)
+                        declared.forEach(e -> exceptions.add(String.valueOf(e)));
+                    exceptions.add(exception);
+                    body.put("x-octopus-response-origin","DECLARED_GLOBAL_EXCEPTION_HANDLER");
+                    body.put("x-octopus-response-exceptions",exceptions.stream().distinct().toList());
+                    body.put("x-octopus-response-condition","仅当列出的异常由此处理器接管时使用该结构；不代表该接口必然触发，也不代表绑定错误等所有同状态响应均有相同结构");
+                    response.put(code,body);
+                    capture(handler, type, "EXCEPTION_HANDLER");
+                }
+            }
+        }
+        /** Evidence traversal is independent of response type inference, including wrapped returns and async lambdas. */
+        private void captureCalls(MethodDeclaration entry, TypeDeclaration<?> owner) {
+            record Pending(MethodDeclaration method, TypeDeclaration<?> owner, int depth) {}
+            record ReferencedField(com.github.javaparser.ast.body.FieldDeclaration field, TypeDeclaration<?> owner) {}
+            var queue = new ArrayDeque<Pending>(); queue.add(new Pending(entry, owner, 0));
+            var visited = Collections.newSetFromMap(new IdentityHashMap<MethodDeclaration, Boolean>());
+            var referencedFields = new LinkedHashMap<String, ReferencedField>();
+            while (!queue.isEmpty() && visited.size() < 12 && sourceChars < 48000 && evidence.size() < 20) {
+                var current = queue.removeFirst(); if (!visited.add(current.method())) continue;
+                if (current.depth() > 0) capture(current.method(), current.owner(), "METHOD_CODE");
+                var names = new HashSet<String>();
+                current.method().findAll(com.github.javaparser.ast.expr.NameExpr.class).forEach(n -> names.add(n.getNameAsString()));
+                current.method().findAll(com.github.javaparser.ast.expr.FieldAccessExpr.class).forEach(n -> names.add(n.getNameAsString()));
+                current.owner().getFields().stream().filter(f -> f.getVariables().stream().anyMatch(v -> names.contains(v.getNameAsString())))
+                        .forEach(f -> referencedFields.putIfAbsent(current.owner().getFullyQualifiedName().orElse("") + ":" + f.getRange(), new ReferencedField(f, current.owner())));
+                if (current.depth() >= 3) continue;
+                for (var call : current.method().findAll(com.github.javaparser.ast.expr.MethodCallExpr.class)) {
+                    if (call.findAncestor(MethodDeclaration.class).orElse(null) != current.method()) continue;
+                    TypeDeclaration<?> target = current.owner();
+                    if (call.getScope().isPresent() && !call.getScope().get().isThisExpr()) {
+                        var scope = call.getScope().get(); if (!scope.isNameExpr()) continue;
+                        String fieldName = scope.asNameExpr().getNameAsString();
+                        var field = current.owner().getFields().stream().flatMap(f -> f.getVariables().stream()).filter(v -> v.getNameAsString().equals(fieldName)).findFirst();
+                        if (field.isEmpty()) continue;
+                        target = declaration(qualified(field.get().getType(), current.owner(), Map.of()));
+                        if (target == null) continue;
+                    }
+                    var resolvedOwner = target;
+                    var matches = target.getMethodsByName(call.getNameAsString()).stream().filter(m -> m.getParameters().size() == call.getArguments().size())
+                            .filter(m -> {
+                                for (int i = 0; i < call.getArguments().size(); i++) {
+                                    var arg = call.getArgument(i); if (!arg.isNameExpr()) continue;
+                                    var parameter = current.method().getParameters().stream().filter(p -> p.getNameAsString().equals(arg.asNameExpr().getNameAsString())).findFirst();
+                                    if (parameter.isPresent() && !sameType(qualified(parameter.get().getType(), current.owner(), Map.of()), qualified(m.getParameter(i).getType(), resolvedOwner, Map.of()))) return false;
+                                }
+                                return true;
+                            }).toList();
+                    if (matches.size() == 1) queue.addLast(new Pending(matches.getFirst(), target, current.depth() + 1));
+                    else if (matches.size() > 1) sourceWarnings.add("调用方法存在无法唯一解析的重载，未作为实现证据：" + target.getNameAsString() + "." + call.getNameAsString());
+                }
+            }
+            if (!queue.isEmpty()) sourceWarnings.add("调用源码达到深度或大小预算，未提供的方法不能视为已分析");
+            // Dependency field declarations must not exhaust the evidence slots before the method bodies.
+            referencedFields.values().stream().sorted(Comparator.comparingInt(f -> f.field().getVariables().stream().anyMatch(v -> v.getInitializer().isPresent())
+                            || !f.field().getAnnotations().isEmpty() ? 0 : 1)).limit(6)
+                    .forEach(f -> capture(f.field(), f.owner(), "FIELD_CODE"));
+        }
         private void capture(Node node, TypeDeclaration<?> owner, String kind) {
             if (!includeSource || owner == null || node.getRange().isEmpty()) return;
             var origin = origins.get(owner.getFullyQualifiedName().orElse("").replace('$', '.'));
@@ -306,7 +469,7 @@ public class EndpointContractService {
             Node excerpt = node.clone();
             if (kind.equals("DTO") && excerpt instanceof TypeDeclaration<?> dto) dto.getMethods().forEach(m -> m.removeBody());
             String text = ModelSourceSanitizer.sanitize(excerpt);
-            int limit = Math.min(10000, 48000 - sourceChars);
+            int limit = Math.min(kind.equals("METHOD_CODE") ? 14000 : 10000, 48000 - sourceChars);
             boolean truncated = text.length() > limit;
             if (truncated) { text = text.substring(0, limit); sourceWarnings.add("部分源码片段已截断"); }
             sourceChars += text.length();
@@ -321,13 +484,18 @@ public class EndpointContractService {
     private static String simple(String name) { return name.substring(name.lastIndexOf('.') + 1); }
     private static AnnotationExpr annotation(NodeWithAnnotations<?> node, String... names) { return node.getAnnotations().stream().filter(a -> Arrays.asList(names).contains(simple(a.getNameAsString()))).findFirst().orElse(null); }
     private static String value(AnnotationExpr a, String key) {
+        var expression=annotationValue(a,key); return expression==null?null:expression.toString();
+    }
+    private static Expression annotationValue(AnnotationExpr a, String key) {
         if (a == null) return null;
-        if (a.isSingleMemberAnnotationExpr() && key.equals("value")) return a.asSingleMemberAnnotationExpr().getMemberValue().toString();
-        if (a.isNormalAnnotationExpr()) return a.asNormalAnnotationExpr().getPairs().stream().filter(p -> p.getNameAsString().equals(key)).map(p -> p.getValue().toString()).findFirst().orElse(null);
+        if (a.isSingleMemberAnnotationExpr() && key.equals("value")) return a.asSingleMemberAnnotationExpr().getMemberValue();
+        if (a.isNormalAnnotationExpr()) return a.asNormalAnnotationExpr().getPairs().stream().filter(p -> p.getNameAsString().equals(key)).map(MemberValuePair::getValue).findFirst().orElse(null);
         return null;
     }
-    private static String stringValue(AnnotationExpr a, String key, String fallback) { String text = value(a, key); if (text == null) return fallback;
-        if (text.startsWith("\"") && text.endsWith("\"")) return text.substring(1, text.length() - 1); return fallback; }
+    private static String stringValue(AnnotationExpr a, String key, String fallback) {
+        var expression=annotationValue(a,key);
+        return expression!=null && expression.isStringLiteralExpr()?expression.asStringLiteralExpr().asString():fallback;
+    }
     private static String jsonName(NodeWithAnnotations<?> node, String fallback) {
         var jackson = annotation(node, "JsonProperty"); if (jackson != null) return stringValue(jackson, "value", fallback);
         return stringValue(annotation(node, "JSONField"), "name", fallback);
@@ -359,15 +527,30 @@ public class EndpointContractService {
     }
     /** Only unconditional top-level null-rejecting guards, before any normalization of this component. */
     private static boolean rejectsNull(RecordDeclaration record,String name) {
+        return rejects(record,name,e -> trueWhenNull(e,name));
+    }
+    private static boolean rejects(RecordDeclaration record,String name,java.util.function.Predicate<Expression> rejectsValue) {
         for(var member:record.getMembers())if(member instanceof CompactConstructorDeclaration constructor) {
             for(var statement:constructor.getBody().getStatements()) {
                 if(statement.findAll(AssignExpr.class).stream().anyMatch(a->a.getTarget().isNameExpr() && a.getTarget().asNameExpr().getNameAsString().equals(name)))break;
                 if(!statement.isIfStmt())continue;
                 var guard=statement.asIfStmt();var then=guard.getThenStmt();
                 boolean throwsDirectly=then.isThrowStmt() || then.isBlockStmt() && then.asBlockStmt().getStatements().size()==1 && then.asBlockStmt().getStatement(0).isThrowStmt();
-                if(throwsDirectly && trueWhenNull(guard.getCondition(),name))return true;
+                if(throwsDirectly && rejectsValue.test(guard.getCondition()))return true;
             }
         }
+        return false;
+    }
+    private static boolean trueForEmptyString(Expression expression,String name,boolean whitespace) {
+        if(expression.isEnclosedExpr())return trueForEmptyString(expression.asEnclosedExpr().getInner(),name,whitespace);
+        if(expression instanceof MethodCallExpr call) return call.getArguments().isEmpty()
+                && call.getScope().filter(s -> s.isNameExpr() && s.asNameExpr().getNameAsString().equals(name)).isPresent()
+                && (call.getNameAsString().equals("isBlank") || !whitespace && call.getNameAsString().equals("isEmpty"));
+        if(expression instanceof BinaryExpr binary) return switch(binary.getOperator()) {
+            case OR -> trueForEmptyString(binary.getLeft(),name,whitespace) || trueForEmptyString(binary.getRight(),name,whitespace);
+            case AND -> trueForEmptyString(binary.getLeft(),name,whitespace) && trueForEmptyString(binary.getRight(),name,whitespace);
+            default -> false;
+        };
         return false;
     }
     private static boolean trueWhenNull(Expression expression,String name) {
@@ -383,9 +566,106 @@ public class EndpointContractService {
         };
     }
     private static String portKey(String location, String name) { return location + "." + name.replaceAll("[^A-Za-z0-9_.-]", "_"); }
+    private static void declaredValidation(NodeWithAnnotations<?> node, Map<String,Object> schema) {
+        var constraints = node.getAnnotations().stream().filter(a -> Set.of("NotNull", "NotBlank", "NotEmpty", "Null", "Min", "Max",
+                "DecimalMin", "DecimalMax", "Positive", "PositiveOrZero", "Negative", "NegativeOrZero", "Size", "Length", "Pattern", "Email", "Digits")
+                .contains(simple(a.getNameAsString()))).toList();
+        if (!constraints.isEmpty()) schema.put("x-octopus-validation-annotations", constraints.stream().map(Object::toString).toList());
+        String type = Objects.toString(schema.get("type"), "");
+        String minSize = switch(type) { case "string" -> "minLength"; case "array" -> "minItems"; case "object" -> "minProperties"; default -> null; };
+        String maxSize = switch(type) { case "string" -> "maxLength"; case "array" -> "maxItems"; case "object" -> "maxProperties"; default -> null; };
+        for (var a : constraints) {
+            // Grouped validation is conditional, so retain the declaration without asserting universal bounds.
+            if (conditionalValidation(a)) continue;
+            switch(simple(a.getNameAsString())) {
+                case "Size", "Length" -> { bound(schema,minSize,literalNumber(a,"min"),true); bound(schema,maxSize,literalNumber(a,"max"),false); }
+                case "NotEmpty" -> bound(schema,minSize,java.math.BigDecimal.ONE,true);
+                case "NotBlank" -> { bound(schema,minSize,java.math.BigDecimal.ONE,true); schema.put("x-octopus-non-blank",true); }
+                case "Min" -> bound(schema,"minimum",literalNumber(a,"value"),true);
+                case "Max" -> bound(schema,"maximum",literalNumber(a,"value"),false);
+                case "DecimalMin" -> bound(schema,"false".equals(value(a,"inclusive")) ? "exclusiveMinimum" : "minimum",literalNumber(a,"value"),true);
+                case "DecimalMax" -> bound(schema,"false".equals(value(a,"inclusive")) ? "exclusiveMaximum" : "maximum",literalNumber(a,"value"),false);
+                case "Positive" -> bound(schema,"exclusiveMinimum",java.math.BigDecimal.ZERO,true);
+                case "PositiveOrZero" -> bound(schema,"minimum",java.math.BigDecimal.ZERO,true);
+                case "Negative" -> bound(schema,"exclusiveMaximum",java.math.BigDecimal.ZERO,false);
+                case "NegativeOrZero" -> bound(schema,"maximum",java.math.BigDecimal.ZERO,false);
+                case "Pattern" -> {
+                    String pattern=stringValue(a,"regexp",null);
+                    if (pattern != null && value(a,"flags") == null) schema.put("pattern",pattern);
+                }
+                case "Email" -> schema.put("format","email");
+                default -> { }
+            }
+        }
+        var documented = annotation(node,"Schema");
+        if (documented != null) {
+            description(node,schema);
+            for (String key : List.of("format","pattern")) {
+                String text=stringValue(documented,key,null); if (text!=null && !text.isEmpty()) schema.putIfAbsent(key,text);
+            }
+            for (String key : List.of("minLength","minimum","minItems","minProperties")) bound(schema,key,literalNumber(documented,key),true);
+            for (String key : List.of("maxLength","maximum","maxItems","maxProperties")) bound(schema,key,literalNumber(documented,key),false);
+            var values=annotationValue(documented,"allowableValues");
+            if (values!=null && "string".equals(type)) {
+                var expressions=values.isArrayInitializerExpr()?values.asArrayInitializerExpr().getValues():List.of(values);
+                if (!expressions.isEmpty() && expressions.stream().allMatch(Expression::isStringLiteralExpr))
+                    schema.putIfAbsent("enum",expressions.stream().map(e->e.asStringLiteralExpr().asString()).toList());
+            }
+        }
+    }
+    private static boolean conditionalValidation(AnnotationExpr annotation) {
+        String groups=value(annotation,"groups"); return groups!=null && !groups.replaceAll("\\s+", "").equals("{}");
+    }
+    private static boolean requiredByDeclaration(NodeWithAnnotations<?> node) {
+        var documentation=annotation(node,"Schema");
+        return "true".equals(value(documentation,"required")) || "REQUIRED".equals(simple(Objects.toString(value(documentation,"requiredMode"),"")))
+                || node.getAnnotations().stream().anyMatch(a -> Set.of("NotNull","NotBlank","NotEmpty").contains(simple(a.getNameAsString())) && !conditionalValidation(a));
+    }
+    private static java.math.BigDecimal literalNumber(AnnotationExpr annotation,String key) {
+        String expression=value(annotation,key); if(expression==null)return null;
+        String literal=stringValue(annotation,key,expression).replace("_","").replaceFirst("[lLfFdD]$","");
+        try { return new java.math.BigDecimal(literal); } catch(NumberFormatException ignored) { return null; }
+    }
+    private static void bound(Map<String,Object> schema,String key,java.math.BigDecimal value,boolean lower) {
+        if(key==null || value==null)return;
+        if(schema.get(key) instanceof Number prior) {
+            var existing=new java.math.BigDecimal(prior.toString()); value=lower?existing.max(value):existing.min(value);
+        }
+        schema.put(key,value);
+    }
+    private static Set<String> responseEntityCodes(Expression expression) {
+        if (expression instanceof EnclosedExpr e) return responseEntityCodes(e.getInner());
+        if (expression instanceof ConditionalExpr c) {
+            var codes = new LinkedHashSet<>(responseEntityCodes(c.getThenExpr())); codes.addAll(responseEntityCodes(c.getElseExpr())); return codes;
+        }
+        if (expression instanceof ObjectCreationExpr creation && creation.getType().getNameAsString().equals("ResponseEntity") && !creation.getArguments().isEmpty()) {
+            String code = statusCode(creation.getArguments().getLast().toString()); return Set.of(code == null ? "default" : code);
+        }
+        if (expression instanceof MethodCallExpr call) {
+            var scope = call.getScope().orElse(null);
+            if (scope instanceof MethodCallExpr) return responseEntityCodes(scope);
+            if (scope != null && Set.of("ResponseEntity", "org.springframework.http.ResponseEntity").contains(scope.toString())) {
+                String code = switch (call.getNameAsString()) {
+                    case "ok" -> "200"; case "created" -> "201"; case "accepted" -> "202"; case "noContent" -> "204";
+                    case "badRequest" -> "400"; case "notFound" -> "404"; case "unprocessableEntity", "unprocessableContent" -> "422";
+                    case "internalServerError" -> "500";
+                    case "status" -> call.getArguments().size() == 1 ? statusCode(call.getArgument(0).toString()) : null;
+                    default -> null;
+                };
+                return Set.of(code == null ? "default" : code);
+            }
+        }
+        return Set.of("default");
+    }
     private static String statusCode(String value) {
         if (value == null) return null;
         if (value.matches("[1-5][0-9]{2}")) return value;
-        return switch (simple(value)) { case "OK" -> "200"; case "CREATED" -> "201"; case "ACCEPTED" -> "202"; case "NO_CONTENT" -> "204"; default -> null; };
+        return switch (simple(value)) {
+            case "OK" -> "200"; case "CREATED" -> "201"; case "ACCEPTED" -> "202"; case "NO_CONTENT" -> "204";
+            case "BAD_REQUEST" -> "400"; case "UNAUTHORIZED" -> "401"; case "FORBIDDEN" -> "403"; case "NOT_FOUND" -> "404";
+            case "METHOD_NOT_ALLOWED" -> "405"; case "CONFLICT" -> "409"; case "UNPROCESSABLE_ENTITY" -> "422";
+            case "TOO_MANY_REQUESTS" -> "429"; case "INTERNAL_SERVER_ERROR" -> "500"; case "SERVICE_UNAVAILABLE" -> "503";
+            default -> null;
+        };
     }
 }
