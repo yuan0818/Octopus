@@ -28,6 +28,7 @@ Octopus 把固定代码版本的源码、API 契约、调用链、测试用例�
 | 内容 | 入口 |
 | --- | --- |
 | 完整项目 Wiki | [文档首页](docs/index.md) |
+| 项目背景、理念、实现与实践 | [认识 Octopus](docs/introduction/background.md) |
 | 工作台、API 文档、用例与报告 | [核心流程与界面](docs/guides/workflows.md) |
 | 变更范围与回归 | [变更分析与精准测试](docs/guides/change-analysis.md) |
 | 系统、Agent、模块与版本证据 | [架构总览](docs/architecture/overview.md) |

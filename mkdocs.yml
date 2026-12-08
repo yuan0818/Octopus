@@ -79,6 +79,11 @@ validation:
 
 nav:
   - 首页: index.md
+  - 认识 Octopus:
+      - 背景：为什么需要 Octopus: introduction/background.md
+      - 理念：如何理解代码与测试: introduction/principles.md
+      - 实现：从源码到测试证据: introduction/implementation.md
+      - 用法：完成一次接口测试: introduction/walkthrough.md
   - 快速开始:
       - 环境与首次启动: getting-started/installation.md
       - 第一次代码分析: getting-started/first-analysis.md

@@ -23,6 +23,7 @@ Follow the [installation guide](docs/getting-started/installation.md) for prereq
 
 The complete documentation is currently maintained in Chinese:
 
+- [Introduction: background, principles, implementation, and walkthrough](docs/introduction/background.md)
 - [Workspace and workflows](docs/guides/workflows.md)
 - [Architecture](docs/architecture/overview.md) and [modules](docs/modules/index.md)
 - [API navigation](docs/reference/api.md) and [configuration](docs/reference/configuration.md)
