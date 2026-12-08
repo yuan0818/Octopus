@@ -50,7 +50,17 @@ logs/
 /.claude/
 /build/
 /.vscode/
-/docs/
+# Legacy local notes remain private to this checkout; curated docs/ is tracked.
+/docs/agent-skills.md
+/docs/analysis-*.md
+/docs/api-reference.md
+/docs/architecture.md
+/docs/wiki.md
+/docs/design/
+/docs/report/
+/docs/requirements/
+/docs/task/
+/docs/sql/
 /data/
 /logs/
 /node_modules/
@@ -76,3 +86,8 @@ __pycache__/
 /HARNESS_REMEDIATION_PLAN.md
 /HARNESS_VALIDATION*.md
 /SELF_VALIDATION*.md
+
+### Documentation ###
+/.venv-docs/
+/site/
+/.cache/

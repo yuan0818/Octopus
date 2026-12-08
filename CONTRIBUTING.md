@@ -10,7 +10,7 @@ This project adheres to the [Contributor Covenant Code of Conduct](CODE_OF_CONDU
 
 ### 1. Reporting Bugs
 
-- Search [existing issues](https://github.com/your-org/octopus/issues) first to avoid duplicates.
+- Search [existing issues](https://github.com/yuan0818/Octopus/issues) first to avoid duplicates.
 - Use the **Bug Report** template when creating a new issue.
 - Include: OS / Java version, steps to reproduce, expected vs actual behavior, and relevant logs.
 
@@ -23,7 +23,7 @@ This project adheres to the [Contributor Covenant Code of Conduct](CODE_OF_CONDU
 ### 3. Pull Requests
 
 1. **Fork** the repository and create a branch from `main`.
-2. **Set up your development environment** (see [README](README.md#快速开始本地开发)).
+2. **Set up your development environment** (see [installation guide](docs/getting-started/installation.md)).
 3. **Make your changes**, keeping them focused and well-scoped.
 4. **Write or update tests** as needed.
 5. **Ensure the build passes**:
@@ -61,24 +61,19 @@ This project adheres to the [Contributor Covenant Code of Conduct](CODE_OF_CONDU
 
 Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `ci`, `style`.
 
-### Module Structure
+### Modules and testing
 
-| Module | Responsibility | Port |
-|--------|---------------|------|
-| `code-intelligence` | Core backend — analysis orchestration, query, API | 8080 |
-| `jvm-project-analyzer` | IntelliJ PSI plugin — deep code analysis | 8377 |
-| `octopus-git` | Git operations microservice | 8081 |
-| `octopus-code-reconstruct` | Code reconstruction for call-chain source retrieval | 8082 |
-| `octopus-review-agent` | AI-powered Code Review agent | 8083 |
-| `octopus-infra/*` | Shared infrastructure (common, memory, MySQL, Neo4j, JGit) | — |
-| `octopus-frontend` | React SPA | 3000 |
+See the [module map](docs/modules/index.md) and [development guide](docs/development/index.md) for current ownership, test commands and infrastructure prerequisites. Frontend tests use Node's test runner; PSI golden checks have a separate workflow.
 
-### Testing
+### Documentation
 
-- Backend: JUnit Jupiter + Mockito
-- Frontend: (planned — Vitest)
-- PSI tests require an IntelliJ SDK environment and are excluded from CI.
+Update the relevant page under `docs/` in the same PR when changing behavior, configuration, setup or APIs. Keep README as an introduction and navigation entry. See [documentation maintenance](docs/development/documentation.md) for preview and publishing.
+
+```bash
+.venv-docs/bin/python scripts/check_docs_links.py
+.venv-docs/bin/python -m mkdocs build --strict
+```
 
 ## Questions
 
-If you have questions, feel free to open a [Discussion](https://github.com/your-org/octopus/discussions) or submit an issue.
+Open an [issue](https://github.com/yuan0818/Octopus/issues) with the relevant version, context and evidence.

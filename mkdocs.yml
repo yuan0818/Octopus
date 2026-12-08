@@ -1,0 +1,119 @@
+site_name: Octopus 项目文档
+site_description: 代码智能与业务 API 测试平台的使用、架构、部署和开发指南
+site_url: https://yuan0818.github.io/Octopus/
+repo_url: https://github.com/yuan0818/Octopus
+repo_name: yuan0818/Octopus
+edit_uri: edit/main/docs/
+strict: true
+
+# Historical checkout-local notes were already ignored by Git. Do not copy
+# them (including SQL files) into the published site or its search index.
+exclude_docs: |
+  /agent-skills.md
+  /analysis-*.md
+  /api-reference.md
+  /architecture.md
+  /wiki.md
+  /design/
+  /report/
+  /requirements/
+  /task/
+  /sql/
+
+theme:
+  name: material
+  language: zh
+  font: false
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: 切换到深色模式
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: 切换到浅色模式
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - content.action.edit
+    - search.suggest
+    - search.highlight
+
+plugins:
+  - search:
+      lang: en
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    anchors: warn
+    unrecognized_links: warn
+
+nav:
+  - 首页: index.md
+  - 快速开始:
+      - 环境与首次启动: getting-started/installation.md
+      - 第一次代码分析: getting-started/first-analysis.md
+  - 使用指南:
+      - 工作台与核心流程: guides/workflows.md
+      - 变更分析与精准测试: guides/change-analysis.md
+      - 项目背景与步骤补全: guides/project-context.md
+      - 仓库背景分析: guides/repository-analysis.md
+  - 架构:
+      - 系统总览: architecture/overview.md
+      - Agent、版本与执行证据: architecture/agent-and-evidence.md
+      - 模块与代码入口: modules/index.md
+  - 技术参考:
+      - HTTP API 导航: reference/api.md
+      - 配置与端口: reference/configuration.md
+      - 模型上下文窗口: reference/model-context.md
+      - 业务测试与 IR: reference/business-testing.md
+      - YAML DSL 使用: reference/dsl.md
+      - JMeter 扩展: reference/jmeter-extensions.md
+      - 请求预处理: reference/request-preparation.md
+      - 扩展函数 SDK: reference/jmeter-sdk.md
+      - 数据源支持范围: reference/datastore-support.md
+  - 部署运维:
+      - 部署与升级: operations/deployment.md
+      - 故障排查: operations/troubleshooting.md
+  - 开发贡献:
+      - 开发与测试: development/index.md
+      - 新增语言分析器: development/language-adapter.md
+      - Agent 评测: development/agent-evaluation.md
+      - 数据验证与评测: development/datastore-evaluation.md
+      - PSI Golden 测试: development/psi-golden.md
+      - 维护和发布文档: development/documentation.md
+  - 设计记录:
+      - 决策与历史说明: decisions/index.md
+      - 文档维护方式: decisions/0001-documentation.md
+      - Agent 架构演进: decisions/agent-evolution.md
+      - DSL 需求规格: decisions/dsl-requirements.md
+      - DSL 实施计划: decisions/dsl-implementation.md
