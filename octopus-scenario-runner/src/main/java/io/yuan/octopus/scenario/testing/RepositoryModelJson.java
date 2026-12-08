@@ -23,11 +23,30 @@ final class RepositoryModelJson {
             json=JsonParser.parseReader(reader);
             if(reader.peek()!=JsonToken.END_DOCUMENT)throw invalid("JSON_SYNTAX：只能返回一个完整 JSON 对象");
         } catch(FlowFailure error) {throw error;}
-        catch(Exception error) {throw invalid("JSON_SYNTAX：JSON 语法无效"+(!text.endsWith("}")?"，返回可能未完整输出":"")+"；请重新生成完整对象，不要拼接说明或多个对象");}
+        catch(Exception error) {throw invalid("JSON_SYNTAX：JSON 语法无效"+closingDiagnostic(text)+(!text.endsWith("}")?"，返回可能未完整输出":"")+"；请重新生成完整对象，不要拼接说明或多个对象");}
         if(!json.isJsonObject())throw invalid("SCHEMA_TYPE：根节点应为对象，实际为"+kind(json));
         shape(json,type,type.getSimpleName());
         try { return TestingJson.read(json,type); }
         catch(RuntimeException error) {throw invalid("SCHEMA_TYPE：字段类型或数值范围不符合约定");}
+    }
+    /** Report only structural characters and offsets, never copy keys or data into diagnostics. */
+    private static String closingDiagnostic(String text) {
+        var stack=new ArrayDeque<Character>();boolean quoted=false,escaped=false;
+        for(int i=0;i<text.length();i++) {
+            char c=text.charAt(i);
+            if(escaped) {escaped=false;continue;}
+            if(quoted && c=='\\') {escaped=true;continue;}
+            if(c=='"') {quoted=!quoted;continue;}
+            if(quoted)continue;
+            if(c=='{' || c=='[')stack.push(c);
+            if(c=='}' || c==']') {
+                if(stack.isEmpty())return "；第 "+(i+1)+" 字符存在多余的 "+c;
+                char expected=stack.peek()=='{'?'}':']';
+                if(c!=expected)return "；第 "+(i+1)+" 字符出现 "+c+"，此处应先闭合 "+expected+"（每层对象/数组须分别闭合）";
+                stack.pop();
+            }
+        }
+        return !quoted && !stack.isEmpty()?"；末尾仍有未闭合的对象/数组":"";
     }
     private static String kind(JsonElement value) {
         if(value.isJsonNull())return "null";if(value.isJsonArray())return "数组";if(value.isJsonObject())return "对象";

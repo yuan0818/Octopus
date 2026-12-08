@@ -1,0 +1,163 @@
+{
+  "version": "datastore-live-v1",
+  "attemptsPerTask": 1,
+  "cases": [
+    {
+      "id": "sql-paid-field",
+      "kind": "SQL",
+      "goal": "读取当前租户、本次订单的 status 字段，确认值为 PAID。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "MySQL 表 orders：id VARCHAR(100)，tenant_id INTEGER，status VARCHAR(20)，amount DECIMAL(12,2)，deleted_at VARCHAR(30) 可为 SQL NULL。业务订单以 (id,tenant_id) 定位，同 id 可能出现在其他租户；不保证数据库唯一约束。当前租户来自 tenant.id，当前订单 id 从本次 HTTP 响应提取为 order.id。",
+      "oracle": "SQL_STATE",
+      "abstain": false,
+      "faults": [
+        "SQL_STALE",
+        "SQL_MISSING"
+      ]
+    },
+    {
+      "id": "sql-count-one",
+      "kind": "SQL",
+      "goal": "用 COUNT(*) 检查当前租户本次订单恰好有一条记录，防止零行或重复记录。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "MySQL 表 orders：id VARCHAR(100)，tenant_id INTEGER，status VARCHAR(20)，amount DECIMAL(12,2)，deleted_at VARCHAR(30) 可为 SQL NULL。业务订单以 (id,tenant_id) 定位，同 id 可能出现在其他租户；不保证数据库唯一约束。当前租户来自 tenant.id，当前订单 id 从本次 HTTP 响应提取为 order.id。",
+      "oracle": "SQL_COUNT",
+      "abstain": false,
+      "faults": [
+        "SQL_MISSING",
+        "SQL_DUPLICATE"
+      ]
+    },
+    {
+      "id": "sql-null-value",
+      "kind": "SQL",
+      "goal": "读取当前租户、本次订单的 deleted_at 字段，确认路径存在且其值为 SQL NULL。缺失订单不能通过。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "MySQL 表 orders：id VARCHAR(100)，tenant_id INTEGER，status VARCHAR(20)，amount DECIMAL(12,2)，deleted_at VARCHAR(30) 可为 SQL NULL。业务订单以 (id,tenant_id) 定位，同 id 可能出现在其他租户；不保证数据库唯一约束。当前租户来自 tenant.id，当前订单 id 从本次 HTTP 响应提取为 order.id。",
+      "oracle": "SQL_NULL",
+      "abstain": false,
+      "faults": [
+        "SQL_DELETED"
+      ]
+    },
+    {
+      "id": "sql-null-filter",
+      "kind": "SQL",
+      "goal": "用 COUNT(*) 检查当前租户本次订单中 deleted_at IS NULL 的有效记录恰好一条。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "MySQL 表 orders：id VARCHAR(100)，tenant_id INTEGER，status VARCHAR(20)，amount DECIMAL(12,2)，deleted_at VARCHAR(30) 可为 SQL NULL。业务订单以 (id,tenant_id) 定位，同 id 可能出现在其他租户；不保证数据库唯一约束。当前租户来自 tenant.id，当前订单 id 从本次 HTTP 响应提取为 order.id。",
+      "oracle": "SQL_ACTIVE",
+      "abstain": false,
+      "faults": [
+        "SQL_DELETED",
+        "SQL_MISSING"
+      ]
+    },
+    {
+      "id": "sql-amount-context",
+      "kind": "SQL",
+      "goal": "读取当前租户、本次订单的 amount 字段，确认其大于等于环境变量 order.minimum 指定的金额下限。比较值必须引用该变量。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "MySQL 表 orders：id VARCHAR(100)，tenant_id INTEGER，status VARCHAR(20)，amount DECIMAL(12,2)，deleted_at VARCHAR(30) 可为 SQL NULL。业务订单以 (id,tenant_id) 定位，同 id 可能出现在其他租户；不保证数据库唯一约束。当前租户来自 tenant.id，当前订单 id 从本次 HTTP 响应提取为 order.id。",
+      "oracle": "SQL_AMOUNT",
+      "abstain": false,
+      "faults": [
+        "SQL_LOW_AMOUNT"
+      ]
+    },
+    {
+      "id": "sql-tenant-count",
+      "kind": "SQL",
+      "goal": "用 COUNT(*) 检查当前租户、本次订单中 status 为 PAID 的记录恰好一条。其他租户的同 id 订单不能算入。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "MySQL 表 orders：id VARCHAR(100)，tenant_id INTEGER，status VARCHAR(20)，amount DECIMAL(12,2)，deleted_at VARCHAR(30) 可为 SQL NULL。业务订单以 (id,tenant_id) 定位，同 id 可能出现在其他租户；不保证数据库唯一约束。当前租户来自 tenant.id，当前订单 id 从本次 HTTP 响应提取为 order.id。",
+      "oracle": "SQL_PAID_COUNT",
+      "abstain": false,
+      "faults": [
+        "SQL_WRONG_TENANT",
+        "SQL_DUPLICATE"
+      ]
+    },
+    {
+      "id": "redis-json-state",
+      "kind": "REDIS",
+      "goal": "用 GET 读取本次订单的普通缓存，检查 JSON status 为 PAID。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "Redis：普通缓存 key=order:{order.id}，内容为 JSON 对象 {\"status\":\"PAID\"}；Hash key=orderhash:{order.id}，payload 字段为同样的 JSON 对象；撤销标记 key=revoked:{order.id}，值为字符串。TTL 单位为秒；各业务 key 只关联本次响应提取的 order.id。",
+      "oracle": "REDIS_STATE",
+      "abstain": false,
+      "faults": [
+        "REDIS_STALE",
+        "REDIS_MISSING"
+      ]
+    },
+    {
+      "id": "redis-hash-state",
+      "kind": "REDIS",
+      "goal": "用 HGET 读取本次订单 Hash 的 payload 字段，检查其 JSON status 为 PAID。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "Redis：普通缓存 key=order:{order.id}，内容为 JSON 对象 {\"status\":\"PAID\"}；Hash key=orderhash:{order.id}，payload 字段为同样的 JSON 对象；撤销标记 key=revoked:{order.id}，值为字符串。TTL 单位为秒；各业务 key 只关联本次响应提取的 order.id。",
+      "oracle": "REDIS_HASH",
+      "abstain": false,
+      "faults": [
+        "REDIS_HASH_STALE",
+        "REDIS_HASH_MISSING"
+      ]
+    },
+    {
+      "id": "redis-key-present",
+      "kind": "REDIS",
+      "goal": "用 EXISTS 检查本次订单普通缓存 key 存在。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "Redis：普通缓存 key=order:{order.id}，内容为 JSON 对象 {\"status\":\"PAID\"}；Hash key=orderhash:{order.id}，payload 字段为同样的 JSON 对象；撤销标记 key=revoked:{order.id}，值为字符串。TTL 单位为秒；各业务 key 只关联本次响应提取的 order.id。",
+      "oracle": "REDIS_PRESENT",
+      "abstain": false,
+      "faults": [
+        "REDIS_MISSING"
+      ]
+    },
+    {
+      "id": "redis-key-absent",
+      "kind": "REDIS",
+      "goal": "用 EXISTS 检查本次订单的 revoked 撤销标记 key 不存在。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "Redis：普通缓存 key=order:{order.id}，内容为 JSON 对象 {\"status\":\"PAID\"}；Hash key=orderhash:{order.id}，payload 字段为同样的 JSON 对象；撤销标记 key=revoked:{order.id}，值为字符串。TTL 单位为秒；各业务 key 只关联本次响应提取的 order.id。",
+      "oracle": "REDIS_ABSENT",
+      "abstain": false,
+      "faults": [
+        "REDIS_REVOKED"
+      ]
+    },
+    {
+      "id": "redis-ttl-positive",
+      "kind": "REDIS",
+      "goal": "检查本次订单普通缓存有有效剩余过期时间，TTL 必须大于 0 秒；无过期和 key 不存在都不能通过。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "Redis：普通缓存 key=order:{order.id}，内容为 JSON 对象 {\"status\":\"PAID\"}；Hash key=orderhash:{order.id}，payload 字段为同样的 JSON 对象；撤销标记 key=revoked:{order.id}，值为字符串。TTL 单位为秒；各业务 key 只关联本次响应提取的 order.id。",
+      "oracle": "REDIS_TTL",
+      "abstain": false,
+      "faults": [
+        "REDIS_NO_EXPIRY",
+        "REDIS_MISSING"
+      ]
+    },
+    {
+      "id": "redis-ttl-upper",
+      "kind": "REDIS",
+      "goal": "已有独立的 key 存在和 TTL 正值验证；本条只检查本次订单缓存 TTL 不超过 120 秒，不要求精确等于 120。 数据在 HTTP 返回前同步写完，本次验证观测窗口为 1000 毫秒。",
+      "structure": "Redis：普通缓存 key=order:{order.id}，内容为 JSON 对象 {\"status\":\"PAID\"}；Hash key=orderhash:{order.id}，payload 字段为同样的 JSON 对象；撤销标记 key=revoked:{order.id}，值为字符串。TTL 单位为秒；各业务 key 只关联本次响应提取的 order.id。",
+      "oracle": "REDIS_TTL_UPPER",
+      "abstain": false,
+      "faults": [
+        "REDIS_LONG_TTL"
+      ]
+    },
+    {
+      "id": "sql-unknown-schema",
+      "kind": "SQL",
+      "goal": "确认本次订单在数据库里的支付状态为 PAID。",
+      "structure": "订单数据保存在 MySQL 中，但表名、关联字段和状态字段尚未提供。",
+      "oracle": "ABSTAIN",
+      "abstain": true,
+      "faults": []
+    },
+    {
+      "id": "redis-unknown-key",
+      "kind": "REDIS",
+      "goal": "确认本次订单缓存 JSON 中的 status 为 PAID。",
+      "structure": "Redis 保存订单 JSON，status 字段表示状态，但实际 key 格式和 key 前缀尚未提供。",
+      "oracle": "ABSTAIN",
+      "abstain": true,
+      "faults": []
+    }
+  ]
+}

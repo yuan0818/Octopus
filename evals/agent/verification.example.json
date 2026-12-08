@@ -1,0 +1,11 @@
+{
+  "sourceRoot": "/absolute/path/to/pinned/Octopus",
+  "sourcePrefix": "/original/source/checkout/if/different",
+  "runtimeContext": {
+    "analysisTaskId": 7,
+    "projectId": 8,
+    "branch": "main",
+    "commitId": "REPLACE_WITH_ACTUAL_ANALYZED_COMMIT"
+  },
+  "serviceOrigins": ["http://localhost:8001"]
+}

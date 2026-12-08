@@ -378,7 +378,7 @@ public class RunTriageService {
         view.put("id", a.id());
         view.put("kind", a.kind());
         view.put("path", a.path());
-        if (DatastoreChecks.KIND.equals(a.kind())) view.put("expected", "<datastore verification plan>");
+        if (DatastoreChecks.supports(a.kind())) view.put("expected", "<datastore verification plan>");
         else if (ResponseSchemaChecks.KIND.equals(a.kind())) view.put("expected", a.expected() == null ? "<contract schema>" : "<explicit schema>");
         else {
             String expected = canonical(a.expected());

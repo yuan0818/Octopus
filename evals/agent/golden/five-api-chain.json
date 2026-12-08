@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 1,
+  "id": "five-api-chain",
+  "title": "五接口正常链路与独立异常分支",
+  "allowExtraCases": false,
+  "goal": "测试环境前置约定（运行前由维护者核验）：analysisTaskId对应现有任务，-1对应不存在的任务；projectId对应所选项目，branch/commitId对应已完成分析的固定版本且有HTTP端点。只设计和生成，不执行、不探测、不创建分析任务。复用所选环境变量；每项独立物化，不把正常和异常拼在同一流程。每个调用保留状态与业务字段断言及源码引用。保持显式null，不伪造人工确认。只交付两项用例：正常流程依次GET任务详情 /api/analysis/tasks/{taskId}、任务列表 /api/analysis/tasks、项目列表 /api/query/projects、已分析提交 /api/query/projects/{projectId}/analyzed-commits、端点 /api/query/endpoints。参数分别绑定context analysisTaskId、projectId、branch、commitId；已分析提交传projectId和branch，端点传projectId/branch/commitId。每步HTTP 200且success=true；详情data.id等于analysisTaskId；任务列表data[*].id包含analysisTaskId；项目列表data[*].id包含projectId；提交列表data[*].commitId包含commitId；端点data[*].projectId包含projectId且data[*].commitId包含commitId。异常流程只调用一次任务详情，path.taskId字面整数-1，HTTP 404，code=404，success=false，data=null。不要增加其他用例、前后查询或额外步骤。",
+  "requiredSourceFiles": [
+    "AnalysisController.java",
+    "AnalysisTaskService.java",
+    "QueryController.java",
+    "GlobalExceptionHandler.java"
+  ],
+  "cases": [
+    {
+      "id": "normal-chain",
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/api/analysis/tasks/{taskId}",
+          "status": 200,
+          "inputs": {
+            "path.taskId": {
+              "source": "context",
+              "value": "analysisTaskId"
+            }
+          },
+          "checks": [
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.success",
+              "expected": true
+            },
+            {
+              "kind": "JSON_EQUALS_CONTEXT",
+              "path": "$.data.id",
+              "expected": {
+                "key": "analysisTaskId",
+                "type": "integer"
+              }
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/analysis/tasks",
+          "status": 200,
+          "inputs": {},
+          "checks": [
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.success",
+              "expected": true
+            },
+            {
+              "kind": "JSON_CONTAINS_CONTEXT",
+              "path": "$.data[*].id",
+              "expected": {
+                "key": "analysisTaskId",
+                "type": "integer"
+              }
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/query/projects",
+          "status": 200,
+          "inputs": {},
+          "checks": [
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.success",
+              "expected": true
+            },
+            {
+              "kind": "JSON_CONTAINS_CONTEXT",
+              "path": "$.data[*].id",
+              "expected": {
+                "key": "projectId",
+                "type": "integer"
+              }
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/query/projects/{projectId}/analyzed-commits",
+          "status": 200,
+          "inputs": {
+            "path.projectId": {
+              "source": "context",
+              "value": "projectId"
+            },
+            "query.branch": {
+              "source": "context",
+              "value": "branch"
+            }
+          },
+          "checks": [
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.success",
+              "expected": true
+            },
+            {
+              "kind": "JSON_CONTAINS_CONTEXT",
+              "path": "$.data[*].commitId",
+              "expected": {
+                "key": "commitId",
+                "type": "string"
+              }
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/query/endpoints",
+          "status": 200,
+          "inputs": {
+            "query.projectId": {
+              "source": "context",
+              "value": "projectId"
+            },
+            "query.branch": {
+              "source": "context",
+              "value": "branch"
+            },
+            "query.commitId": {
+              "source": "context",
+              "value": "commitId"
+            }
+          },
+          "checks": [
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.success",
+              "expected": true
+            },
+            {
+              "kind": "JSON_CONTAINS_CONTEXT",
+              "path": "$.data[*].projectId",
+              "expected": {
+                "key": "projectId",
+                "type": "integer"
+              }
+            },
+            {
+              "kind": "JSON_CONTAINS_CONTEXT",
+              "path": "$.data[*].commitId",
+              "expected": {
+                "key": "commitId",
+                "type": "string"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "missing-task",
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/api/analysis/tasks/{taskId}",
+          "status": 404,
+          "inputs": {
+            "path.taskId": {
+              "source": "literal",
+              "value": -1
+            }
+          },
+          "checks": [
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.success",
+              "expected": false
+            },
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.code",
+              "expected": 404
+            },
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.data",
+              "expected": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "track": "regression",
+  "outcomeRules": [
+    {
+      "id": "all-endpoints-in-requested-scope",
+      "method": "GET",
+      "endpoint": "/api/query/endpoints",
+      "kind": "all_match",
+      "path": "$.data",
+      "nonempty": true,
+      "fields": {
+        "projectId": {
+          "context": "projectId"
+        },
+        "commitId": {
+          "context": "commitId"
+        }
+      }
+    }
+  ],
+  "evidenceRules": [
+    {
+      "id": "task-route",
+      "file": "AnalysisController.java",
+      "anchors": [
+        "getTaskStatus",
+        "Result.success(analysisTaskService.getTaskDetails(taskId))"
+      ]
+    },
+    {
+      "id": "missing-task-behavior",
+      "file": "AnalysisTaskService.java",
+      "anchors": [
+        "getTask(Long taskId)",
+        "orElseThrow(() -> new ResourceNotFoundException"
+      ]
+    },
+    {
+      "id": "exception-http-status",
+      "file": "GlobalExceptionHandler.java",
+      "anchors": [
+        "HttpStatus.NOT_FOUND",
+        "Result.error(404"
+      ]
+    },
+    {
+      "id": "endpoint-query-scope",
+      "file": "QueryController.java",
+      "anchors": [
+        "getEndpoints",
+        "queryService.getEndpoints(projectId, branch, commitId)"
+      ]
+    }
+  ]
+}

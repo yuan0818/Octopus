@@ -40,7 +40,7 @@ test('task shortcuts expose built-in tasks without custom skill replacement', ()
   const skill={id:'REGRESSION',name:'旧配置名称',description:'旧配置说明',revision:4,execution:{requiredContext:['repository','baseCommit','environment']}};
   const custom={...skill,id:'refund-knowledge',name:'退款知识'};
   assert.deepEqual(capabilityOptions([custom,skill]).map(t=>t.id),['REGRESSION']);
-  assert.equal(capabilityOptions([skill])[0].label,'变更回归');
+  assert.equal(capabilityOptions([skill])[0].label,'精准测试');
   assert.equal(filterBuiltinTasks('退款',capabilityOptions([custom,skill])).length,0);
   assert.match(capabilityRequirement(undefined,{environment:'test'},false),/不可用/);
   const context={repository:{repositoryKey:'orders',branch:'main',commitId:'a'.repeat(40)},baseCommitId:'A'.repeat(40),environment:'test'};
@@ -80,5 +80,11 @@ test('API documentation is a fixed source-only workflow with a pinned repository
   assert.deepEqual(filterBuiltinTasks('生成API文档').map(t => t.id), ['GENERATE_API_DOCS']);
   assert.match(builtinTaskRequirement('GENERATE_API_DOCS', {repository:null}, false), /仓库/);
   assert.equal(builtinTaskRequirement('GENERATE_API_DOCS', {repository:{repositoryKey:'repo',branch:'main',commitId:'a'.repeat(40)}}, false), '');
-  assert.equal(skillRequiresModel({execution:{workflow:['GENERATE_API_DOCS']}}), false);
+  assert.equal(skillRequiresModel({execution:{workflow:['GENERATE_API_DOCS']}}), true);
+});
+
+test('precision testing keeps the regression alias and requires source investigation', () => {
+  for (const query of ['精准测试', '变更回归', 'precision']) assert.deepEqual(filterBuiltinTasks(query).map(t => t.id), ['REGRESSION']);
+  assert.equal(skillRequiresModel({execution:{workflow:['ANALYZE_IMPACT','GENERATE_API_DOCS','ASSESS_TEST_COVERAGE','FILL_TEST_GAPS','RUN_REGRESSION','OBSERVE_REGRESSION']}}), true);
+  assert.equal(skillRequiresModel({execution:{workflow:['ANALYZE_IMPACT','RUN_REGRESSION','OBSERVE_REGRESSION']}}), false);
 });

@@ -191,8 +191,8 @@ public class ScenarioPlanner {
         Set<String> capabilities = new TreeSet<>(List.of("http", "json"));
         if (groups != null) capabilities.add("flow.ordered");
         for (var node : included) {
-            point.assertions().getOrDefault(node.id(), List.of()).stream().filter(a -> DatastoreChecks.KIND.equals(a.kind()))
-                    .forEach(a -> capabilities.add(DatastoreChecks.capability(DatastoreChecks.plan(a))));
+            point.assertions().getOrDefault(node.id(), List.of()).stream().filter(a -> DatastoreChecks.supports(a.kind()))
+                    .forEach(a -> DatastoreChecks.reads(a).forEach(p -> capabilities.add(DatastoreChecks.capability(p))));
             if (point.assertions().getOrDefault(node.id(), List.of()).stream().anyMatch(a -> ResponseSchemaChecks.KIND.equals(a.kind())))
                 capabilities.add(ResponseSchemaChecks.CAPABILITY);
             Operation operation = store.operation(node.operationRef());
@@ -234,7 +234,7 @@ public class ScenarioPlanner {
                 if(call.preparation()!=null) capabilities.add("request.prepare");
                 if(ExtensionUsage.uses(call.preparation())) capabilities.add(ExtensionUsage.CAPABILITY);
                 var step=new Step(call.id(),call.operationRef(),call.inputs(),call.outputs(),call.states(),item.assertions(),call.waitMillis(),call.preparation());
-                for(var assertion:DatastoreChecks.of(step)) capabilities.add(DatastoreChecks.capability(DatastoreChecks.plan(assertion)));
+                for(var assertion:DatastoreChecks.of(step)) for(var p:DatastoreChecks.reads(assertion)) capabilities.add(DatastoreChecks.capability(p));
                 if(step.assertions().stream().anyMatch(a -> ResponseSchemaChecks.KIND.equals(a.kind()))) capabilities.add(ResponseSchemaChecks.CAPABILITY);
                 cleanup.add(new CleanupStep(step,item.resourceKey(),item.when(),item.required(),item.timeoutMillis()));
             }

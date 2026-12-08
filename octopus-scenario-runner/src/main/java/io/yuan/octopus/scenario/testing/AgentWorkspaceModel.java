@@ -6,7 +6,7 @@ import java.util.*;
 /** Durable user conversation and delegations; model output is never an executable tool name or URL. */
 public final class AgentWorkspaceModel {
     private AgentWorkspaceModel() {}
-    public enum Action { GENERATE_API_DOCS, REVIEW_CODE, DESIGN_CASES, PLAN_FLOW, FILL_FLOW, CHECK_FLOW, GENERATE_CASES, RUN_SCENARIO, OBSERVE_RUN, DIAGNOSE_RUN, ANALYZE_REPOSITORY, QUERY_REPOSITORY, ANALYZE_IMPACT, RUN_REGRESSION, OBSERVE_REGRESSION }
+    public enum Action { GENERATE_API_DOCS, REVIEW_CODE, DESIGN_CASES, PLAN_FLOW, FILL_FLOW, CHECK_FLOW, GENERATE_CASES, RUN_SCENARIO, OBSERVE_RUN, DIAGNOSE_RUN, ANALYZE_REPOSITORY, QUERY_REPOSITORY, ANALYZE_IMPACT, ASSESS_TEST_COVERAGE, FILL_TEST_GAPS, RUN_REGRESSION, OBSERVE_REGRESSION }
     /** Current built-ins plus legacy IDs needed by saved snapshots and old clients. */
     public enum BuiltinTask {
         GENERATE_API_DOCS("生成API文档","EXPLORE",Action.GENERATE_API_DOCS),
@@ -19,7 +19,7 @@ public final class AgentWorkspaceModel {
         DIAGNOSE_RUN("诊断运行","DIAGNOSE",Action.DIAGNOSE_RUN,Action.OBSERVE_RUN),
         ANALYZE_REPOSITORY("分析仓库","EXPLORE",Action.ANALYZE_REPOSITORY),
         QUERY_REPOSITORY("查询背景","EXPLORE",Action.QUERY_REPOSITORY),
-        REGRESSION("变更回归","VERIFY",Action.RUN_REGRESSION,Action.ANALYZE_IMPACT,Action.OBSERVE_REGRESSION);
+        REGRESSION("精准测试","VERIFY",Action.RUN_REGRESSION,Action.ANALYZE_IMPACT,Action.GENERATE_API_DOCS,Action.ASSESS_TEST_COVERAGE,Action.FILL_TEST_GAPS,Action.OBSERVE_REGRESSION);
         public final String label,intent;
         public final Action primaryAction;
         public final Set<Action> allowedActions;
@@ -55,6 +55,7 @@ public final class AgentWorkspaceModel {
         @com.fasterxml.jackson.annotation.JsonIgnore public ExecutionProfile executionProfile;
         public String executionScenarioId;
         @com.fasterxml.jackson.annotation.JsonIgnore public RegressionBatchService.StartRequest regressionRequest;
+        public PrecisionSelection precisionSelection;
     }
     public static class Turn {
         public String id,requestId,requestHash,goal,createdAt;

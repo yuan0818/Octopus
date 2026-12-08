@@ -118,9 +118,12 @@ public final class PlanGuard {
                     case "JSON_EXISTS", "SCHEMA_CONFORMS" -> {
                         return a.path() != null && declared(schema, a.path()) ? null : "断言路径未在 " + m.group(2) + " 回应契约中定义";
                     }
-                    case "JSON_EQUALS" -> {
-                        if (a.path() == null || !declared(schema, a.path())) return "断言路径未在 " + m.group(2) + " 回应契约中定义";
-                        Object field = at(schema, a.path());
+                    case "JSON_EQUALS", "JSON_CONTAINS" -> {
+                        String target;
+                        try { target = io.yuan.octopus.scenario.testing.PropertyAssertions.target(a); }
+                        catch (IllegalArgumentException invalid) { return invalid.getMessage(); }
+                        if (!declared(schema, target)) return "断言路径未在 " + m.group(2) + " 回应契约中定义";
+                        Object field = at(schema, target);
                         if (field instanceof Map<?, ?> f) {
                             if (f.containsKey("const") && canonical(f.get("const")).equals(canonical(a.expected()))) return null;
                             if (f.get("enum") instanceof List<?> values && values.stream().anyMatch(v -> canonical(v).equals(canonical(a.expected())))) return null;
@@ -162,22 +165,8 @@ public final class PlanGuard {
     }
 
     static Object at(Object schema, String path) {
-        if (path == null || !path.startsWith("$")) return null;
-        if (path.equals("$.body")) path = "$";
-        else if (path.startsWith("$.body.") || path.startsWith("$.body[")) path = "$" + path.substring(6);
-        Object current = schema;
-        var tokens = Pattern.compile("\\.([A-Za-z_][A-Za-z0-9_]*)|\\[([0-9]+)]").matcher(path.substring(1));
-        int consumed = 0;
-        while (tokens.find()) {
-            if (tokens.start() != consumed) return null;
-            consumed = tokens.end();
-            if (!(current instanceof Map<?, ?> map)) return null;
-            if (tokens.group(1) != null && map.get("properties") instanceof Map<?, ?> props) current = props.get(tokens.group(1));
-            else if (tokens.group(2) != null && map.get("items") != null) current = map.get("items");
-            else return null;
-        }
-        if (consumed != path.length() - 1) return null;
-        return current;
+        try { return io.yuan.octopus.verification.JsonAssertionPaths.schemaAt(schema, path); }
+        catch (IllegalArgumentException ignored) { return null; }
     }
 
     // ------------------------------------------------------------------ PLAN-005～007

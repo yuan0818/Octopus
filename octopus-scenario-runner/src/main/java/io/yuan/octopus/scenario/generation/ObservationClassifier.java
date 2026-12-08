@@ -103,7 +103,7 @@ public final class ObservationClassifier {
                 var a = e.assertion();
                 AssertionClass cls;
                 if (e.sourceType() == SourceType.MISSING) cls = AssertionClass.NO_EXPECTATION;
-                else if ("DATASTORE_VERIFY".equals(a.kind())) {
+                else if (java.util.Set.of("DATASTORE_VERIFY","DATASTORE_RESPONSE").contains(a.kind())) {
                     var check = Optional.ofNullable(samples.get("verify:" + id + ":" + a.id())).orElse(samples.get("observe:" + id + ":" + a.id()));
                     if (check == null) cls = AssertionClass.NOT_REACHED;
                     else if (check.success()) cls = AssertionClass.MATCHED;

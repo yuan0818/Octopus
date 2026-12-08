@@ -5,6 +5,27 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExecutionEvidenceTest {
+    @Test void datastoreTraceRetainsCompleteResultsAndRedactsBeforeCapture() {
+        var recorder=new ExecutionEvidence(Map.of(),List.of(),Map.of());
+        var attempt=new LinkedHashMap<String,Object>();attempt.put("status","RETURNED");attempt.put("resultPresent",true);
+        attempt.put("query",Map.of("kind","SQL","statement","SELECT state FROM orders WHERE password = ?","parameters",List.of(Map.of("index",1,"column","password","value","private-value","sensitive",true))));
+        attempt.put("result",Map.of("rows",List.of(Map.of("state","PAID","password","hidden")),"rowCount",1));
+        var captured=recorder.datastoreAttempt("datastore-trace",ExecutionEvidence.Policy.defaults(),attempt);
+        var query=(Map<?,?>)captured.get("query");var result=(Map<?,?>)captured.get("result");
+        assertFalse(query.get("body").toString().contains("private-value"));assertEquals(true,query.get("redacted"));
+        assertTrue(result.get("body").toString().contains("PAID"));assertFalse(result.get("body").toString().contains("hidden"));
+        assertTrue(result.get("body").toString().contains("rowCount"));
+        attempt.put("query",Map.of("kind","REDIS","command","GET","key","order:42"));
+        attempt.put("result",null);
+        var missing=recorder.datastoreAttempt("datastore-null",ExecutionEvidence.Policy.defaults(),attempt);
+        assertEquals(true,missing.get("resultPresent"));assertEquals("null",((Map<?,?>)missing.get("result")).get("body"));
+        attempt.put("result","{\"state\":\"PAID\",\"token\":\"hidden-token\"}");
+        var redis=recorder.datastoreAttempt("datastore-json",ExecutionEvidence.Policy.defaults(),attempt);
+        assertFalse(((Map<?,?>)redis.get("result")).get("body").toString().contains("hidden-token"));
+        attempt.put("result","x".repeat(3000));
+        var bounded=recorder.datastoreAttempt("datastore-limit",new ExecutionEvidence.Policy(1024,4096,List.of("application/json","text/")),attempt);
+        assertEquals(true,((Map<?,?>)bounded.get("result")).get("truncated"));
+    }
     @Test void datastoreEvidenceRetainsResolvedExpectedAndNullVersusMissing() {
         var plan = new VerificationPlan("REDIS",null,"check",null,null,null,
                 new VerificationPlan.Expectation("$.value", "EQ",new VerificationPlan.Value("context","expected")),100);

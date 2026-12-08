@@ -2,7 +2,7 @@
 
 [English](README.en.md) | [Agent 架构](AGENT_ARCHITECTURE.md) | [业务测试说明](octopus-scenario-runner/BUSINESS_TESTING.md)
 
-Octopus 把固定代码版本的源码、API 契约、调用链、测试用例和运行证据连接起来。通过 Agent 工作台委派 API 文档生成、用例生成、代码审查和变更回归，再在专业控制台审阅、编辑和执行，追溯每一项结论的来源。
+Octopus 把固定代码版本的源码、API 契约、调用链、测试用例和运行证据连接起来。通过 Agent 工作台委派 API 文档生成、用例生成、代码审查和精准测试，再在专业控制台审阅、编辑和执行，追溯每一项结论的来源。
 
 ## 从目标到可检查的结果
 
@@ -37,7 +37,7 @@ Octopus 把固定代码版本的源码、API 契约、调用链、测试用例�
 | `@诊断运行` | 分析运行证据及失败原因 |
 | `@分析仓库` | 生成带来源和待确认项的仓库背景报告 |
 | `@查询背景` | 查询指定版本已采用的背景知识 |
-| `@变更回归` | 分析影响、确认执行、汇总批量回归 |
+| `@精准测试`（兼容 `@变更回归`） | 分析变更、评估属性与行为覆盖、补齐缺口，确认固定清单后执行 |
 | `@代码审查` | 审查指定版本及入口的代码与调用链，保存问题和覆盖缺口 |
 
 工作台按有界、顺序任务推进，保留检查点和子任务标识；关闭页面后可恢复查看。生成用例不会自动执行被测接口；运行授权与草稿采纳分别处理。
@@ -285,6 +285,8 @@ OCTOPUS_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef \
 ```
 
 PSI 独立使用 [golden 样例](jvm-project-analyzer/golden/README.md) 验证；[定时工作流](.github/workflows/psi-golden.yml) 需配置仓库变量 `IDEA_DOWNLOAD_URL` 才会运行。
+
+[Agent 全流程与有效性测评集](evals/agent/README.md) 提供 64 个固定回放、3 个原生回归任务、14 个自主规划任务和 22 个有效缺陷变体。支持独立源码/执行证据核验、正确/缺陷版本配对测试、按家族保留集、重复运行统计与成本遥测。运行 `python3 evals/agent/run.py self-check` 校准评分器，`replay` 验证生产实现约束；真实 Agent 成绩与人工校准分别报告。 [SQL / Redis 验证](evals/datastore/README.md)另提供原生生成到真实 MySQL、Redis、JMeter 的隔离实验，覆盖业务关联、计数、缓存与 TTL。
 
 ## 文档导航
 

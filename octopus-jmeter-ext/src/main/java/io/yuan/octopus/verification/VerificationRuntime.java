@@ -13,7 +13,7 @@ import static io.yuan.octopus.verification.VerificationRules.*;
 
 /** Loaded in JMeter's JVM by the compiler's fixed JSR223 templates. Never executes model scripts. */
 public final class VerificationRuntime {
-    public static final String VERSION = "1";
+    public static final String VERSION = "6";
     private static final Gson JSON = new GsonBuilder().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
     public record ConnectionSettings(String kind, String host, int port, String database, String security,
                                      String username, String password) {
@@ -23,9 +23,12 @@ public final class VerificationRuntime {
     public record Outcome(boolean success, String code, String message, Observation observation) {
         public Outcome(boolean success, String code, String message) { this(success, code, message, null); }
     }
+    public record BatchOutcome(boolean success,String code,String message,List<Outcome> outcomes) {}
+    record Read(Object document,Object raw) {}
+    @FunctionalInterface interface Reader { Read read() throws Exception; }
     private VerificationRuntime() {}
-    public static VerificationPlan plan(String json) { var p = JSON.fromJson(json, VerificationPlan.class); validate(p); return p; }
-    private static ConnectionSettings settings(String file, String key) throws Exception {
+    public static VerificationPlan plan(String json) { return VerificationJson.parse(json); }
+    static ConnectionSettings settings(String file, String key) throws Exception {
         require(file != null, "验证连接未注入");
         var object = JsonParser.parseString(Files.readString(Path.of(file))).getAsJsonObject();
         require(object.has(key), "验证连接未注入");
@@ -63,22 +66,111 @@ public final class VerificationRuntime {
         } catch (Exception | LinkageError e) { return error(); }
     }
     public static Outcome verify(String planJson, String file, String key, Map<String,?> context, Map<String,Object> markers, String markerKey) {
+        return verify(planJson,file,key,context,markers,markerKey,ignored->{});
+    }
+    public static Outcome verify(String planJson, String file, String key, Map<String,?> context, Map<String,Object> markers, String markerKey,
+                                 java.util.function.Consumer<Map<String,Object>> evidence) {
         try {
             var p = plan(planJson); var c = settings(file, key); validateConnection(c, p.kind());
             values(p).forEach(v -> resolve(v, context));
             if ("KAFKA".equals(p.kind())) return kafka(p, c, context, markers.remove(markerKey));
-            long deadline = System.nanoTime() + Duration.ofMillis(p.timeoutMillis()).toNanos();
+            return readBatch(List.of(p),c,context,evidence).outcomes().getFirst();
+        } catch (Exception | LinkageError e) { return error(); }
+    }
+    public static BatchOutcome verifyBatch(String plansJson,String file,String key,Map<String,?> context,
+                                           java.util.function.Consumer<Map<String,Object>> evidence) {
+        var plans=new ArrayList<VerificationPlan>();
+        try {
+            var array=JsonParser.parseString(plansJson).getAsJsonArray();
+            require(!array.isEmpty() && array.size()<=30,"数据检查组大小无效");
+            for(var item:array)plans.add(plan(item.toString()));
+            var c=settings(file,key);validateConnection(c,plans.getFirst().kind());
+            return readBatch(plans,c,context,evidence);
+        } catch(Exception | LinkageError e) {return batchError(Math.max(1,plans.size()));}
+    }
+    private static BatchOutcome readBatch(List<VerificationPlan> plans,ConnectionSettings c,Map<String,?> context,
+                                          java.util.function.Consumer<Map<String,Object>> evidence) {
+        var query=VerificationBatch.query(plans);
+        require(Set.of("SQL","REDIS").contains(query.kind()),"仅 SQL / Redis 支持共享查询");
+        plans.forEach(p->values(p).forEach(v->resolve(v,context)));
+        return observeBatch(plans,c,context,evidence,()->{
+            if("SQL".equals(query.kind())) {var data=sql(query,c,context);return new Read(data,data);}
+            var data=redisRead(query,c,context);return new Read(data.document(),data.raw());
+        });
+    }
+    static BatchOutcome observeBatch(List<VerificationPlan> plans,ConnectionSettings c,Map<String,?> context,
+                                     java.util.function.Consumer<Map<String,Object>> evidence,Reader reader) {
+        try {
+            var query=VerificationBatch.query(plans);
+            long deadline = System.nanoTime() + Duration.ofMillis(query.timeoutMillis()).toNanos();
             do {
-                Object document = "SQL".equals(p.kind()) ? sql(p, c, context) : redis(p, c, context);
-                if (matches(p.expect(), document, context)) return observed(true, p, document, context);
-                if (System.nanoTime() >= deadline) return observed(false, p, document, context);
+                var attempt=new LinkedHashMap<String,Object>();
+                var queryInfo=queryEvidence(query,c,context);
+                queryInfo.put("comparisonCount",plans.size());
+                if(plans.size()>1) {
+                    queryInfo.remove("comparison");
+                    queryInfo.put("comparisons",plans.stream().map(p->{
+                        var comparison=new LinkedHashMap<String,Object>();comparison.put("path",p.expect().path());comparison.put("operator",p.expect().operator());
+                        if(!UNARY.contains(p.expect().operator()))comparison.put("expected",resolve(p.expect().value(),context));
+                        if(responseComparison(p)) {comparison.put("kind","API_RESPONSE");comparison.put("responseVariable",p.expect().value().value());comparison.put("requiresUniqueRow",p.sql()!=null);}
+                        return comparison;
+                    }).toList());
+                }
+                attempt.put("startedAt",java.time.Instant.now().toString());attempt.put("query",queryInfo);
+                long started=System.nanoTime();Object document;
+                try {
+                    var read=reader.read();document=read.document();attempt.put("result",read.raw());
+                    attempt.put("resultPresent",true);attempt.put("status","RETURNED");
+                } catch(Exception | LinkageError failure) {
+                    attempt.put("resultPresent",false);attempt.put("status","ERROR");
+                    if(failure instanceof IllegalArgumentException && Set.of("验证结果过大","验证结果超过 100 行，请缩小查询范围").contains(Objects.toString(failure.getMessage(),"")))attempt.put("status","RESULT_LIMIT_EXCEEDED");
+                    // Exception messages may include credentials or returned data.
+                    attempt.put("errorType",failure.getClass().getSimpleName());throw failure;
+                } finally {
+                    attempt.put("elapsedMillis",(System.nanoTime()-started)/1_000_000);
+                    try {evidence.accept(attempt);} catch(RuntimeException ignored) { /* Capture cannot change the verdict. */ }
+                }
+                // Every field is compared against this same read. Never accumulate passes across polls.
+                var outcomes=plans.stream().map(p->observed(matches(p,document,context),p,document,context)).toList();
+                boolean success=outcomes.stream().allMatch(Outcome::success);
+                if(success || System.nanoTime()>=deadline)return new BatchOutcome(success,success?"200":"VERIFY_MISMATCH",
+                        success?"All datastore fields matched in one observation":"Datastore fields did not all match in the same observation",outcomes);
                 Thread.sleep(Math.min(250, Math.max(1, (deadline - System.nanoTime()) / 1_000_000)));
             } while (!Thread.currentThread().isInterrupted());
-            return error();
-        } catch (InterruptedException e) { Thread.currentThread().interrupt(); return error(); }
-        catch (Exception | LinkageError e) { return error(); }
+            return batchError(plans.size());
+        } catch (InterruptedException e) { Thread.currentThread().interrupt(); return batchError(plans.size()); }
+        catch (Exception | LinkageError e) { return batchError(plans.size()); }
+    }
+    private static BatchOutcome batchError(int count) {return new BatchOutcome(false,"VERIFY_ERROR",error().message(),java.util.stream.IntStream.range(0,count).mapToObj(i->error()).toList());}
+    static Map<String,Object> queryEvidence(VerificationPlan p,ConnectionSettings c,Map<String,?> context) {
+        var query=new LinkedHashMap<String,Object>();query.put("kind",p.kind());query.put("connectionId",p.connection().connectionId());query.put("database",c.database());
+        if(responseComparison(p)) query.put("comparison",Map.of("kind","API_RESPONSE", "responseVariable",p.expect().value().value(),
+                "expected",resolve(p.expect().value(),context),"path",p.expect().path(),"operator","EQ", "requiresUniqueRow",p.sql()!=null));
+        if("SQL".equals(p.kind())) {
+            query.put("dialect",c.kind());query.put("statement",VerificationRules.sql(p.sql(),c.kind()));
+            var parameters=new ArrayList<Map<String,Object>>();int index=1;
+            for(var filter:p.sql().where())if(!NULL_FILTERS.contains(filter.operator())) {
+                Object value=resolve(filter.value(),context);var parameter=new LinkedHashMap<String,Object>();
+                parameter.put("index",index++);parameter.put("column",filter.column());parameter.put("value",value);
+                parameter.put("type",value==null?"null":value instanceof Number?"number":value instanceof Boolean?"boolean":"string");
+                parameter.put("sensitive",ExecutionEvidence.sensitive(filter.column()));parameters.add(parameter);
+            }
+            query.put("parameters",parameters);
+        } else {
+            query.put("command",p.redis().command());query.put("key",p.redis().keyPrefix()+resolve(p.redis().key(),context));
+            if(p.redis().field()!=null)query.put("field",p.redis().field());
+        }
+        return query;
     }
     static Object sql(VerificationPlan p, ConnectionSettings c, Map<String,?> context) throws Exception {
+        try (var connection = openSqlConnection(c)) {
+            try { return query(connection, p, c.kind(), context); }
+            finally { connection.rollback(); }
+        }
+    }
+    /** Shared read-only connection for execution and metadata inspection; credentials never leave the server. */
+    public static java.sql.Connection openSqlConnection(ConnectionSettings c) throws Exception {
+        validateConnection(c, "SQL");
         Class.forName("mysql".equals(c.kind()) ? "com.mysql.cj.jdbc.Driver" : "org.postgresql.Driver");
         var props = new Properties();
         props.setProperty("user", Objects.toString(c.username(), "")); props.setProperty("password", Objects.toString(c.password(), ""));
@@ -91,16 +183,17 @@ public final class VerificationRuntime {
             props.setProperty("sslmode", "tls".equals(security(c)) ? "verify-full" : "disable");
         }
         String url = "jdbc:" + c.kind() + "://" + host(c) + ":" + c.port() + "/" + c.database();
-        try (var connection = DriverManager.getConnection(url, props)) {
+        var connection = DriverManager.getConnection(url, props);
+        try {
             connection.setReadOnly(true); connection.setAutoCommit(false);
-            try { return query(connection, p, c.kind(), context); }
-            finally { connection.rollback(); }
-        }
+            return connection;
+        } catch (Exception error) { connection.close(); throw error; }
     }
     static Object query(java.sql.Connection connection, VerificationPlan p, String kind, Map<String,?> context) throws Exception {
         try (var statement = connection.prepareStatement(VerificationRules.sql(p.sql(), kind))) {
             statement.setQueryTimeout(5); statement.setMaxRows(101);
-            for (int i = 0; i < p.sql().where().size(); i++) statement.setObject(i + 1, resolve(p.sql().where().get(i).value(), context));
+            int parameter=1;
+            for(var filter:p.sql().where())if(!NULL_FILTERS.contains(filter.operator()))statement.setObject(parameter++,resolve(filter.value(),context));
             try (var result = statement.executeQuery()) {
                 List<Map<String,Object>> rows = new ArrayList<>();
                 int chars = 0;
@@ -108,7 +201,7 @@ public final class VerificationRuntime {
                     require(rows.size() < 100, "验证结果超过 100 行，请缩小查询范围");
                     Map<String,Object> row = new LinkedHashMap<>();
                     for (int i = 1; i <= result.getMetaData().getColumnCount(); i++) {
-                        Object value = result.getObject(i);
+                        Object value = jsonJdbcValue(result.getObject(i));
                         require(value == null || value instanceof Number || value instanceof Boolean || value instanceof String, "查询字段类型不受支持");
                         chars += value == null ? 0 : value.toString().length(); require(chars <= 1_000_000, "验证结果过大");
                         row.put(result.getMetaData().getColumnLabel(i), value);
@@ -120,6 +213,17 @@ public final class VerificationRuntime {
         }
     }
     static Object redis(VerificationPlan p, ConnectionSettings c, Map<String,?> context) {
+        return redisRead(p,c,context).document();
+    }
+    static Object jsonJdbcValue(Object value) {
+        if(value instanceof Timestamp t)return t.toLocalDateTime().toString();
+        if(value instanceof java.sql.Date d)return d.toLocalDate().toString();
+        if(value instanceof java.sql.Time t)return t.toLocalTime().toString();
+        if(value instanceof java.time.temporal.TemporalAccessor)return value.toString();
+        return value;
+    }
+    record RedisRead(Object document,Object raw) {}
+    static RedisRead redisRead(VerificationPlan p, ConnectionSettings c, Map<String,?> context) {
         var config = DefaultJedisClientConfig.builder().connectionTimeoutMillis(5000).socketTimeoutMillis(5000)
                 .ssl("tls".equals(security(c))).database(c.database().isBlank() ? 0 : Integer.parseInt(c.database()));
         if ("tls".equals(security(c))) {
@@ -130,14 +234,15 @@ public final class VerificationRuntime {
         try (var client = new Jedis(new HostAndPort(c.host(), c.port()), config.build())) {
             String key = p.redis().keyPrefix() + resolve(p.redis().key(), context);
             require(!key.isEmpty() && key.length() <= 4096, "Redis key 为空或过长");
-            Object value = switch (p.redis().command()) {
-                case "GET" -> decode(client.get(key));
-                case "HGET" -> decode(client.hget(key, p.redis().field()));
+            Object raw = switch (p.redis().command()) {
+                case "GET" -> client.get(key);
+                case "HGET" -> client.hget(key, p.redis().field());
                 case "EXISTS" -> client.exists(key);
                 case "TTL" -> client.ttl(key);
                 default -> throw new IllegalArgumentException("Unsupported Redis command");
             };
-            Map<String,Object> result = new HashMap<>(); result.put("value", value); return result;
+            Object value=raw instanceof String text?decode(text):raw;
+            Map<String,Object> result = new HashMap<>(); result.put("value", value); return new RedisRead(result,raw);
         }
     }
     static Properties kafkaProperties(ConnectionSettings c) {
@@ -208,8 +313,16 @@ public final class VerificationRuntime {
             }
         }
         var observation = new Observation(expectation.path(), expectation.operator(),
-                "EXISTS".equals(expectation.operator()) ? "字段存在且不为 null" : resolve(expectation.value(), context), actual, present);
-        return new Outcome(pass, pass ? "200" : "VERIFY_MISMATCH", pass ? "Business datastore verification passed" : "Expected business state was not observed within the wait window", observation);
+                UNARY.contains(expectation.operator()) ? switch(expectation.operator()) {
+                    case "IS_NULL" -> "字段存在且为 null"; case "NOT_EXISTS" -> "字段不存在"; default -> "字段存在且不为 null";
+                } : resolve(expectation.value(), context), actual, present);
+        String message=pass ? "Business datastore verification passed" : "Expected business state was not observed within the wait window";
+        if(responseComparison(plan)) {
+            message=pass ? "API response matches datastore value" : "API response does not match datastore value";
+            if(plan.sql()!=null && document instanceof Map<?,?> m && m.get("rows") instanceof List<?> rows && rows.size()!=1)
+                message="API consistency requires exactly one datastore row; observed " + rows.size();
+        }
+        return new Outcome(pass, pass ? "200" : "VERIFY_MISMATCH", message, observation);
     }
     private static Object decode(String value) {
         if (value == null) return null;

@@ -25,7 +25,8 @@ public class JmeterProcessExecutor {
                                    long bodyBytes, boolean redacted, boolean truncated, String captureStatus, String sha256) {}
     /** valueCapture is null when expected/actual are complete, otherwise TRUNCATED or RUN_BUDGET_EXCEEDED. */
     public record CheckEvidence(String id, String kind, String path, Object expected, Object actual,
-                                boolean actualPresent, String result, String detail, String valueCapture) {}
+                                boolean actualPresent, String result, String detail, String valueCapture,
+                                String expectedSource,String expectedPath,String expectedContextKey,Integer observationAttempt) {}
     /** Evidence file headroom beyond the body budget for URLs, headers and check metadata. */
     private static final long EVIDENCE_FILE_OVERHEAD_BYTES = 8L * 1024 * 1024;
 
@@ -46,11 +47,16 @@ public class JmeterProcessExecutor {
         evidenceMaxBodyBytes = policy.maxBodyBytes(); evidenceMaxRunBytes = policy.maxRunBytes();
         evidenceCaptureTypes = String.join(",", policy.captureTypes());
     }
+    public record DatastoreEvidence(int attemptCount,int omittedAttempts,List<Map<String,Object>> attempts,List<String> checkIds) {}
     private record RequestRow(String label, long timestamp, String threadName, RequestEvidence request,
-                              ResponseEvidence response, List<CheckEvidence> checks) {}
+                              ResponseEvidence response, List<CheckEvidence> checks,DatastoreEvidence datastore) {}
     public record Sample(
             String label, boolean success, String responseCode, long elapsed, String failure, RequestEvidence request,
-            ResponseEvidence response, List<CheckEvidence> checks) {
+            ResponseEvidence response, List<CheckEvidence> checks,DatastoreEvidence datastore) {
+        public Sample(String label, boolean success, String responseCode, long elapsed, String failure,RequestEvidence request,
+                      ResponseEvidence response,List<CheckEvidence> checks) {
+            this(label,success,responseCode,elapsed,failure,request,response,checks,null);
+        }
         public Sample(String label, boolean success, String responseCode, long elapsed, String failure) {
             this(label, success, responseCode, elapsed, failure, null, null, null);
         }
@@ -289,6 +295,11 @@ public class JmeterProcessExecutor {
             require(jar.getEntry("io/yuan/octopus/verification/ExecutionEvidence.class") != null
                     && EVIDENCE_VERSION.equals(jar.getManifest().getMainAttributes().getValue("Octopus-Evidence-Version")),
                     "JMeter 扩展版本过旧：需要 Octopus-Evidence-Version " + EVIDENCE_VERSION + "（请求、响应与检查点的受限采集），请更新 octopus-jmeter-ext 的 distribution");
+            require(jar.getEntry("io/yuan/octopus/verification/JsonAssertionPaths.class") != null, "JMeter 扩展版本过旧，缺少属性断言解析器，请更新 octopus-jmeter-ext 的 distribution");
+            if(compilation.capabilities().stream().anyMatch(c->c.id().startsWith("verify.")))require(
+                    io.yuan.octopus.verification.VerificationRuntime.VERSION.equals(jar.getManifest().getMainAttributes().getValue("Octopus-Verification-Version"))
+                            && jar.getEntry("io/yuan/octopus/verification/VerificationJson.class")!=null,
+                    "JMeter 数据验证扩展版本过旧，请更新 distribution（需要 Octopus-Verification-Version 5）");
             if(preparation) require("1".equals(jar.getManifest().getMainAttributes().getValue("Octopus-Preparation-Version")) && jar.getEntry("io/yuan/octopus/preparation/PreparationRuntime.class")!=null,"JMeter 请求预处理扩展尚未安装，请更新 distribution");
             if(compilation.capabilities().stream().anyMatch(c -> c.id().equals(ResponseSchemaChecks.CAPABILITY)))
                 require(jar.getEntry(ResponseSchemaChecks.RUNTIME_CLASS_ENTRY)!=null,"JMeter 扩展版本过旧，缺少回应契约校验，请更新 octopus-jmeter-ext 的 distribution");
@@ -363,7 +374,8 @@ public class JmeterProcessExecutor {
                                         : values.getOrDefault("failureMessage", ""),
                                 evidence == null ? null : evidence.request(),
                                 evidence == null ? null : evidence.response(),
-                                evidence == null ? null : evidence.checks()));
+                                evidence == null ? null : evidence.checks(),
+                                evidence == null ? null : evidence.datastore()));
             }
         }
         return samples;
@@ -384,7 +396,8 @@ public class JmeterProcessExecutor {
                                 (old, next) -> new RequestRow(next.label(), next.timestamp(), next.threadName(),
                                         next.request() == null ? old.request() : next.request(),
                                         next.response() == null ? old.response() : next.response(),
-                                        next.checks() == null ? old.checks() : next.checks()));
+                                        next.checks() == null ? old.checks() : next.checks(),
+                                        next.datastore() == null ? old.datastore() : next.datastore()));
                 } catch (RuntimeException ignored) { /* Interrupted capture may leave a partial final line. */ }
             }
         } catch (IOException ignored) { /* Missing request evidence must not rewrite business verdicts. */ }

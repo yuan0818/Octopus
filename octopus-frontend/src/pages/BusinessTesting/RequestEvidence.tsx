@@ -1,5 +1,6 @@
 import { Alert, Tag, Typography } from "antd";
 import { formatHttpBody } from "./runReportModel";
+import type { DatastoreTrace } from "./DatastoreQueryEvidence";
 
 export type HttpRequestEvidence = {
   method?: string;
@@ -23,12 +24,13 @@ export type ExecutionSample = {
   request?: HttpRequestEvidence;
   response?: HttpRequestEvidence & { status: string; bodyEncoding?: string; contentType?: string };
   checks?: CheckEvidence[];
+  datastore?: DatastoreTrace;
 };
 
-export type CheckEvidence = { id: string; kind: string; path?: string; expected: unknown; actual: unknown; actualPresent: boolean; result: string; detail?: string; valueCapture?: "TRUNCATED" | "RUN_BUDGET_EXCEEDED" | null };
+export type CheckEvidence = { id: string; kind: string; path?: string; expected: unknown; actual: unknown; actualPresent: boolean; result: string; detail?: string; expectedSource?: string; expectedPath?: string; expectedContextKey?: string; observationAttempt?: number; valueCapture?: "TRUNCATED" | "RUN_BUDGET_EXCEEDED" | null };
 
 /** Explains why a captured body is partial or absent; the size and checksum always describe the original body. */
-export function CaptureNotice({ evidence, subject }: { evidence: HttpRequestEvidence; subject: "请求体" | "响应体" }) {
+export function CaptureNotice({ evidence, subject }: { evidence: HttpRequestEvidence; subject: "请求体" | "响应体" | "查询" | "查询结果" }) {
   const size = evidence.bodyBytes ? `原始大小 ${evidence.bodyBytes} 字节` : "";
   const digest = evidence.sha256 ? `，SHA-256 ${evidence.sha256.slice(0, 16)}…` : "";
   if (evidence.captureStatus === "TYPE_EXCLUDED") return <Alert type="info" showIcon message={`${subject}的内容类型（${evidence.contentType || "未知"}）不在采集范围内，只保留${size}${digest}。`} />;

@@ -23,7 +23,8 @@ public class ApiTestPlanningService {
     public record Gap(String kind,String description) {}
     public record Decision(String action, List<String> operationRefs, List<String> files,
                            String reply, List<Item> testItems, List<String> questions,
-                           io.yuan.octopus.infra.common.SourceExploration.Options exploration,List<io.yuan.octopus.infra.common.SourceExploration.Call> calls) {
+                           io.yuan.octopus.infra.common.SourceExploration.Options exploration,List<io.yuan.octopus.infra.common.SourceExploration.Call> calls,List<DatastoreSchemaService.Request> schemaRequests) {
+        public Decision(String action,List<String> operationRefs,List<String> files,String reply,List<Item> testItems,List<String> questions,io.yuan.octopus.infra.common.SourceExploration.Options exploration,List<io.yuan.octopus.infra.common.SourceExploration.Call> calls) {this(action,operationRefs,files,reply,testItems,questions,exploration,calls,List.of());}
         public Decision(String action,List<String> operationRefs,List<String> files,String reply,List<Item> testItems,List<String> questions,io.yuan.octopus.infra.common.SourceExploration.Options exploration) {this(action,operationRefs,files,reply,testItems,questions,exploration,List.of());}
         public Decision(String action,List<String> operationRefs,List<String> files,String reply,List<Item> testItems,List<String> questions) {this(action,operationRefs,files,reply,testItems,questions,null);}
     }
@@ -39,6 +40,7 @@ public class ApiTestPlanningService {
     private final RepositoryPlanningContext repositories;
     private final RepositoryCatalogClient catalog;
     private final FlowModelClient model;
+    @org.springframework.beans.factory.annotation.Autowired private DatastoreSchemaService datastoreSchemas;
     @org.springframework.beans.factory.annotation.Value("${scenario.testing.investigation-context-tokens:0}") private int contextTokens;
     public ApiTestPlanningService(RepositoryPlanningContext repositories, RepositoryCatalogClient catalog, FlowModelClient model) {
         this.repositories=repositories; this.catalog=catalog; this.model=model;
@@ -81,6 +83,9 @@ public class ApiTestPlanningService {
             }
             modelTaskContext.put("apiDocumentationExploration",Map.of("state",report.state(),"summary",report.summary(),"findings",report.findings(),"questions",report.questions(),"checks",report.checks()==null?List.of():report.checks()));
         }
+        var datastore=DatastoreDesign.context(scope,taskContext);
+        String environment=Objects.toString(taskContext.get("environment"),"");
+        boolean completeQueryCoverage=!datastore.connections().isEmpty() && DatastoreDesign.completeResponseRequested(goal);
         var context=new LinkedHashMap<String,Object>();
         context.put("contextTokenBudget",inputBudget);context.put("goal",goal);context.put("repository",scope);context.put("documents",documents);
         context.put("taskContext",modelTaskContext);
@@ -89,6 +94,7 @@ public class ApiTestPlanningService {
         context.put("operations",resolved.operations().stream().map(o->Map.of("ref",o.ref(),"method",o.method(),"path",o.path())).toList());
         context.put("repositoryOverview",RepositoryExplorationTools.overview(inventory));
         context.put("contracts",contracts);
+        context.put("datastoreCoverageRequired",completeQueryCoverage);
         if(!reads.isEmpty() && reads.getLast().result()!=null)context.put("toolResult",reads.getLast().result());
         // An explicitly named route is always investigated, before asking any model to plan tests.
         for(var operation:resolved.operations()) if((mentionsRoute(goal,operation.path()) || reads.stream().anyMatch(r->r.action().equals("READ_API") && r.targets().contains(operation.method()+" "+operation.path()))) && contracts.size()<API_READ_LIMIT)
@@ -126,6 +132,17 @@ public class ApiTestPlanningService {
             context.put("remainingReads",remainingApiReads+remainingFileReads+remainingMethodReads+remainingExploration);
             context.put("remainingSearches",Math.max(0,SEARCH_LIMIT-searches));
             context.put("requiredAction","");
+            var schemaSnapshots=DatastoreSchemaService.snapshots(reads,environment);
+            context.put("datastoreSchemas",schemaSnapshots);
+            var fieldInventory=contracts.keySet().stream().filter(ref->operations.containsKey(ref) && operations.get(ref).responseSchema()!=null)
+                    .map(ref->Map.of("operationRef",ref,"responses",operations.get(ref).responseSchema().keySet().stream()
+                            .filter(k->k.matches("[0-9]{3}")).collect(java.util.stream.Collectors.toMap(k->k,k->DatastoreResponseCoverage.fields(operations.get(ref),Integer.parseInt(k)))))).toList();
+            context.put("responseFieldInventory",fieldInventory);
+            if(completeQueryCoverage)for(var inventoryEntry:fieldInventory) {
+                var target=List.of((String)inventoryEntry.get("operationRef"));
+                if(reads.stream().noneMatch(r->"READ_RESPONSE_FIELDS".equals(r.action()) && r.targets().equals(target)))
+                    reads.add(new ReadEvent("READ_RESPONSE_FIELDS",target,0,null,inventoryEntry));
+            }
             context.put("completionRequirements",Map.of("needsApiContract",contracts.isEmpty(),"needsImplementation",!hasImplementation));
             fitContext(context);
             context.put("savedDesignItems",List.copyOf(items.values()));
@@ -145,24 +162,59 @@ public class ApiTestPlanningService {
                     require(!contracts.isEmpty(),"必须先通过 READ_API 读取目标 API 契约；直接读取 Controller 文件不能替代契约取证");
                     require(hasImplementation,"必须继续读取入口所委托的实现文件，再决定测试项；不能只凭接口契约结束");
                     validate(decision,evidenceIds,!contracts.isEmpty());
+                    var assessed=new LinkedHashMap<String,Item>();
                     for(var item:decision.testItems()) {
                         if(item.gaps()!=null) {
                             require(item.gaps().stream().allMatch(g->g!=null && Set.of("SOURCE_CONTINUATION","PRE_EXECUTION","BUSINESS_DECISION","EXTERNAL_UNAVAILABLE","TOOL_UNSUPPORTED","BUDGET_EXHAUSTED","OPTIONAL").contains(g.kind()) && g.description()!=null && !g.description().isBlank()),"缺口需要明确分类");
                         }
                         if(item.execution()!=null) {
+                            var limits=DatastoreResponseCoverage.contractLimits(item,operations,completeQueryCoverage);
+                            if(limits!=null) {
+                                reads.removeIf(r->Set.of("CHECK_RESPONSE_COVERAGE","BLOCK_DATASTORE_DESIGN").contains(r.action()) && r.targets().equals(List.of(item.id())));
+                                reads.add(new ReadEvent("CHECK_RESPONSE_COVERAGE",List.of(item.id()),0,null,limits));
+                                reads.add(new ReadEvent("BLOCK_DATASTORE_DESIGN",List.of(item.id()),0,null,Map.of("state","UNVALIDATED_QUERY_PROPOSAL","design",item)));
+                                assessed.put(item.id(),DatastoreResponseCoverage.blocked(item,limits));
+                                continue;
+                            }
                             CaseDesign.validate(item.execution(),operations.keySet(),evidenceIds);
-                            DesignedCaseCompiler.materialize(item,operations,hash(scope));
+                            for(var call:item.execution().calls())for(var check:call.checks())if(DatastoreChecks.supports(check.kind()))
+                                for(var read:DatastoreChecks.reads(new TestingModel.Assertion(check.id(),check.kind(),check.path(),CaseDesign.value(check.expectedJson())))) DatastoreSchemaService.validate(read,schemaSnapshots);
+                            var coverage=DatastoreResponseCoverage.inspect(item,operations,completeQueryCoverage);
+                            reads.removeIf(r->"CHECK_RESPONSE_COVERAGE".equals(r.action()) && r.targets().equals(List.of(item.id())));
+                            if(!coverage.fields().isEmpty())reads.add(new ReadEvent("CHECK_RESPONSE_COVERAGE",List.of(item.id()),0,null,coverage));
+                            if(DatastoreResponseCoverage.unsupported(coverage)) {
+                                reads.removeIf(r->"BLOCK_DATASTORE_DESIGN".equals(r.action()) && r.targets().equals(List.of(item.id())));
+                                reads.add(new ReadEvent("BLOCK_DATASTORE_DESIGN",List.of(item.id()),0,null,item));
+                                assessed.put(item.id(),DatastoreResponseCoverage.blocked(item,coverage));
+                                continue;
+                            }
+                            DatastoreResponseCoverage.validate(coverage);
+                            DesignedCaseCompiler.materialize(item,operations,hash(scope),datastore);
                         }
                         else if(Boolean.TRUE.equals(taskContext.get("structuredCaseDesign")) && "API".equals(item.automation()))
                             require(!item.missing().isEmpty(),"API 设计 "+item.id()+" 缺少结构化 execution；请填写调用、绑定、响应分支与断言");
+                        assessed.put(item.id(),item);
                     }
-                    items.clear();items.putAll(merged);stage.accepted();
+                    decision=new Decision(action,decision.operationRefs(),decision.files(),decision.reply(),List.copyOf(assessed.values()),decision.questions(),decision.exploration(),decision.calls());
+                    items.clear();items.putAll(assessed);stage.accepted();
                     progress.accept(new Result("ANALYZING",decision.reply(),scope,List.copyOf(items.values()),decision.questions(),List.copyOf(sources.values()),List.copyOf(reads)));
                     if("SAVE_ITEMS".equals(action)){context.remove("correction");continue;}
                     return new Result(decision.testItems().isEmpty()?"NEEDS_INPUT":"DRAFT",decision.reply(),scope,
                             decision.testItems(),decision.questions(),List.copyOf(sources.values()),List.copyOf(reads));
                 }
-                if(RepositoryExplorationTools.ACTIONS.contains(decision.action())) {
+                if("READ_DATASTORE_SCHEMA".equals(decision.action())) {
+                    require(datastoreSchemas!=null && decision.schemaRequests()!=null && !decision.schemaRequests().isEmpty() && decision.schemaRequests().size()<=3,"请选择 1–3 个已配置 SQL 连接及目标表");
+                    require(reads.stream().filter(r->r.action().startsWith("READ_DATASTORE_SCHEMA")).count()+decision.schemaRequests().size()<=12,"DDL 读取预算已用完，请保留结构缺口");
+                    for(var request:decision.schemaRequests()) {
+                        var source=new io.yuan.octopus.verification.VerificationPlan.Source(scope.repositoryKey(),request.modulePath(),request.connectionId());
+                        require("SQL".equals(datastore.connections().get(source)),"只能读取本轮已配置 SQL 连接的 DDL");
+                        try {
+                            var snapshot=datastoreSchemas.read(source,environment,request.tables());
+                            reads.add(new ReadEvent("READ_DATASTORE_SCHEMA",List.of(request.connectionId()+":"+String.join(",",request.tables())),0,null,snapshot));
+                            context.put("toolResult",snapshot);
+                        } catch(IllegalArgumentException error) {toolFailure(context,reads,"READ_DATASTORE_SCHEMA",List.of(request.connectionId()),error);}
+                    }
+                } else if(RepositoryExplorationTools.ACTIONS.contains(decision.action())) {
                     require(remainingExploration>0,"源码探索预算已用完，请保留具体未读范围");
                     var output="BATCH".equals(decision.action())?RepositoryExplorationTools.batch(catalog,scope,decision.calls(),remainingExploration):ApiDocumentationExploration.repeated(reads,decision.action(),decision.exploration())
                             ?new RepositoryExplorationTools.Output(Map.of("status","NO_PROGRESS","message","相同查询已执行，请翻页、调整范围或按行补读"),List.of())

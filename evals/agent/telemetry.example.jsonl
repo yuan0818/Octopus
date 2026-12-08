@@ -1,0 +1,5 @@
+{"trialId":"catalog-branches-1","eventId":"model-1","kind":"MODEL_CALL","inputTokens":1000,"outputTokens":400,"providerCostUsd":0.002,"latencySeconds":3.5}
+{"trialId":"catalog-branches-1","eventId":"tool-1","kind":"TOOL_CALL","outcome":"SUCCESS","latencySeconds":0.1}
+{"trialId":"catalog-branches-1","eventId":"approval-1","kind":"INTERVENTION","category":"APPROVAL","seconds":10}
+{"trialId":"catalog-branches-1","eventId":"review-1","kind":"ADJUDICATION","declaredComplete":true,"goalVerified":true,"rootCauseCorrect":true}
+{"trialId":"catalog-branches-1","eventId":"end-1","kind":"TRIAL_END","modelCalls":1,"coverageComplete":true}

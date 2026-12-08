@@ -6,6 +6,8 @@ import static io.yuan.octopus.scenario.testing.AgentWorkspaceModel.Action;
 public record WorkspaceStagePolicy(String phase,String validator,String completion,boolean observation,boolean automaticRetry) {
     public static WorkspaceStagePolicy of(Action action) {
         return switch(action) {
+            case ASSESS_TEST_COVERAGE -> new WorkspaceStagePolicy("EXECUTING","PROPERTY_COVERAGE","基于源码比对输入条件、响应分支和属性预期，保留未知范围",false,true);
+            case FILL_TEST_GAPS -> new WorkspaceStagePolicy("EXECUTING","REVIEWED_GAPS","复用已有测试，仅为缺口生成可审阅的用例，保留前置与清理步骤",false,false);
             case GENERATE_API_DOCS -> new WorkspaceStagePolicy("EXECUTING","SOURCE_CONTRACT","逐接口保存有来源的契约，隔离缺口并检查跨模块取证覆盖",false,true);
             case DESIGN_CASES -> new WorkspaceStagePolicy("EXECUTING","DESIGN_EVIDENCE","设计关联真实源码，列明尚未查明的预期和覆盖限制",false,true);
             case PLAN_FLOW -> new WorkspaceStagePolicy("EXECUTING","FLOW_STRUCTURE","接口、依赖与目标版本一致，保留人工配置",false,true);

@@ -150,6 +150,8 @@ public class AgentWorkspaceTools {
                 yield new Result(true,false,batch.id(),"回归结论："+batch.verdict()+"；通过 "+batch.counts().pass()+"，失败 "+batch.counts().fail()+"，无法判定 "+batch.counts().inconclusive()+"，跳过/错误 "+(batch.counts().skipped()+batch.counts().error()),artifact(task,"REGRESSION","回归结果",Map.of("batchId",batch.id(),"summary",batch)),null);
             }
             case REVIEW_CODE -> codeReview.execute(turn,task);
+            case ASSESS_TEST_COVERAGE -> precision.assess(s,turn,task,progress);
+            case FILL_TEST_GAPS -> precision.fill(s,turn,task);
             case GENERATE_API_DOCS -> prepareDocumentation(s,turn,task,progress);
             case DESIGN_CASES -> designCases(s,turn,task,progress);
             case PLAN_FLOW -> {
@@ -162,7 +164,7 @@ public class AgentWorkspaceTools {
                         .reduce((a,b)->b).map(Artifact::data).orElse(null);
                 if(design!=null && WorkspaceCaseGeneration.unified(turn.skill) && designedCases!=null) {
                     var structured=read(design,ApiTestPlanningService.Result.class);
-                    var bundle=designedCases.compile(structured,c.model());
+                    var bundle=DatastoreDesign.required(structured)?designedCases.compile(structured,c.model(),c.environment()):designedCases.compile(structured,c.model());
                     yield new Result(true,bundle.isEmpty(),null,"按测试设计生成 "+bundle.size()+" 份独立流程草稿",artifact(task,"FLOW","测试设计与独立用例",delivery(bundle,structured)),bundle.isEmpty()?null:bundle.getFirst(),bundle);
                 }
                 var candidate=design==null?planning.generate(request,base,turn.recalledMemories):planning.generate(request,base,turn.recalledMemories,design);
@@ -284,6 +286,8 @@ public class AgentWorkspaceTools {
                 update->progress.accept(artifact(task,"CASES","API 测试设计",update)));
         return new Result(true,design.testItems().isEmpty(),null,design.reply(),artifact(task,"CASES","API 测试设计",design),null);
     }
+    @org.springframework.beans.factory.annotation.Autowired private PrecisionTestWorkflow precision;
+    PrecisionSelection preparePrecisionSelection(Session s,Turn turn) {return precision.freeze(s,turn);}
     private Result prepareDocumentation(Session session, Turn turn, Task task, java.util.function.Consumer<Artifact> progress) {
         var base = session.draft == null ? session.baseline : session.draft.flow();
         boolean prepareFlow = WorkspaceCaseGeneration.unified(turn.skill) && base != null && !base.nodes().isEmpty()
@@ -299,7 +303,7 @@ public class AgentWorkspaceTools {
         var explorationCheckpoint=session.artifacts.stream().filter(a->a.id().equals(task.id) && "API_DOCUMENTATION".equals(a.kind()))
                 .map(a->GSON.toJsonTree(a.data())).filter(j->j.isJsonObject() && j.getAsJsonObject().has("exploration"))
                 .map(j->GSON.fromJson(j.getAsJsonObject().get("exploration"),ApiDocumentationExploration.Report.class)).findFirst().orElse(null);
-        var generated = documentation.generate(new ApiDocumentationService.GenerateRequest(scope, refs,turn.context.model(),turn.goal,turn.context.repository(),WorkspaceCaseGeneration.unified(turn.skill)),
+        var generated = documentation.generate(new ApiDocumentationService.GenerateRequest(scope, refs,turn.context.model(),PrecisionTestWorkflow.enabled(turn)?PrecisionTestWorkflow.goal(session,turn):turn.goal,turn.context.repository(),WorkspaceCaseGeneration.unified(turn.skill) || PrecisionTestWorkflow.enabled(turn) && "STATIC_GRAPH".equals(PrecisionTestWorkflow.impact(session,turn).codeImpact().get("coverage"))),
                 count -> progress.accept(artifact(task,"API_DOCUMENTATION","API 文档",Map.of("state","READING","completedApis",count))),
                 report -> progress.accept(artifact(task,"API_DOCUMENTATION","API 文档",Map.of("state","EXPLORING","exploration",report))),explorationCheckpoint);
         long partial = generated.entries().stream().filter(e -> "PARTIAL".equals(e.status())).count();

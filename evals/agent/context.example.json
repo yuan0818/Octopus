@@ -1,0 +1,10 @@
+{
+  "repository": {
+    "repositoryKey": "REPLACE_WITH_INDEXED_OCTOPUS_REPOSITORY_KEY",
+    "modulePaths": ["code-intelligence"],
+    "branch": "REPLACE_WITH_INDEXED_BRANCH",
+    "commitId": "REPLACE_WITH_FULL_40_CHARACTER_COMMIT"
+  },
+  "model": "REPLACE_WITH_REGISTERED_MODEL_ID",
+  "environment": "REPLACE_WITH_ISOLATED_EVALUATION_ENVIRONMENT"
+}

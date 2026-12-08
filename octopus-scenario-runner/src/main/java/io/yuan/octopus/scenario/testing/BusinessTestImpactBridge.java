@@ -160,6 +160,27 @@ public class BusinessTestImpactBridge {
                                         + " test point. The complete flow is executed."));
                 }
             }
+        // Missing graph/configuration edges widen the scope. Absence of a path is not evidence of safety.
+        if (!"STATIC_GRAPH".equals(code.get("coverage")) || json.getAsJsonArray("evidence").isEmpty()
+                && code.get("changedFiles") instanceof List<?> changed && !changed.isEmpty()) {
+            Set<Long> projects = new HashSet<>();
+            if (code.get("projectIds") instanceof List<?> ids) ids.forEach(id -> projects.add(((Number)id).longValue()));
+            Set<String> selected = new HashSet<>(); points.forEach(p -> selected.add(p.flowId()+"@"+p.flowRevision()+"#"+p.testPointId()));
+            for (var revision : store.flows()) if ("CONFIRMED".equals(revision.status())) {
+                var flow = revision.definition();
+                for (var point : flow.testPoints()) {
+                    var calls = flow.steps()==null ? flow.nodes() : OrderedFlows.prefix(flow,point).stream().flatMap(g->g.calls().stream()).toList();
+                    var affected = calls.stream().filter(c -> {
+                        var op=store.operation(c.operationRef());
+                        return op.implementations().stream().anyMatch(i -> projects.contains(i.projectId()) && Objects.equals(code.get("branch"),i.branch()));
+                    }).map(FlowNode::id).toList();
+                    if (!affected.isEmpty() && selected.add(flow.flowId()+"@"+flow.revision()+"#"+point.id()))
+                        points.add(new AffectedPoint(flow.flowId(),flow.revision(),point.id(),affected,
+                                calls.stream().map(FlowNode::id).filter(id->!affected.contains(id)).toList(),List.of(),
+                                "CONSERVATIVE: 索引、共享逻辑或配置影响尚不完整，扩大到所选模块的已确认用例；保留全部前置与清理步骤。这不是已证实的调用路径。"));
+                }
+            }
+        }
         var report = new Impact(code, points, unmapped.stream().distinct().sorted().toList());
         String digest = store.saveImpact(report);
         return new Impact(

@@ -42,7 +42,7 @@ public class AgentRegressionWorkflow {
     }
     RegressionBatchService.Summary run(Task task) {
         require(task.executionApproved && task.regressionRequest!=null,"请先确认回归范围与执行环境");
-        return task.childId!=null?batches.get(task.childId):batches.start(task.regressionRequest);
+        return task.childId!=null?batches.get(task.childId):task.precisionSelection==null?batches.start(task.regressionRequest):batches.startFrozen(task.regressionRequest,task.precisionSelection);
     }
     RegressionBatchService.Summary observe(Turn turn) {
         var child=turn.tasks.stream().filter(t->t.plan.action()==Action.RUN_REGRESSION && t.childId!=null).findFirst().orElseThrow(()->new IllegalArgumentException("尚无已执行的回归批次"));

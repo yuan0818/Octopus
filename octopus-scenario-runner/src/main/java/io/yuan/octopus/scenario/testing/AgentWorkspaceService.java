@@ -111,7 +111,7 @@ public class AgentWorkspaceService implements AutoCloseable {
                 case "rename" -> s.title=title(command.title());
                 case "archive" -> {require(!working(t) && (t==null || !"WAITING_EXECUTION".equals(t.state)),"请先暂停任务再归档");s.archived=Boolean.TRUE.equals(command.archived());}
                 case "pause" -> {require(t!=null && (working(t) || "WAITING_EXECUTION".equals(t.state)),"当前没有进行中的任务");t.pauseRequested=true;t.state="PAUSED";event(t,"PAUSED","已暂停后续委派；已经发出的专业任务可在任务详情中查看");}
-                case "resume" -> {require(!s.archived && t!=null && Set.of("PAUSED","FAILED","NEEDS_INPUT").contains(t.state),"当前任务不可继续");
+                case "resume" -> {require(!s.archived && t!=null && Set.of("PAUSED","FAILED","NEEDS_INPUT","WAITING_REVIEW").contains(t.state),"当前任务不可继续");
                     t.pauseRequested=false;t.error=null;t.state="QUEUED";
                     if(t.leaseUntil<System.currentTimeMillis()) {t.owner=null;t.leaseUntil=0;}
                     t.tasks.stream().filter(task->"BLOCKED".equals(task.state)).forEach(task->{task.state="PENDING";
@@ -226,6 +226,11 @@ public class AgentWorkspaceService implements AutoCloseable {
                     s=store.update(sessionId,current->{var t=owned(current,turnId[0],owner);find(t,regressionTaskId).regressionRequest=request;});
                     turn=s.current();task=find(turn,regressionTaskId);
                 }
+                if(task.plan.action()==Action.RUN_REGRESSION && PrecisionTestWorkflow.enabled(turn) && task.precisionSelection==null) {
+                    var frozen=tools.preparePrecisionSelection(s,turn);String selectedTask=task.id;
+                    s=store.update(sessionId,current->{var t=owned(current,turnId[0],owner);find(t,selectedTask).precisionSelection=frozen;});
+                    turn=s.current();task=find(turn,selectedTask);
+                }
                 if(Set.of(Action.RUN_SCENARIO,Action.RUN_REGRESSION).contains(task.plan.action()) && !task.executionApproved) {
                     store.update(sessionId,current->{var t=owned(current,turnId[0],owner);t.state="WAITING_EXECUTION";t.phase="EXECUTING";
                         event(t,"WAITING_EXECUTION","即将发送业务请求，等待用户确认环境与执行范围");});return;
@@ -253,7 +258,7 @@ public class AgentWorkspaceService implements AutoCloseable {
                     if(result.artifact()!=null && result.artifact().data() instanceof Map<?,?> data && "CASE_SET".equals(data.get("format")))t.delivery=new LinkedHashMap<>((Map<String,Object>)data);
                     if(result.drafts()!=null) {t.drafts=new ArrayList<>(result.drafts());current.drafts=new ArrayList<>(result.drafts());}
                     if(result.done())event(t,t.phase,result.summary());
-                    if(result.needsInput()) {t.state="NEEDS_INPUT";current.messages.add(new Message(id(),"assistant",result.summary(),now(),List.of(),t.id));}
+                    if(result.needsInput()) {t.state=selected.plan.action()==Action.FILL_TEST_GAPS?"WAITING_REVIEW":"NEEDS_INPUT";current.messages.add(new Message(id(),"assistant",result.summary(),now(),List.of(),t.id));}
                 });
                 if(!result.done() || result.needsInput())return;
             }

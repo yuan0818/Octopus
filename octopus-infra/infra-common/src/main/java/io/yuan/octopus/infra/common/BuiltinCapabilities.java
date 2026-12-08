@@ -5,7 +5,7 @@ import java.util.*;
 /** Code-owned task definitions and playbooks. Historical task snapshots remain immutable. */
 public final class BuiltinCapabilities {
     // Bump when a task's contract or packaged playbook changes.
-    public static final long REVISION = 10;
+    public static final long REVISION = 11;
     public static String canonicalId(String id) {
         return id != null && Set.of("CREATE_FLOW", "EVOLVE_FLOW", "FILL_FLOW").contains(id) ? "GENERATE_CASES" : id;
     }
@@ -18,7 +18,7 @@ public final class BuiltinCapabilities {
         add(result,"DIAGNOSE_RUN","诊断运行","依据真实运行证据定位问题","DIAGNOSE","DIAGNOSE_RUN",List.of("OBSERVE_RUN","DIAGNOSE_RUN"),List.of("run"),List.of(),List.of("DIAGNOSIS"));
         add(result,"ANALYZE_REPOSITORY","分析仓库","分析固定版本的业务背景，保留证据和待确认项","EXPLORE","ANALYZE_REPOSITORY",List.of("ANALYZE_REPOSITORY"),List.of("repository"),List.of(),List.of("REPOSITORY"));
         add(result,"QUERY_REPOSITORY","查询背景","查询指定版本已采用的仓库知识","EXPLORE","QUERY_REPOSITORY",List.of("QUERY_REPOSITORY"),List.of("repository"),List.of(),List.of("KNOWLEDGE"));
-        add(result,"REGRESSION","变更回归","分析变更影响，确认后执行回归并汇总证据","VERIFY","RUN_REGRESSION",List.of("ANALYZE_IMPACT","RUN_REGRESSION","OBSERVE_REGRESSION"),List.of("repository","baseCommit","environment"),List.of("ANALYZE_IMPACT","RUN_REGRESSION","OBSERVE_REGRESSION"),List.of("IMPACT","REGRESSION"));
+        add(result,"REGRESSION","精准测试","分析变更、评估属性与行为覆盖、补充缺口用例，确认后执行并汇总证据","VERIFY","RUN_REGRESSION",List.of("ANALYZE_IMPACT","GENERATE_API_DOCS","ASSESS_TEST_COVERAGE","FILL_TEST_GAPS","RUN_REGRESSION","OBSERVE_REGRESSION"),List.of("repository","baseCommit","environment"),List.of("ANALYZE_IMPACT","GENERATE_API_DOCS","ASSESS_TEST_COVERAGE","FILL_TEST_GAPS","RUN_REGRESSION","OBSERVE_REGRESSION"),List.of("IMPACT","API_DOCUMENTATION","PRECISION_COVERAGE","PRECISION_PLAN","REGRESSION"));
         add(result,"REVIEW_CODE","代码审查","审查指定入口的代码与调用链，保存问题证据和建议","EXPLORE","REVIEW_CODE",List.of("REVIEW_CODE"),List.of("repository","reviewTarget"),List.of("REVIEW_CODE"),List.of("REVIEW"));
         return List.copyOf(result);
     }

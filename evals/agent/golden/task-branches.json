@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "id": "task-branches",
+  "title": "任务详情正常与404完整链路",
+  "allowExtraCases": false,
+  "goal": "测试环境前置约定（运行前由维护者核验）：analysisTaskId对应现有任务，-1对应不存在的任务；projectId对应所选项目，branch/commitId对应已完成分析的固定版本且有HTTP端点。只设计和生成，不执行、不探测、不创建分析任务。复用所选环境变量；每项独立物化，不把正常和异常拼在同一流程。每个调用保留状态与业务字段断言及源码引用。保持显式null，不伪造人工确认。只交付两项用例：1. GET /api/analysis/tasks/{taskId}，path.taskId绑定context analysisTaskId，HTTP 200，success=true，data.id等于该上下文值；2. 同一API的path.taskId为字面整数-1，HTTP 404，code=404，success=false，data显式为null。两项各只调用该API一次，不附加其他边界或接口。",
+  "requiredSourceFiles": [
+    "AnalysisController.java",
+    "AnalysisTaskService.java",
+    "GlobalExceptionHandler.java"
+  ],
+  "cases": [
+    {
+      "id": "existing-task",
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/api/analysis/tasks/{taskId}",
+          "status": 200,
+          "inputs": {
+            "path.taskId": {
+              "source": "context",
+              "value": "analysisTaskId"
+            }
+          },
+          "checks": [
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.success",
+              "expected": true
+            },
+            {
+              "kind": "JSON_EQUALS_CONTEXT",
+              "path": "$.data.id",
+              "expected": {
+                "key": "analysisTaskId",
+                "type": "integer"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "missing-task",
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/api/analysis/tasks/{taskId}",
+          "status": 404,
+          "inputs": {
+            "path.taskId": {
+              "source": "literal",
+              "value": -1
+            }
+          },
+          "checks": [
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.success",
+              "expected": false
+            },
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.code",
+              "expected": 404
+            },
+            {
+              "kind": "JSON_EQUALS",
+              "path": "$.data",
+              "expected": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "evidenceRules": [
+    {
+      "id": "task-route",
+      "file": "AnalysisController.java",
+      "anchors": [
+        "getTaskStatus",
+        "Result.success(analysisTaskService.getTaskDetails(taskId))"
+      ]
+    },
+    {
+      "id": "missing-task-behavior",
+      "file": "AnalysisTaskService.java",
+      "anchors": [
+        "getTask(Long taskId)",
+        "orElseThrow(() -> new ResourceNotFoundException"
+      ]
+    },
+    {
+      "id": "exception-http-status",
+      "file": "GlobalExceptionHandler.java",
+      "anchors": [
+        "HttpStatus.NOT_FOUND",
+        "Result.error(404"
+      ]
+    }
+  ]
+}

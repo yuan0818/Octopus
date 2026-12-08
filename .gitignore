@@ -67,3 +67,12 @@ logs/
 /output/
 /octopus-review-report.html
 /dev-start.command
+
+### Local evaluation output (keep sources and fixed fixtures) ###
+__pycache__/
+*.py[cod]
+/evals/**/results/
+/HARNESS_IMPLEMENTATION_*.md
+/HARNESS_REMEDIATION_PLAN.md
+/HARNESS_VALIDATION*.md
+/SELF_VALIDATION*.md

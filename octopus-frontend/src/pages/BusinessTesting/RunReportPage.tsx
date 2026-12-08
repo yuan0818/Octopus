@@ -5,21 +5,22 @@ import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
 import { businessTesting as api, type Run, type Scenario, type FlowRevision } from '../../api/businessTesting';
 import AgentEntry from '../AgentWorkspace/AgentEntry';
 import RequestEvidence, { CaptureNotice, type ExecutionSample, type CheckEvidence } from './RequestEvidence';
+import DatastoreQueryEvidence from './DatastoreQueryEvidence';
 import { errorText, scenarioIR, statusLabel, refOf, download } from './workbenchModel';
 import { formatHttpBody } from './runReportModel';
 import './workbench.css';
 import './run-report.css';
 
 type Report = { samples?: ExecutionSample[]; executionComplete?: boolean; cleanupStatus?: string; gatePassed?: boolean; calls?: {callId:string;status:string;cleanup:boolean;dispatch?:string;response?:string;assertions?:string}[] };
-const labels: Record<string,string> = {STATUS_EQUALS:'HTTP 状态码',JSON_EQUALS:'字段相等',JSON_EQUALS_CONTEXT:'字段与上下文相等',JSON_CONTAINS_CONTEXT:'数组包含上下文值',JSON_EXISTS:'字段存在',SCHEMA_CONFORMS:'响应契约',OUTPUT:'输出提取',STATE:'业务状态',CALL_COMPARE:'跨调用比较',SQL:'数据库检查',REDIS:'Redis 检查',KAFKA:'Kafka 检查'};
+const labels: Record<string,string> = {STATUS_EQUALS:'HTTP 状态码',JSON_EQUALS:'字段相等',JSON_EQUALS_CONTEXT:'字段与上下文相等',JSON_CONTAINS:'所选属性至少一项等于预期值',JSON_CONTAINS_CONTEXT:'所选属性至少一项等于上下文值',JSON_EXISTS:'字段存在',SCHEMA_CONFORMS:'响应契约',OUTPUT:'输出提取',STATE:'业务状态',CALL_COMPARE:'跨调用比较',DATASTORE_RESPONSE:'完整响应一致性',RESPONSE_DIFF:'响应字段差异',SQL:'数据库检查',REDIS:'Redis 检查',KAFKA:'Kafka 检查'};
 const statuses: Record<string,string> = {PASS:'通过',FAIL:'未通过',ERROR:'检查异常',BLOCKED:'前序失败，未派发',NOT_RUN:'未执行',NOT_APPLICABLE:'不适用',UNKNOWN:'结果未知'};
 const value = (v: unknown) => JSON.stringify(v === undefined ? null : v, null, 2);
 function Checks({ checks }: { checks?: CheckEvidence[] }) {
   if (!checks?.length) return <Alert type="info" showIcon message="此记录未保存检查点原始值；重新运行后可查看。" />;
   return <Table<CheckEvidence> className="run-checks" pagination={false} rowKey={(row,index)=>`${row.id}:${index}`} tableLayout="fixed" scroll={{x:850}} dataSource={checks} columns={[
     {title:'检查点 / 规则',width:210,render:(_,row)=><><strong>{labels[row.kind]||row.kind}</strong><div>{row.id}</div><code>{row.path||'HTTP 状态码'}</code></>},
-    {title:'预期值 / 约束',render:(_,row)=><pre>{value(row.expected)}</pre>},
-    {title:'实际原始值',render:(_,row)=>row.actualPresent?<pre>{value(row.actual)}</pre>:<span className="bt-muted">未取得值（缺失或未观察到）</span>},
+    {title:'预期值 / 约束',render:(_,row)=><>{row.expectedSource === 'API_RESPONSE' && <p><Tag color="blue">本次 API 响应</Tag><code>{row.expectedPath || row.expectedContextKey}</code></p>}<pre>{value(row.expected)}</pre>{row.expectedSource === 'DATASTORE' ? <p className="bt-muted">预期由本轮全部存储读取组装；实际值来自本次 API 响应</p> : !!row.observationAttempt && <p className="bt-muted">基于第 {row.observationAttempt} 次查询结果</p>}</>},
+    {title:'所选路径的实际值',render:(_,row)=>row.actualPresent?<pre>{value(row.actual)}</pre>:<span className="bt-muted">未取得值（缺失或未观察到）</span>},
     {title:'检查结果',width:180,render:(_,row)=><><Tag color={row.result==='PASS'?'green':'red'}>{statuses[row.result]||row.result}</Tag>{row.detail&&<p>{row.detail}</p>}{row.valueCapture&&<p className="bt-muted">{row.valueCapture==='TRUNCATED'?'预期或实际值超过采集上限，已截断':'运行证据总量已达上限，部分值未保存'}</p>}</>},
   ]}/>;
 }
@@ -65,7 +66,7 @@ export default function RunReportPage() {
             <h4>响应头</h4><pre>{sample.response.headers||'无响应头'}</pre><h4>响应体 · {sample.response.bodyBytes||0} 字节{sample.response.bodyEncoding==='base64'?' · Base64':''}</h4><CaptureNotice evidence={sample.response} subject="响应体"/>{sample.response.body?<pre>{formatHttpBody(sample.response)}</pre>:<p className="bt-muted">{sample.response.bodyBytes?'未采集':'（空响应体）'}</p>}
           </section>:<Alert type="info" message="本次运行未保存响应，请重新运行后查看。"/>}</div></div>
           <h3>检查点明细</h3><Checks checks={sample.checks}/>{sample.failure&&<Alert type="error" message={sample.failure}/>}</article>)}
-        {entries.filter(s=>!s.label.startsWith('step:')&&s.checks?.length).map((s,i)=><section key={`${s.label}:${i}`}><h3>{s.label.startsWith('verify:')?'数据检查':'跨调用检查'}</h3><Checks checks={s.checks}/></section>)}
+        {entries.filter(s=>!s.label.startsWith('step:')&&s.checks?.length).map((s,i)=><section key={`${s.label}:${i}`}><h3>{s.label.startsWith('verify:')?'数据检查':'跨调用检查'}</h3><Checks checks={s.checks}/>{s.checks?.some(c=>['SQL','REDIS','DATASTORE_RESPONSE'].includes(c.kind))&&<DatastoreQueryEvidence trace={s.datastore}/>}</section>)}
         <details className="run-phases"><summary>执行阶段（{entries.length}）</summary><Table size="small" pagination={false} rowKey={(s,i)=>`${s.label}:${i}`} dataSource={entries} columns={[{title:'阶段',dataIndex:'label'},{title:'结果',render:(_,s)=>s.success?'通过':'未通过'},{title:'结果码',dataIndex:'responseCode'},{title:'耗时',render:(_,s)=>`${s.elapsed} ms`},{title:'说明',dataIndex:'failure'}]}/></details>
       </section>})}
     </>}

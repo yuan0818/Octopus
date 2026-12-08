@@ -3,6 +3,14 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.yuan.octopus.scenario.testing.RepositoryAnalysisWorkflow.*;
 class RepositoryModelJsonTest {
+    @org.junit.jupiter.api.Test void missingNestedClosureReportsPositionWithoutRepairingOrLeakingValues() {
+        String invalid="{\"testItems\":[{\"title\":\"private-value [ }\",\"execution\":{\"calls\":[]}}],\"questions\":[]}";
+        invalid=invalid.replace("[]}}]","[]}]");
+        final String raw=invalid;
+        var error=org.junit.jupiter.api.Assertions.assertThrows(FlowFailure.class,()->RepositoryModelJson.parse(new FlowModelClient.Response(raw,"fixture"),ApiTestPlanningService.Decision.class));
+        org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("此处应先闭合 }"));
+        org.junit.jupiter.api.Assertions.assertFalse(error.getMessage().contains("private-value"));
+    }
     @Test void truncatedOutputIsNeverAcceptedEvenWhenTheJsonPrefixIsValid() {
         for(String reason:new String[]{"length","max_tokens"})for(String content:new String[]{"","{\"action\":\"LIST\"}"}) {
             var response=new FlowModelClient.Response(content,"fixture",reason,16000,16000);

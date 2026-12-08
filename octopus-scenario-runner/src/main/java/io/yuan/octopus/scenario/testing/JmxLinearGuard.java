@@ -26,7 +26,7 @@ import org.apache.jorphan.collections.HashTree;
  */
 public final class JmxLinearGuard {
     public static final Set<String> TEMPLATES = Set.of("octopus-dispatch-v1", "octopus-guard-v1", "octopus-prepare-v1",
-            "octopus-assert-v1", "octopus-verify-v1", "octopus-complete-v1", "octopus-request-v1");
+            "octopus-assert-v1", "octopus-verify-v1", "octopus-verify-response-v1", "octopus-complete-v1", "octopus-request-v1");
     private static final Set<Class<?>> ALLOWED = Set.of(TestPlan.class, ThreadGroup.class, JSR223Sampler.class, JSR223Assertion.class,
             HTTPSamplerProxy.class, HeaderManager.class, ConstantTimer.class, SwitchController.class, GenericController.class, WhileController.class, JSR223PostProcessor.class);
 

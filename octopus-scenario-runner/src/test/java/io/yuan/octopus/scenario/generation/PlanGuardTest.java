@@ -53,6 +53,21 @@ class PlanGuardTest {
         assertEquals(SourceType.MISSING, withoutEvidence.getFirst().sourceType());
     }
 
+    @Test void membershipContractReferencesResolveTheSamePropertyAsRuntime() {
+        var original = GenerationFixtures.create();
+        var leaf = Map.of("type", "string", "enum", List.of("INVALID"));
+        var response = Map.<String,Object>of("type", "object", "properties", Map.of(
+                "errors", Map.of("type", "array", "items", leaf),
+                "items", Map.of("type", "array", "items", Map.of("type", "object", "properties", Map.of("code", leaf)))));
+        var operation = new Operation(original.operationId(), original.revision(), original.system(), original.service(), original.method(), original.path(), original.inputs(), original.requestSchema(), Map.of("422", response), original.implementations(), original.source(), original.requiresCapabilities(), original.securityProfile());
+        var operations = new HashMap<>(ops); operations.put(operation.ref(), operation);
+        var checked = PlanGuard.checkSources(intent(
+                contract("422", "JSON_CONTAINS", "$.errors", "INVALID"),
+                contract("422", "JSON_CONTAINS", "$.items[*].code", "INVALID"),
+                contract("422", "JSON_CONTAINS", "$.items[*].other", "INVALID")), flow, operations, null);
+        assertEquals(List.of(SourceType.CONTRACT, SourceType.CONTRACT, SourceType.MISSING), checked.stream().map(Expectation::sourceType).toList());
+    }
+
     @Test
     void freeTextBusinessRulesCannotBackAnExpectation() {
         var e = new Expectation("create", new Assertion("s", "JSON_EQUALS", "$.status", "CREATED"), SourceType.RULE, "businessRule/r1", null, null);

@@ -72,9 +72,9 @@ public final class TestingJson {
                 fields.put(field.getName(), field.getGenericType());
             // Explicit JSON null is a value; an omitted oracle is not. Check before record conversion.
             if(fields.containsKey("expected") && fields.containsKey("kind") && value.getAsJsonObject().has("kind")
-                    && "JSON_EQUALS".equals(value.getAsJsonObject().get("kind").getAsString())
+                    && java.util.Set.of("JSON_EQUALS", "JSON_CONTAINS").contains(value.getAsJsonObject().get("kind").getAsString())
                     && !value.getAsJsonObject().has("expected"))
-                throw new IllegalArgumentException("JSON_EQUALS 缺少 expected；允许显式 null");
+                throw new IllegalArgumentException("值比较缺少 expected；允许显式 null");
             value.getAsJsonObject()
                     .entrySet()
                     .forEach(

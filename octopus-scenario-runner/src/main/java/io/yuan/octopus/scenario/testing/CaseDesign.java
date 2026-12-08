@@ -38,8 +38,13 @@ public record CaseDesign(List<Call> calls) {
             for(var input:call.inputs()) {require(input!=null && input.port()!=null && ports.add(input.port()) && Set.of("literal","context","secret").contains(input.source()),"设计输入绑定无效");value(input.valueJson());}
             var checks=new HashSet<String>();
             for(var check:call.checks()) {
-                require(check!=null && checks.add(check.id()) && Set.of("JSON_EQUALS","JSON_EXISTS","JSON_EQUALS_CONTEXT","JSON_CONTAINS_CONTEXT").contains(check.kind()),"设计断言类型或编号无效");
-                IrValidator.identifier(check.id(),"design assertion");IrValidator.jsonPath(check.path());value(check.expectedJson());
+                require(check!=null && checks.add(check.id()) && (PropertyAssertions.KINDS.contains(check.kind()) || DatastoreChecks.supports(check.kind())),"设计断言类型或编号无效");
+                IrValidator.identifier(check.id(),"design assertion");
+                var assertion=new Assertion(check.id(),check.kind(),check.path(),value(check.expectedJson()));
+                if(DatastoreChecks.supports(check.kind())) {
+                    require(check.path()==null,"数据验证的外层 path 必须为 null，业务结果路径写在 expect.path");
+                    DatastoreChecks.reads(assertion);
+                } else PropertyAssertions.target(assertion);
             }
         }
     }

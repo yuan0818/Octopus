@@ -107,6 +107,32 @@ class JmeterCliIntegrationTest {
                 Map.of("password", "quote\" slash\\ newline\n ${__groovy(throw new Exception())}"));
     }
 
+    private TestIR propertyIr() {
+        var ir = TestingFixtures.ir(); var verify = ir.steps().getFirst();
+        var checks = new ArrayList<>(verify.assertions());
+        checks.add(new Assertion("member", "JSON_CONTAINS", "$.items[*].state", "READY"));
+        return TestingFixtures.withSteps(ir, List.of(new Step(verify.id(), verify.operationRef(), verify.inputs(), verify.outputs(), verify.states(), checks, 0), ir.steps().getLast()));
+    }
+
+    @Test void propertyMembershipReportsOnlyProjectedValuesThroughRealJmeter() throws Exception {
+        verifyResponse = "{\"ok\":true,\"items\":[{\"state\":\"NEW\"},{\"state\":\"READY\"}]}";
+        var result = execute(propertyIr(), initial(), 60, new AtomicBoolean());
+        assertEquals("PASS", result.verdict());
+        var check = result.samples().stream().filter(s -> s.label().equals("step:verify")).flatMap(s -> s.checks().stream()).filter(c -> "member".equals(c.id())).findFirst().orElseThrow();
+        assertEquals("$.items[*].state", check.path());
+        assertEquals(List.of("NEW", "READY"), check.actual());
+        assertEquals("READY", check.expected());
+    }
+
+    @Test void propertyMembershipRejectsMatchingValuesInOtherFieldsThroughRealJmeter() throws Exception {
+        verifyResponse = "{\"ok\":true,\"items\":[{\"state\":\"NEW\",\"other\":\"READY\"}]}";
+        var result = execute(propertyIr(), initial(), 60, new AtomicBoolean());
+        assertEquals("FAIL", result.verdict());
+        var check = result.samples().stream().filter(s -> s.label().equals("step:verify")).flatMap(s -> s.checks().stream()).filter(c -> "member".equals(c.id())).findFirst().orElseThrow();
+        assertEquals(List.of("NEW"), check.actual());
+        assertEquals("FAIL", check.result());
+    }
+
     @Test
     void executesInferredOrderAndTypedContextWithoutEvaluatingInputAsCode() throws Exception {
         var result = execute(TestingFixtures.ir(), initial(), 60, new AtomicBoolean());

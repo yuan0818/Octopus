@@ -204,4 +204,37 @@ class RegressionBatchServiceTest {
         assertEquals(0, cancelled.counts().pending() + cancelled.counts().running());
         verify(execution, times(2)).cancel(anyString());
     }
+
+    private PrecisionSelection selection(boolean complete,String point,String hash) {
+        var selected=new BusinessTestImpactBridge.Impact(Map.of("coverage","STATIC_GRAPH"),List.of(new BusinessTestImpactBridge.AffectedPoint("flow",1,point,List.of("n1"),List.of(),List.of(),"property coverage")),List.of());
+        return PrecisionSelection.create(request(Map.of(),null),selected,Map.of("flow@1",hash),Map.of("complete",complete,"runtimeCodeCoverage","NOT_COLLECTED"));
+    }
+    @Test void frozenSelectionSurvivesPersistenceAndNeverReanalyzesAfterApproval() {
+        var frozen=selection(true,"p1","h");scenario("p1",Map.of());stubSaveAndDefaults(Map.of(),List.of());
+        var batch=service.startFrozen(request(Map.of(),null),frozen);service.prepare(store.get(batch.id()));
+        verifyNoInteractions(impact);verify(planner,times(1)).generate(eq("flow"),eq(1),eq("p1"),anyList());
+        assertEquals(1,service.get(batch.id()).items().size());assertEquals(frozen.digest(),service.get(batch.id()).impact().get("selectionDigest"));
+        var saved=TestingJson.read(store.get(batch.id()).requestJson,RegressionBatchService.StoredRequest.class).frozen();
+        assertDoesNotThrow(()->saved.validate(List.of(1L),"main",SHA_A,SHA_B,"test"));
+        assertThrows(IllegalArgumentException.class,()->saved.validate(List.of(1L),"main",SHA_A,SHA_B,"prod"));
+    }
+    @Test void changedFlowCannotRunUnderAnApprovedHash() {
+        scenario("p1",Map.of());var batch=service.startFrozen(request(Map.of(),null),selection(true,"p1","different-content"));
+        service.prepare(store.get(batch.id()));assertEquals("ERROR",service.get(batch.id()).items().getFirst().state());
+        verify(execution,never()).save(any());verifyNoInteractions(impact);
+    }
+    @Test void passingSelectedCasesDoesNotHideUnresolvedCoverage() {
+        var batch=service.startFrozen(request(Map.of(),null),selection(false,"p1","h"));var entity=store.get(batch.id());
+        entity.itemsJson=TestingJson.canonical(List.of(new RegressionBatchService.Item("flow",1,"p1",List.of(),"s","r","DONE","PASS",null)));
+        service.advance(entity,0);assertEquals("INCONCLUSIVE",entity.verdict);assertEquals(1,service.get(batch.id()).counts().pass());
+        verifyNoInteractions(execution);
+    }
+    @Test void idempotencyKeyCannotBeReusedForADifferentApprovedSelection() {
+        var original=request(Map.of(),null);
+        var req=new RegressionBatchService.StartRequest(original.projectIds(),original.branch(),original.baseCommitId(),original.targetCommitId(),original.environment(),60L,Map.of(),Map.of(),"MANUAL",null,"precision-same-key",null);
+        var first=service.startFrozen(req,selection(true,"p1","h"));
+        when(batches.findByIdempotencyKey("precision-same-key")).thenReturn(Optional.of(store.get(first.id())));
+        assertEquals(first.id(),service.startFrozen(req,selection(true,"p1","h")).id());
+        assertThrows(IllegalArgumentException.class,()->service.startFrozen(req,selection(true,"p2","h")));
+    }
 }

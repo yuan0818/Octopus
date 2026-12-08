@@ -7,7 +7,7 @@ export const builtinTasks: { id: BuiltinTask; label: string; description: string
   { id: 'RUN_SCENARIO', label: '运行测试', description: '执行已有场景，发送业务请求前需确认', keywords: 'run verify 执行测试' },
   { id: 'DIAGNOSE_RUN', label: '诊断运行', description: '结合运行证据定位问题并给出建议', keywords: 'diagnose debug 失败 排查' },
   { id: 'ANALYZE_REPOSITORY', label: '分析仓库', description: '分析指定版本的仓库业务背景', keywords: 'analyze repository repo' },
-  { id: 'REGRESSION', label: '变更回归', description: '分析变更影响，确认后批量执行并汇总结果', keywords: 'regression impact 版本比较 批量回归' },
+  { id: 'REGRESSION', label: '精准测试', description: '分析变更与属性覆盖，补充缺口用例，确认后执行并汇总', keywords: 'precision regression impact 变更回归 版本比较 批量回归' },
   { id: 'QUERY_REPOSITORY', label: '查询背景', description: '查询已采用的仓库背景知识', keywords: 'query knowledge repository' },
 ];
 const legacyLabels: Partial<Record<BuiltinTask, string>> = { CREATE_FLOW: '新建链路', EVOLVE_FLOW: '演进链路', FILL_FLOW: '补全链路' };
@@ -57,5 +57,5 @@ export function capabilityRequirement(skill: AgentCapability | undefined, contex
 
 export function skillRequiresModel(skill?: AgentCapability) {
   const workflow=skill?.execution.workflow;
-  return !workflow?.length || workflow.some(action=>['REVIEW_CODE','DESIGN_CASES','PLAN_FLOW','FILL_FLOW','GENERATE_CASES','DIAGNOSE_RUN','ANALYZE_REPOSITORY','QUERY_REPOSITORY'].includes(action));
+  return !workflow?.length || workflow.some(action=>['GENERATE_API_DOCS','ASSESS_TEST_COVERAGE','REVIEW_CODE','DESIGN_CASES','PLAN_FLOW','FILL_FLOW','GENERATE_CASES','DIAGNOSE_RUN','ANALYZE_REPOSITORY','QUERY_REPOSITORY'].includes(action));
 }

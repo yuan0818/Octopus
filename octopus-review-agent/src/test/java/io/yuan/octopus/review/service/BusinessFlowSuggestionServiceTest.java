@@ -9,6 +9,29 @@ import org.mockito.ArgumentCaptor;
 import java.util.*;
 
 class BusinessFlowSuggestionServiceTest {
+    @Test void sourceDesignSchemaUsesExactReadContractInputKeys() {
+        for(String mode:List.of("none","json_object","json_schema")) {
+            var registry=mock(ModelRegistry.class);var llm=mock(LLMIntegrationService.class);
+            var model=new ModelConfig("configured","openai","fixture","https://model.example.com",32000,0.2);
+            model.setApiKey("fixture");model.setStructuredOutput(mode);
+            when(registry.getAllConfigs()).thenReturn(Map.of("configured",model));
+            when(llm.callOnce(any(),any(),any())).thenReturn(new LLMAdapter.LLMResponse("{}","fixture",1,1));
+            var context=Map.<String,Object>of("operations",List.of(Map.of("ref","op@1")),"contracts",Map.of(
+                    "op@1",Map.of("inputs",Map.of("path.taskId",Map.of("name","taskId"),"query.taskId",Map.of("name","taskId"))),
+                    "unselected@1",Map.of("inputs",Map.of("body.unselected",Map.of()))));
+            new BusinessFlowSuggestionService(registry,llm).apiTestPlan(new BusinessFlowSuggestionService.VerificationRequest("configured",context));
+            var system=ArgumentCaptor.forClass(String.class);var config=ArgumentCaptor.forClass(LLMConfig.class);
+            verify(llm).callOnce(system.capture(),any(),config.capture());
+            String json=system.getValue().substring(system.getValue().lastIndexOf('\n')+1);
+            var schema=new com.google.gson.Gson().fromJson(json,com.google.gson.JsonObject.class);
+            var inputs=schema.getAsJsonObject("properties").getAsJsonObject("testItems").getAsJsonObject("items")
+                    .getAsJsonObject("properties").getAsJsonObject("execution").getAsJsonObject("properties")
+                    .getAsJsonObject("calls").getAsJsonObject("items").getAsJsonObject("properties").getAsJsonObject("inputs");
+            assertEquals(com.google.gson.JsonParser.parseString("[\"path.taskId\",\"query.taskId\"]"),
+                    inputs.getAsJsonObject("items").getAsJsonObject("properties").getAsJsonObject("port").get("enum"));
+            if(mode.equals("json_schema"))assertEquals(schema,com.google.gson.JsonParser.parseString(new com.google.gson.Gson().toJson(config.getValue().getResponseFormat().schema())));
+        }
+    }
     @Test void unspecifiedOutputUsesTheSameDefaultAsContextBuilders() {
         var registry = mock(ModelRegistry.class); var llm = mock(LLMIntegrationService.class);
         var model = new ModelConfig("configured", "openai", "fixture", "https://model.example.com", null, 0.2);

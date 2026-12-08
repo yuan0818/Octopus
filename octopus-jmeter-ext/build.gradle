@@ -30,7 +30,7 @@ dependencies {
 }
 tasks.named('jar') {
     archiveFileName = 'octopus-jmeter-ext-1.jar'
-    manifest { attributes('Implementation-Version': '1', 'Implementation-Title': 'Octopus JMeter runtime', 'Octopus-Preparation-Version': '1', 'Octopus-Evidence-Version': '2') }
+    manifest { attributes('Implementation-Version': '1', 'Implementation-Title': 'Octopus JMeter runtime', 'Octopus-Preparation-Version': '1', 'Octopus-Evidence-Version': '2', 'Octopus-Verification-Version': '6') }
 }
 // Portable JMeter extension distribution. JMeter 5.6.3 supplies logging and commons-pool2.
 tasks.register('distribution', Sync) {

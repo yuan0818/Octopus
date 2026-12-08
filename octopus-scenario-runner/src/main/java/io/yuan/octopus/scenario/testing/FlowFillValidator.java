@@ -65,6 +65,7 @@ final class FlowFillValidator {
                 identifier(o.key(), "output"); require(TYPES.contains(o.type()), "输出类型无效");
                 require(variables.putIfAbsent(o.key(), new Variable(o.type(), o.sensitive())) == null, "不得覆盖已有上下文或输出");
                 require(!"$.status".equals(o.path()), "运行时不提取状态码，状态码请使用 STATUS_EQUALS 检查");
+                jsonPath(o.path());
                 require(responseTypes(operation, o.path()).contains(o.type()), "提取路径或类型未在响应契约中定义");
                 require(!sensitive(o.key() + "." + o.path()) || o.sensitive(), "敏感输出必须标记为敏感");
                 producers.put(o.key(), n.id());
@@ -139,8 +140,15 @@ final class FlowFillValidator {
                 require(checks.stream().noneMatch(old -> ResponseSchemaChecks.KIND.equals(old.kind())), "该步骤已有契约校验");
             } else {
                 require(!"$.status".equals(a.path()), "状态码请使用 STATUS_EQUALS 检查");
-                var types = responseTypes(operation, a.path()); require(!types.isEmpty(), "断言路径未在响应契约中定义");
-                require("JSON_EXISTS".equals(a.kind()) && Boolean.TRUE.equals(a.expected()) || "JSON_EQUALS".equals(a.kind())
+                var target = PropertyAssertions.target(a);
+                var types = responseTypes(operation, target); require(!types.isEmpty(), "断言路径未在响应契约中定义");
+                var status = checks.stream().filter(c -> "STATUS_EQUALS".equals(c.kind()) && c.expected() instanceof Number).map(c -> ((Number)c.expected()).intValue()).findFirst().orElse(null);
+                PropertyAssertions.validate(a, operation, status);
+                if (ContextAssertions.supports(a.kind())) {
+                    var ref = ContextAssertions.reference(a.expected()); var variable = variables.get(ref.key());
+                    require(variable != null && !variable.sensitive() && variable.type().equals(ref.type()) && types.contains(ref.type()), "上下文断言变量或响应属性类型不匹配");
+                    require(!producers.containsKey(ref.key()) || ancestors.get(node.id()).contains(producers.get(ref.key())), "断言只能引用前序调用输出或初始变量");
+                } else require("JSON_EXISTS".equals(a.kind()) && Boolean.TRUE.equals(a.expected()) || Set.of("JSON_EQUALS", "JSON_CONTAINS").contains(a.kind())
                         && (a.expected()==null || types.stream().anyMatch(type -> matches(a.expected(), type))), "不支持的候选断言或预期类型");
             }
             checks.add(a);
@@ -175,8 +183,8 @@ final class FlowFillValidator {
             f.testPoints().forEach(p -> bindings.addAll(p.inputOverrides().getOrDefault(n.id(), Map.of()).values()));
             for (var b : bindings) if (b != null && "context".equals(b.source()) && producer.containsKey(b.value()))
                 result.get(n.id()).add(producer.get(b.value()));
-            f.testPoints().forEach(p -> p.assertions().getOrDefault(n.id(), List.of()).stream().filter(a -> DatastoreChecks.KIND.equals(a.kind()))
-                    .forEach(a -> io.yuan.octopus.verification.VerificationRules.values(DatastoreChecks.plan(a)).stream()
+            f.testPoints().forEach(p -> p.assertions().getOrDefault(n.id(), List.of()).stream().filter(a -> DatastoreChecks.supports(a.kind()))
+                    .flatMap(a -> DatastoreChecks.reads(a).stream()).forEach(a -> io.yuan.octopus.verification.VerificationRules.values(a).stream()
                             .filter(v -> "context".equals(v.source()) && producer.containsKey(v.value()) && !n.id().equals(producer.get(v.value())))
                             .forEach(v -> result.get(n.id()).add(producer.get(v.value())))));
         }
@@ -187,20 +195,12 @@ final class FlowFillValidator {
 
     /** Conservative JSON Schema traversal: unknown/ref/composed schemas require contract clarification. */
     private static Set<String> responseTypes(Operation operation, String path) {
-        jsonPath(path);
+        io.yuan.octopus.verification.JsonAssertionPaths.validate(path, true);
         if ("$.status".equals(path)) return Set.of("integer");
-        if (operation.responseSchema() == null || !("$.body".equals(path) || path.startsWith("$.body.") || path.startsWith("$.body["))) return Set.of();
-        String suffix = path.substring("$.body".length());
+        if (operation.responseSchema() == null) return Set.of();
         Set<String> types = new HashSet<>();
         for (var schema : operation.responseSchema().values()) {
-            Object current = schema;
-            var tokens = java.util.regex.Pattern.compile("\\.([A-Za-z_][A-Za-z0-9_]*)|\\[([0-9]+)]").matcher(suffix);
-            while (tokens.find()) {
-                if (!(current instanceof Map<?, ?> map)) { current = null; break; }
-                if (tokens.group(1) != null && map.get("properties") instanceof Map<?, ?> props) current = props.get(tokens.group(1));
-                else if (tokens.group(2) != null && "array".equals(map.get("type"))) current = map.get("items");
-                else { current = null; break; }
-            }
+            Object current = io.yuan.octopus.verification.JsonAssertionPaths.schemaAt(schema, path);
             if (current instanceof Map<?, ?> map && map.get("type") instanceof String type && TYPES.contains(type)) types.add(type);
         }
         return types;

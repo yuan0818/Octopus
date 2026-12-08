@@ -116,6 +116,10 @@ Context 是运行时 Map，使用 `auth.token` 等平面键；点号只是键名
 
 每步必须有且仅有一个 `STATUS_EQUALS` Oracle，还可显式使用 `JSON_EQUALS`、`JSON_EXISTS` 或 `SCHEMA_CONFORMS`（见下文「回应契约校验」）。支持 `$`、`$.data.id`、`$.items[0].id`，不支持任意 JSONPath、表达式或脚本。预期拒绝的 4xx/5xx 只有明确状态码和全部业务断言通过才会 PASS。`intentionallyViolatedRule: "modelId/ruleId"` 必须对应实际使用的规则和拒绝 Oracle；执行时要求前置状态确实违反该规则，响应状态保持不变。
 
+数组成员检查使用 `JSON_CONTAINS`（固定预期）或 `JSON_CONTAINS_CONTEXT`（预期为 `{key,type,field:null}` 变量引用）。路径必须定位到具体属性，如 `$.items[*].state`、`$.groups[*].members[*].role`；不要求固定下标。普通值数组可以使用 `$.tags[*]`。语义为“所选属性值至少一项严格相等”，不递归搜索对象中的其他字段，不做字符串/数字转换，也不允许整个对象作为成员预期。旧的数组路径加 `field` 配置继续按该属性比较，并在新报告中展示完整属性路径及选出的值。
+
+`JSON_EXISTS` 的通配路径要求非空，且每个选中元素都有该属性；显式 `null` 仍算存在。成员比较中空集合、任一选中元素缺失目标属性或路径无法完整解析均不通过。`JSON_EQUALS` / `JSON_EQUALS_CONTEXT` 仍比较单个位置，不接受 `[*]`，避免混淆“至少一项”和“全部”。多个成员断言独立判断，不能据此证明它们命中同一个数组元素。输出提取和状态关联仍需指定单值路径。报告记录的是当次运行证据，旧报告不会被重新解释；更新配置后重新运行可生成属性级证据。
+
 Schema 和 enum 是导入事实，不会自动变成业务断言；需要时显式添加 `SCHEMA_CONFORMS` 检查项。输入类型、确定性提取及人工确认的 Oracle 才决定执行判定。初始 Context 实际值不保存在场景或运行数据库中；secret 仅存引用。`literal` 会进入长期保存的 IR，应只用于可保存的测试数据。
 
 ### 影响证据
@@ -267,7 +271,7 @@ QUEUED 说明“尚未开始执行，可直接重新运行”；RUNNING 说明�
 
 ## 扩展边界
 
-当前 capability registry 仅注册 `http`、`json`。`crypto.*`、JDBC/Redis/MQ、gRPC、XML/protobuf、任意脚本、poll/retry、并发、条件分支、复合流程尚未实现；未知字段/能力在读入、校验或编译阶段报错，不会静默降级。后续应新增受控 Compiler adapter 和运行时插件清单，业务 IR 继续不出现 sampler 或 plugin 类名。
+当前 capability registry 包含 `http`、`json` 和受控数据验证 `verify.sql` / `verify.redis` / `verify.kafka`。SQL / Redis 已接入源码测试设计与用例生成，支持同一步 HTTP 提取值作为查询参数；详情、判定语义及真实执行评测见 [数据验证说明](../evals/datastore/README.md)。数据验证不是任意 JDBC/Redis/MQ 操作。`crypto.*`、gRPC、XML/protobuf、任意脚本、通用 poll/retry、并发和条件分支等不受支持的能力仍会明确拒绝，不会静默降级。运行数据验证需安装 `Octopus-Verification-Version: 5` 扩展，支持逐次 SQL / Redis 查询和返回结果的脱敏记录、页面查看及报告导出。
 
 当前实现是单服务实例内的进程监督与队列，不是分布式 worker 调度器。服务意外退出后，遗留 RUNNING/QUEUED 记录不会自动重放；需检查残留 JMeter 进程后再处理，不能靠重新提交掩盖可能已执行的副作用。后续生产化需要 worker 所有权、恢复/租约、制品留存清理和服务访问控制。
 
@@ -285,3 +289,27 @@ cd octopus-frontend && npm run build
 ```
 
 未设置 `JMETER_HOME` 时，CLI 测试显式跳过；HTTP 测试仍验证持久化和编译，但跳过运行部分。测试使用真实临时 Git、Neo4j、HTTP 服务、H2/JPA 和 JMeter；源码分析器输出在跨模块测试中是明确的 metadata fixture，不等于已验证任意真实业务仓库的静态分析覆盖率。
+
+
+### Agent 精准测试
+
+`@精准测试`（原 `@变更回归`，任务 ID 保持 `REGRESSION`）在已有回归执行器前加入契约检查、源码行为覆盖评估和缺口用例生成。比较输入条件、响应分支及具体 property 预期，数组可用 `[*]`；只调用接口、只检查状态码或容器存在均不代表业务覆盖。已有用例即使来自旧提交，只要同模块/入口的请求与响应契约兼容，且输入、分支、属性预期匹配目标源码设计，即可保持原版本复用；契约或预期变化则形成缺口。非入口、配置和索引盲区触发保守扩大选例，并保留未知原因。
+
+覆盖报告说明已有用例的纳入/排除依据及源文件到设计的关联。补充草稿需审阅确认后继续；真实执行还需确认环境与固定清单。批次持久化 flow/revision/hash 与选择摘要，执行时不重新计算候选，恢复时使用原批次幂等键。仍有未补齐的行为要求、未知范围或执行数量截断时，所有已执行用例 PASS 也只能得到总体 INCONCLUSIVE；单项结果原样保留。运行时代码覆盖率尚未采集，不将静态调用图或设计匹配计为运行触达。
+
+该流程复用现有 API 文档、目录/内容搜索/按行读取、用例编译、审阅、执行和报告服务。旧的 CI/Gerrit `regression-batches` API 保持原批次语义，历史 Agent 任务按保存的能力快照恢复，无需数据库结构迁移。
+
+
+## DDL 前置取证与完整响应覆盖
+
+新建 SQL 数据验证时，`DESIGN_CASES` 在生成查询计划前通过 `READ_DATASTORE_SCHEMA` 读取所选环境的真实表结构。工具参数仅有已配置连接、模块和表名；空表列表列出目录。MySQL 保存 `SHOW CREATE TABLE` 原文，PostgreSQL 保存 JDBC 元数据投影并明确来源（不是原始迁移 DDL）。同时保存列、类型、可空性、主键、外键、读取时间及结构摘要。它不读取业务行，不接受任意 SQL，也不向模型提供连接凭据。单批最多 12 张表，超过结构预算会明确失败而不截断后继续生成。
+
+结构读取发生在 SQL 计划生成前；源码实体和 migration 用于定位及解释，不能代替本次目标环境的 DDL。提交设计和编译候选时均校验结构证据，未读取的表、环境不匹配或不存在的列会被拒绝。独立验证编辑器也必须先选表；`POST /api/business-testing/verifications/schema` 可读取表目录或 DDL，`/suggest` 的 `tables` 指定生成前实际读取的表。
+
+用户要求完整返回体/响应与存储一致性且已配置连接时，所有成功响应的设计按完整契约检查覆盖；任何显式 API 与存储字段比较同样触发覆盖检查。普通 API 契约测试和独立存储状态检查不因此被强制转换为完整返回体一致性测试。服务器枚举字段而不是信任模型选择的 outputs；`READ_RESPONSE_FIELDS` 保存清单，`CHECK_RESPONSE_COVERAGE` 保存每个字段关联的检查和缺口。普通响应包装字段只在识别到 data 包装结构时按契约检查，其余业务字段要求当前响应与存储的动态比较，COUNT、EXISTS、TTL 和字段存在性不算一致性覆盖。
+
+完整响应使用独立的 `DATASTORE_RESPONSE`，保留旧 `DATASTORE_VERIFY` 的序列化与历史哈希。`reads` 每轮批量读取所有所需列，`expected` 用 `$row/$rows/$column` 组装完整嵌套对象，Redis 用 `$json` 引用整个 JSON。比较严格区分 null、缺失和类型，检查全部对象键；数组按声明的业务键关联并检出漏项、多项、重复身份，可额外检查顺序。`times` 明确 local_datetime/instant/date/time、精度及有证据的时区，未指定时区的 DATETIME 不隐式转 UTC。当前 HTTP 文档按调用 ID 捕获，直接比较，无需通过非空标量 outputs 中转。查询仅使用本次请求绑定，可比较作为请求定位条件的 id，禁止用响应 ID 列表过滤预期集合。未展开引用/组合契约仍阻断。该检查不升级旧的已确认场景，也不把静态字段覆盖当运行通过。DDL 结构证据与源码提交分别记录：DDL 反映读取时的目标环境，不能声称属于源码 commit。
+
+服务器已能确定的执行器能力缺口直接转为不可执行设计（execution=null），逐路径保存阻断原因，并在 BLOCK_DATASTORE_DESIGN 中保留原始查询意图供审阅。纯粹漏掉可支持字段仍要求修复，不能借能力缺口跳过；不为已经确定无法表达的比较反复请求 LLM 修复。
+
+每个完整响应计划最多 12 个读取，每次 SQL 最多 100 行、单次结果 1 MB；超限或连接/映射失败输出 VERIFY_ERROR，不作为业务缺陷或通过。缺失/额外/重复值输出 VERIFY_MISMATCH，报告保留差异路径、两边值和 presence，以及每次参数化查询、绑定参数和原始返回结果（统一脱敏与采集限额）。跨连接读取属于同一观测轮次，不保证分布式事务快照。SQL 仍是独立单表参数化读取，复杂关联在声明式映射中组装；没有支持任意 SQL、源码 query 复制或脚本。

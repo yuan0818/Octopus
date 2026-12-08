@@ -1,9 +1,11 @@
 import groovy.json.JsonSlurper
 import groovy.json.JsonOutput
+import io.yuan.octopus.verification.JsonAssertionPaths
 
 def spec = new JsonSlurper().parseText(new String(Base64.decoder.decode(Parameters), 'UTF-8'))
 def step = spec.step
-step.assertions = step.assertions.findAll { it.kind != 'DATASTORE_VERIFY' }
+def fullResponse = step.assertions.any { it.kind == 'DATASTORE_RESPONSE' }
+step.assertions = step.assertions.findAll { !(it.kind in ['DATASTORE_VERIFY','DATASTORE_RESPONSE']) }
 def errors = []
 def schemaDetails = []
 def checks = []
@@ -20,50 +22,47 @@ def typeMatches = { value, type ->
 }
 def document = null
 boolean decoded = true
-if(step.outputs || step.states || step.assertions.any { it.kind != 'STATUS_EQUALS' }) {
+if(fullResponse || step.outputs || step.states || step.assertions.any { it.kind != 'STATUS_EQUALS' }) {
     try { document = new JsonSlurper().parseText(prev.getResponseDataAsString()) }
     catch (Exception ignored) { decoded = false }
 }
+vars.putObject('oct.httpResponse', [callId: step.id, decoded: decoded, document: document])
 def select = { path ->
     if (!decoded) throw new IllegalStateException('响应体不是有效 JSON')
-    def value = document
-    if(path ==~ /\$\.body(?:[.\[].*)?/ && !(document instanceof Map && document.containsKey('body'))) path = '$' + path.substring('$.body'.length())
-    def matcher = (path.substring(1) =~ /\.([A-Za-z_][A-Za-z0-9_]*)|\[([0-9]+)\]/)
-    while(matcher.find()) {
-        if(matcher.group(1) != null) {
-            def key = matcher.group(1)
-            if(!(value instanceof Map) || !value.containsKey(key)) throw new IllegalStateException('响应字段不存在')
-            value = value[key]
-        } else {
-            int index = Integer.parseInt(matcher.group(2))
-            if(!(value instanceof List) || index >= value.size()) throw new IllegalStateException('响应数组下标不存在')
-            value = value[index]
-        }
-    }
-    value
+    JsonAssertionPaths.select(document, path)
 }
+
 def oracleContext = vars.getObject('oct.context')
 step.assertions.each { assertion ->
     def check = [id: assertion.id, kind: assertion.kind, path: assertion.path,
                  expected: assertion.kind == 'SCHEMA_CONFORMS' ? spec.responseSchemas[assertion.id] : assertion.kind == 'JSON_EXISTS' ? '字段存在（允许 null）' : assertion.expected,
                  actual: null, actualPresent: false, result: 'PASS', detail: '']
     try {
-        check.actual = assertion.kind == 'STATUS_EQUALS' ? prev.getResponseCode() : select(assertion.path)
+        if(assertion.kind != 'STATUS_EQUALS' && assertion.kind != 'SCHEMA_CONFORMS')
+            check.path = JsonAssertionPaths.target(assertion.kind, assertion.path, assertion.expected)
+        check.actual = assertion.kind == 'STATUS_EQUALS' ? prev.getResponseCode() : select(check.path)
         check.actualPresent = true
         switch(assertion.kind) {
             case 'STATUS_EQUALS': if(check.actual != String.valueOf(assertion.expected.intValue())) check.result = 'FAIL'; break
             case 'JSON_EQUALS': if(check.actual != assertion.expected) check.result = 'FAIL'; break
-            case 'JSON_EXISTS': break
+            case 'JSON_EXISTS':
+                if(check.path.contains('[*]') && check.actual.isEmpty()) check.result = 'FAIL'
+                break
+            case 'JSON_CONTAINS':
+                JsonAssertionPaths.requirePropertyValues(check.actual)
+                if(!check.actual.any { item -> item == check.expected }) check.result = 'FAIL'
+                break
             case 'JSON_EQUALS_CONTEXT':
             case 'JSON_CONTAINS_CONTEXT':
                 def reference = assertion.expected
-                if(!(reference instanceof Map) || !oracleContext.containsKey(reference.key)) throw new IllegalStateException('断言上下文不可用')
+                if(!(reference instanceof Map) || oracleContext == null || !oracleContext.containsKey(reference.key)) throw new IllegalStateException('断言上下文不可用')
                 check.expected = oracleContext[reference.key]
                 if(assertion.kind == 'JSON_EQUALS_CONTEXT') {
                     if(check.actual != check.expected) check.result = 'FAIL'
-                } else if(!(check.actual instanceof List) || !check.actual.any { item ->
-                    reference.field ? item instanceof Map && item.containsKey(reference.field) && item[reference.field] == check.expected : item == check.expected
-                }) check.result = 'FAIL'
+                } else {
+                    JsonAssertionPaths.requirePropertyValues(check.actual)
+                    if(!check.actual.any { item -> item == check.expected }) check.result = 'FAIL'
+                }
                 break
             case 'SCHEMA_CONFORMS':
                 def problems = Class.forName('io.yuan.octopus.verification.JsonSchemaSubset').violations(check.expected, check.actual)
@@ -151,30 +150,21 @@ if(probeEvidence && !pollRetry) {
             return JsonOutput.toJson(v)
         }
         def sha = { v -> java.security.MessageDigest.getInstance('SHA-256').digest(normalize(v).getBytes('UTF-8')).encodeHex().toString() }
-        def doc = null
-        try { doc = new JsonSlurper().parseText(prev.getResponseDataAsString()) } catch(Exception ignored) { }
         def pick = { path ->
-            def value = doc
-            if(path ==~ /\$\.body(?:[.\[].*)?/ && !(doc instanceof Map && doc.containsKey('body'))) path = '$' + path.substring('$.body'.length())
-            def m = (path.substring(1) =~ /\.([A-Za-z_][A-Za-z0-9_]*)|\[([0-9]+)\]/)
-            while(m.find()) {
-                if(m.group(1) != null) { if(!(value instanceof Map) || !value.containsKey(m.group(1))) return ['missing': true]; value = value[m.group(1)] }
-                else { int i = Integer.parseInt(m.group(2)); if(!(value instanceof List) || i >= value.size()) return ['missing': true]; value = value[i] }
-            }
-            return ['value': value]
+            try { return ['value': select(path)] }
+            catch(Exception ignored) { return ['missing': true] }
         }
-        def rows = step.assertions.collect { a ->
-            def row = ['id': a.id, 'path': a.path]
-            if(a.kind == 'STATUS_EQUALS') row.actual = prev.getResponseCode()
-            else if(a.path != null && doc != null) {
-                def got = pick(a.path)
-                if(got.missing) row.missing = true
-                else { def text = got.value instanceof String ? got.value : JsonOutput.toJson(got.value); row.actual = text.length() > 2048 ? text.substring(0, 2048) : text }
+        def rows = checks.findAll { c -> step.assertions.any { it.id == c.id } }.collect { c ->
+            def row = ['id': c.id, 'path': c.path]
+            if(!c.actualPresent) row.missing = true
+            else {
+                def text = c.actual instanceof String ? c.actual : JsonOutput.toJson(c.actual)
+                row.actual = text.length() > 2048 ? text.substring(0, 2048) : text
             }
             row
         }
         def outs = step.outputs.collect { o ->
-            def got = doc != null && o.path != null ? pick(o.path) : ['missing': true]
+            def got = decoded && o.path != null ? pick(o.path) : ['missing': true]
             got.missing ? ['key': o.key, 'missing': true, 'sensitive': o.sensitive] : ['key': o.key, 'sha256': sha(got.value), 'sensitive': o.sensitive]
         }
         def line = JsonOutput.toJson(['callId': step.id, 'status': prev.getResponseCode(), 'assertions': rows, 'outputs': outs])

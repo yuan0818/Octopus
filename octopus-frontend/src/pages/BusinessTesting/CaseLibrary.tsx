@@ -7,7 +7,7 @@ import {errorText,statusLabel} from './workbenchModel';
 const categories=[['NORMAL','正常'],['NEGATIVE','异常'],['BOUNDARY','边界'],['ENUM','枚举'],['REQUIRED','必填'],['AUTH','权限'],['STATE','状态'],['IDEMPOTENT','幂等']];
 const categoryLabel=(value:string)=>value==='BASELINE'?'正常':categories.find(c=>c[0]===value)?.[1]||value;
 const value=(x:unknown)=>x===undefined?'—':JSON.stringify(x);
-const checkLabels:Record<string,string>={STATUS_EQUALS:'HTTP 状态码',JSON_EQUALS:'字段值',JSON_EXISTS:'必需字段',SCHEMA_CONFORMS:'响应结构',CALL_COMPARE:'跨调用比较',JSON_NOT_EQUALS:'字段不等于',JSON_CONTAINS:'字段包含',STATE_EQUALS:'业务状态',DATASTORE_VERIFY:'数据校验'};
+const checkLabels:Record<string,string>={STATUS_EQUALS:'HTTP 状态码',JSON_EQUALS:'字段值',JSON_EXISTS:'必需字段',SCHEMA_CONFORMS:'响应结构',CALL_COMPARE:'跨调用比较',JSON_NOT_EQUALS:'字段不等于',JSON_CONTAINS:'属性至少一项匹配',JSON_EQUALS_CONTEXT:'字段与上下文相等',JSON_CONTAINS_CONTEXT:'属性至少一项匹配上下文',STATE_EQUALS:'业务状态',DATASTORE_VERIFY:'数据校验',DATASTORE_RESPONSE:'完整响应一致性'};
 const sourceLabels:Record<string,string>={literal:'固定值',environment:'环境变量',context:'前序步骤 / 上下文',secret:'密钥引用'};
 const checkLabel=(kind:string)=>checkLabels[kind]||kind;
 const runLabel=(run:{verdict:string;state:string})=>statusLabel(!run.verdict||run.verdict==='UNKNOWN'?run.state:run.verdict);

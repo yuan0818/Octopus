@@ -126,7 +126,7 @@ public class BusinessTestExecutionService {
         if(ir.cleanup()!=null) ir.cleanup().forEach(c->allCalls.add(c.call()));
         for (var step : allCalls) for (var assertion : DatastoreChecks.of(step)) {
             ProjectContextService.environment(profile.environment());
-            var check = DatastoreChecks.plan(assertion);
+            for(var check : DatastoreChecks.reads(assertion))
             connections.put(DatastoreChecks.key(check.connection()), contexts.runtimeConnection(check.connection(), profile.environment(), check.kind()));
         }
         require(profile.initialContext() != null, "Initial context required (use {} if empty)");

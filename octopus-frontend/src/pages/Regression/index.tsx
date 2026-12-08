@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Alert, App, Button, Card, Col, Collapse, Descriptions, Row, Space, Statistic, Table, Tag, Typography } from "antd";
 import { ReloadOutlined, StopOutlined } from "@ant-design/icons";
 import { regressionApi, errorMessage, type BatchItem, type MetricsRow, type RegressionBatch } from "../../api/regression";
+import PrecisionPreview from '../AgentWorkspace/PrecisionPreview';
 import { palette } from '../../theme';
 
 const verdictColor: Record<string, string> = {
@@ -90,10 +91,12 @@ export default function RegressionPage({ embedded = false }: { embedded?: boolea
                       <Descriptions.Item label="影响分析">{String(selected.impact?.codeImpactStatus ?? "分析中")}</Descriptions.Item>
                       <Descriptions.Item label="回调">{selected.callbackStatus}</Descriptions.Item>
                     </Descriptions>
+                    {!!selected.impact?.precision && <><Alert type="info" showIcon message={`固定选例编号：${String(selected.impact.selectionDigest).slice(0,16)}`} description="单项结果来自实际执行；静态设计匹配与运行时代码触达分别记录。" /><PrecisionPreview data={selected.impact.precision as Record<string, unknown>} /></>}
+                    {selected.impact?.truncated === true && <Alert type="warning" showIcon message="部分测试尚未执行" description={`确认范围包含 ${String(selected.impact.affectedTestPoints)} 项，本批次达到数量上限，仅安排 ${selected.counts.total} 项。未执行部分不计为通过。`} />}
                     {selected.error && <Alert type="error" showIcon message={selected.error} style={{ marginBottom: 12 }} />}
                     {Array.isArray(selected.impact?.unmappedEndpoints) && (selected.impact!.unmappedEndpoints as string[]).length > 0 && (
                       <Alert type="warning" showIcon style={{ marginBottom: 12 }}
-                        message={`有 ${(selected.impact!.unmappedEndpoints as string[]).length} 个变更入口尚无测试覆盖`}
+                        message={`有 ${(selected.impact!.unmappedEndpoints as string[]).length} 个入口在初始影响分析时尚无关联用例`}
                         description={(selected.impact!.unmappedEndpoints as string[]).slice(0, 10).join("，")} />
                     )}
                     <Table size="small" rowKey={(i: BatchItem) => `${i.flowId}@${i.flowRevision}#${i.testPointId}`} dataSource={selected.items} columns={columns} pagination={{ pageSize: 20 }} />

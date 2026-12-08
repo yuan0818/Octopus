@@ -15,6 +15,7 @@ public record AgentCapability(String id, String name, String description, long r
         new Tool("RUN_SCENARIO","运行测试","RUN",true), new Tool("OBSERVE_RUN","观察运行","OBSERVATION",false),
         new Tool("DIAGNOSE_RUN","诊断运行","DIAGNOSIS",false), new Tool("ANALYZE_REPOSITORY","分析仓库背景","REPOSITORY",false),
         new Tool("QUERY_REPOSITORY","查询仓库背景","KNOWLEDGE",false), new Tool("ANALYZE_IMPACT","分析变更影响","IMPACT",false),
+        new Tool("ASSESS_TEST_COVERAGE","评估变更测试覆盖","PRECISION_COVERAGE",false), new Tool("FILL_TEST_GAPS","补充缺口用例","PRECISION_PLAN",false),
         new Tool("RUN_REGRESSION","执行回归","REGRESSION",true), new Tool("OBSERVE_REGRESSION","观察回归","REGRESSION",false));
     public static final Set<String> INPUTS = Set.of("repository","flow","savedFlow","scenario","run","environment","baseCommit","reviewTarget");
     public record Contract(String intent, String primaryAction, List<String> allowedActions,
@@ -49,6 +50,11 @@ public record AgentCapability(String id, String name, String description, long r
         }
     }
     public static void validateOrder(List<String> actions) {
+        if(actions.contains("ASSESS_TEST_COVERAGE") || actions.contains("FILL_TEST_GAPS")) {
+            var stages=List.of("ANALYZE_IMPACT","GENERATE_API_DOCS","ASSESS_TEST_COVERAGE","FILL_TEST_GAPS","RUN_REGRESSION","OBSERVE_REGRESSION");
+            int previous=-1;
+            for(String stage:stages) {int index=actions.indexOf(stage);check(index>previous,"精准测试需要按影响分析、契约检查、覆盖评估、缺口补充、执行、汇总的顺序推进");previous=index;}
+        }
         for(String run:List.of("RUN_SCENARIO","RUN_REGRESSION"))if(actions.contains(run)) {
             String observe=run.equals("RUN_SCENARIO")?"OBSERVE_RUN":"OBSERVE_REGRESSION";
             check(actions.lastIndexOf(observe)>actions.indexOf(run),"执行后必须安排结果观察");

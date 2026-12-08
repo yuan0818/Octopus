@@ -154,11 +154,11 @@ class StructuredOutputTest {
 
     // ------------------------------------------------------------------ service: mode, prompt, schema, version
 
-    static final String PLAN_PROMPT_SHA256 = "865fade6d1986ce0f38c8412d910a6f7095e00ae27ee082b79133464c05e9aa0";
+    static final String PLAN_PROMPT_SHA256 = "1f29dd4e98c1b1b80b88454d5c44c59368308752a6b4171d8d941df70c25fc31";
     static final String MATERIALIZE_PROMPT_SHA256 = "37accecb54d31fc53e1076933b83c6b7e9d559a45238497af8a9846b7a12f0d5";
 
     @Test
-    void versionedPromptsMatchTheirRecordedBaseline() throws Exception {   // Planner v2 adds source-backed normal cases.
+    void versionedPromptsMatchTheirRecordedBaseline() throws Exception {   // Planner v4 requires property-scoped array membership.
         var md = java.security.MessageDigest.getInstance("SHA-256");
         assertEquals(PLAN_PROMPT_SHA256, HexFormat.of().formatHex(md.digest(BusinessFlowSuggestionService.CASE_PLAN_PROMPT.getBytes(StandardCharsets.UTF_8))));
         assertEquals(MATERIALIZE_PROMPT_SHA256, HexFormat.of().formatHex(md.digest(BusinessFlowSuggestionService.CASE_MATERIALIZE_PROMPT.getBytes(StandardCharsets.UTF_8))));
@@ -198,7 +198,7 @@ class StructuredOutputTest {
         for (String apiFormat : List.of("openai", "claude")) {
             var f = fixture(apiFormat, "json_schema", PLAN_NEW_RESPONSE);
             var response = f.service().casePlan(new BusinessFlowSuggestionService.VerificationRequest("", planContext(1)));
-            assertEquals("case-plan@3+schema@1", response.promptVersion());
+            assertEquals("case-plan@4+schema@2", response.promptVersion());
             assertEquals(PLAN_NEW_NORMALIZED, response.content());
             var call = captured(f.llm());
             assertEquals(ResponseFormat.JSON_SCHEMA, call.config().getResponseFormat().type());
@@ -217,7 +217,7 @@ class StructuredOutputTest {
     void jsonModeOnlyAddsTheRequestFlagAndNoneChangesNothing() {   // AT-S1
         var json = fixture("openai", "json_object", "{\"intents\":[]}");
         var response = json.service().casePlan(new BusinessFlowSuggestionService.VerificationRequest("", planContext(1)));
-        assertEquals("case-plan@3+json_object", response.promptVersion());
+        assertEquals("case-plan@4+json_object", response.promptVersion());
         assertEquals("{\"intents\":[]}", response.content());
         assertEquals(ResponseFormat.JSON_OBJECT, captured(json.llm()).config().getResponseFormat().type());
         assertEquals(BusinessFlowSuggestionService.CASE_PLAN_PROMPT, captured(json.llm()).system());
@@ -240,7 +240,7 @@ class StructuredOutputTest {
         Map<String, Object> slots = Map.of("create", Map.of("coupon", Map.of("purpose", "VALID")));
         var plain = fixture("openai", "json_schema", "{\"bindings\":[{\"callId\":\"create\",\"input\":\"coupon\",\"source\":\"literal\",\"value\":\"CP-1234\"}]}");
         var filled = plain.service().caseMaterialize(new BusinessFlowSuggestionService.VerificationRequest("", Map.of("slots", slots)));
-        assertEquals("case-materialize@1+schema@1", filled.promptVersion());
+        assertEquals("case-materialize@1+schema@2", filled.promptVersion());
         assertEquals("{\"bindings\":{\"create\":{\"coupon\":{\"source\":\"literal\",\"value\":\"CP-1234\"}}}}", filled.content());
         assertEquals(CaseOutputSchemas.MATERIALIZE, captured(plain.llm()).config().getResponseFormat().name());
         assertTrue(captured(plain.llm()).system().contains("不得修改数据位以外的输入"), "the safety rules survive the prompt split");

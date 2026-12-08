@@ -243,8 +243,8 @@ public class ModelIntentSource {
         for (ModelAssertion a : candidate.assertions() == null ? List.<ModelAssertion>of() : candidate.assertions()) {
             if (a == null || index >= 5) continue;
             String path = normalizePath(a.path());
-            try { IrValidator.jsonPath(path); } catch (IllegalArgumentException e) { issues.add("断言路径无效: " + a.path()); continue; }
-            if (!"JSON_EQUALS".equals(a.kind()) && !"JSON_EXISTS".equals(a.kind())) { issues.add("不支持的断言类型: " + a.kind()); continue; }
+            try { io.yuan.octopus.scenario.testing.PropertyAssertions.target(new Assertion("candidate", a.kind(), path, a.expected())); } catch (IllegalArgumentException e) { issues.add("断言路径无效: " + a.path()); continue; }
+            if (!Set.of("JSON_EQUALS", "JSON_EXISTS", "JSON_CONTAINS").contains(a.kind())) { issues.add("不支持的断言类型: " + a.kind()); continue; }
             Object expected = "JSON_EXISTS".equals(a.kind()) ? Boolean.TRUE : a.expected();
             if (positive) expectations.removeIf(e -> e.callId().equals(call.id())
                     && a.kind().equals(e.assertion().kind()) && path.equals(normalizePath(e.assertion().path())));

@@ -75,6 +75,8 @@ public class BusinessTestImpactService {
             EndpointDTO endpoint,
             List<CallEvidence> path) {}
 
+    public record ChangedFile(String path, String oldPath, String changeType, List<int[]> ranges, List<int[]> oldRanges) {}
+
     public record Report(
             List<Long> projectIds,
             String branch,
@@ -82,7 +84,11 @@ public class BusinessTestImpactService {
             String targetCommitId,
             String coverage,
             List<String> warnings,
-            List<Evidence> evidence) {}
+            List<Evidence> evidence, List<ChangedFile> changedFiles) {
+        public Report(List<Long> projectIds, String branch, String baseCommitId, String targetCommitId, String coverage, List<String> warnings, List<Evidence> evidence) {
+            this(projectIds,branch,baseCommitId,targetCommitId,coverage,warnings,evidence,List.of());
+        }
+    }
 
     record Seed(MethodRef method, String changeType, String file, List<int[]> ranges) {}
 
@@ -123,7 +129,8 @@ public class BusinessTestImpactService {
                 git.computeChangedLineRanges(
                         root, request.baseCommitId(), request.targetCommitId());
         List<String> warnings = new ArrayList<>();
-        git.computeChangedPaths(root, request.baseCommitId(), request.targetCommitId()).stream()
+        var changedPaths = git.computeChangedPaths(root, request.baseCommitId(), request.targetCommitId());
+        changedPaths.stream()
                 .filter(p -> !p.endsWith(".java") && !p.endsWith(".go"))
                 .forEach(p -> warnings.add("UNSUPPORTED_CHANGED_FILE:" + p));
         List<Evidence> evidence = new ArrayList<>();
@@ -188,6 +195,8 @@ public class BusinessTestImpactService {
                         continue;
                     }
                     mappedFiles.add(filePath);
+                    if(ranges.stream().anyMatch(r->inFile.stream().noneMatch(m->m.getLineStart()!=null && m.getLineEnd()!=null && m.getLineStart()<=r[0] && m.getLineEnd()>=r[1])))
+                        warnings.add("DECLARATION_OR_SHARED_CHANGE:"+side+":"+filePath);
                     boolean wholeFile =
                             Set.of("ADD", "DELETE", "RENAME").contains(file.changeType());
                     List<MethodInfo> touched =
@@ -216,7 +225,11 @@ public class BusinessTestImpactService {
                 if (!mappedFiles.contains(filePath))
                     warnings.add("UNMAPPED_CHANGED_FILE:" + side + ":" + filePath);
             }
-            for (Seed seed : seeds) evidence.addAll(trace(seed, side, graph.callers(), endpoints));
+            for (Seed seed : seeds) {
+                var traced = trace(seed, side, graph.callers(), endpoints);
+                evidence.addAll(traced);
+                if (traced.isEmpty()) warnings.add("NO_ENTRY_PATH:" + side + ":" + seed.file());
+            }
             var afterRead =
                     tasks.findByCommitIdAndBranchOrderByIdDesc(commit, request.branch()).stream()
                             .filter(
@@ -231,6 +244,7 @@ public class BusinessTestImpactService {
                             || !"COMPLETED".equals(afterRead.get().getStatus())))
                 warnings.add("SNAPSHOT_CHANGED_DURING_READ:" + commit);
         }
+        final Path sourceRoot=root;
         return new Report(
                 ids,
                 request.branch(),
@@ -238,9 +252,17 @@ public class BusinessTestImpactService {
                 request.targetCommitId(),
                 warnings.isEmpty() ? "STATIC_GRAPH" : "PARTIAL",
                 warnings.stream().distinct().sorted().toList(),
-                evidence.stream().sorted(Comparator.comparing(Evidence::id)).toList());
+                evidence.stream().sorted(Comparator.comparing(Evidence::id)).toList(),
+                changedPaths.stream().distinct().sorted().map(path -> changes.stream()
+                        .filter(c -> path.equals(relativePath(sourceRoot,c.filePath())) || path.equals(relativePath(sourceRoot,c.oldFilePath()))).findFirst()
+                        .map(c -> new ChangedFile(relativePath(sourceRoot,c.filePath()),relativePath(sourceRoot,c.oldFilePath()),c.changeType(),c.changedLineRanges(),c.oldLineRanges()))
+                        .orElse(new ChangedFile(path,null,"UNKNOWN",List.of(),List.of()))).distinct().toList());
     }
 
+    private static String relativePath(Path root,String file) {
+        if(file==null)return null;var path=Path.of(file).normalize();
+        return (path.isAbsolute() && path.startsWith(root)?root.relativize(path):path).toString().replace('\\','/');
+    }
     static List<Evidence> trace(
             Seed seed,
             String side,

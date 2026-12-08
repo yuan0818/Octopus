@@ -8,8 +8,8 @@ import java.io.IOException;
 public final class AssertionDeserializer extends ValueDeserializer<TestingModel.Assertion> {
     @Override public TestingModel.Assertion deserialize(JsonParser parser,DeserializationContext context) {
         JsonNode node=context.readTree(parser);
-        if("JSON_EQUALS".equals(node.path("kind").asText()) && !node.has("expected"))
-            return context.reportInputMismatch(TestingModel.Assertion.class,"JSON_EQUALS 缺少 expected；显式 null 是有效预期");
+        if(java.util.Set.of("JSON_EQUALS", "JSON_CONTAINS").contains(node.path("kind").asText()) && !node.has("expected"))
+            return context.reportInputMismatch(TestingModel.Assertion.class,"值比较缺少 expected；显式 null 是有效预期");
         return new TestingModel.Assertion(text(node,"id"),text(node,"kind"),text(node,"path"),
                 node.has("expected")?context.readTreeAsValue(node.get("expected"),Object.class):null);
     }

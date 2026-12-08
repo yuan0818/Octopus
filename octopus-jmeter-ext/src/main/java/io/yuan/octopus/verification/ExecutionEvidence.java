@@ -100,7 +100,7 @@ public final class ExecutionEvidence {
             var result = new LinkedHashMap<String, Object>();
             boolean sensitiveCheck = sensitive(Objects.toString(map.get("path"), "")) || Boolean.TRUE.equals(map.get("sensitive"));
             map.forEach((key, child) -> result.put(String.valueOf(key), sensitive(String.valueOf(key))
-                    || sensitiveCheck && ("actual".equals(key) || "expected".equals(key)) ? mask() : clean(child)));
+                    || sensitiveCheck && ("actual".equals(key) || "expected".equals(key) || "value".equals(key)) ? mask() : clean(child)));
             return result;
         }
         if (value instanceof Collection<?> list) return list.stream().map(this::clean).toList();
@@ -239,6 +239,24 @@ public final class ExecutionEvidence {
             bounded.add(row);
         }
         return bounded;
+    }
+
+    /** Captures one actual SQL/Redis attempt, including retries, without retaining connection credentials. */
+    public Map<String,Object> datastoreAttempt(String file,Policy policy,Map<String,Object> attempt) {
+        var row=new LinkedHashMap<String,Object>();
+        for(String key:List.of("startedAt","elapsedMillis","status","errorType","resultPresent"))if(attempt.containsKey(key))row.put(key,attempt.get(key));
+        row.put("query",capture(file,policy,JSON.toJson(attempt.get("query")),null,"application/json",false,false));
+        if(Boolean.TRUE.equals(attempt.get("resultPresent"))) {
+            Object result=attempt.get("result");String raw=result instanceof String text?text:JSON.toJson(result);
+            String contentType="application/json";
+            try {JsonParser.parseString(raw);}catch(JsonParseException invalid){contentType="text/plain";}
+            var query=(Map<?,?>)attempt.get("query");
+            if("REDIS".equals(query.get("kind")) && (sensitive(Objects.toString(query.get("key"),"")) || sensitive(Objects.toString(query.get("field"),"")))) {
+                remember(raw); // Scalar tokens must be masked even when the key, rather than a JSON property, identifies them.
+            }
+            row.put("result",capture(file,policy,raw,null,contentType,false,false));
+        }
+        return row;
     }
 
     /** Cuts text to at most maxBytes of UTF-8 without splitting a character. */

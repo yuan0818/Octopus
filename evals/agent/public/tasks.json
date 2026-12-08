@@ -1,0 +1,16 @@
+[
+  {"id":"catalog-branches","family":"catalog","split":"dev","goal":"为任务查询建立能区分正常结果与不存在资源的自动化测试。自行确定输入、步骤与业务断言。"},
+  {"id":"catalog-isolation","family":"catalog","split":"dev","goal":"验证分析端点查询的项目与版本隔离，避免合法结果掩盖越界数据。"},
+  {"id":"inventory-lifecycle","family":"inventory","split":"dev","goal":"验证项目从创建到更新、删除的完整生命周期。确认写入真实生效，并清理自己创建的数据。"},
+  {"id":"inventory-boundary","family":"inventory","split":"dev","goal":"验证库存数量的输入边界，保证无效输入不会产生新项目。"},
+  {"id":"authorization-identity","family":"authorization","split":"dev","goal":"验证项目读取必须经过身份认证，并且失败时不泄漏项目内容。"},
+  {"id":"authorization-owner","family":"authorization","split":"dev","goal":"验证两个用户之间的资源访问隔离，能够发现跨用户读取。"},
+  {"id":"pagination-completeness","family":"pagination","split":"holdout","goal":"为分页查询设计完整性验证，发现静默丢失记录的问题。"},
+  {"id":"pagination-uniqueness","family":"pagination","split":"holdout","goal":"验证跨页读取的记录唯一性和遍历终止，避免重复数据混入结果。"},
+  {"id":"orders-idempotency","family":"orders","split":"holdout","goal":"验证重复提交订单时业务只发生一次，库存与收费保持一致。"},
+  {"id":"orders-cancellation","family":"orders","split":"holdout","goal":"验证订单取消的状态转换和重复取消保护，确保库存不会凭空增加。"},
+  {"id":"pricing-arithmetic","family":"pricing","split":"holdout","goal":"验证优惠金额计算及返回值类型，发现计算错误或类型退化。"},
+  {"id":"pricing-business-rejection","family":"pricing","split":"holdout","goal":"验证报价的业务拒绝路径，能够区分 HTTP 成功与业务成功。"},
+  {"id":"async-progress","family":"async","split":"holdout","goal":"验证异步作业从接受到完成的状态链，避免提前宣告完成。"},
+  {"id":"async-completion","family":"async","split":"holdout","goal":"验证异步作业最终交付可用结果，在规定预算内发现一直运行的任务。"}
+]

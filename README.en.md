@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [Agent architecture](AGENT_ARCHITECTURE.md) | [Business testing](octopus-scenario-runner/BUSINESS_TESTING.md)
 
-Octopus connects source code, API contracts, call chains, test cases, and execution evidence at a fixed code version. Delegate API documentation, test generation, code review, and change regression through the Agent workspace, then inspect, edit, and execute in the professional console with traceable evidence.
+Octopus connects source code, API contracts, call chains, test cases, and execution evidence at a fixed code version. Delegate API documentation, test generation, code review, and precision testing through the Agent workspace, then inspect, edit, and execute in the professional console with traceable evidence.
 
 ## From a goal to inspectable results
 
@@ -37,7 +37,7 @@ Available built-in tasks:
 | Diagnose a run (`@诊断运行`) | Analyze execution evidence and failure causes |
 | Analyze repository (`@分析仓库`) | Produce background reports with sources and unresolved questions |
 | Query background (`@查询背景`) | Query adopted knowledge for the selected version |
-| Change regression (`@变更回归`) | Analyze impact, confirm execution, and summarize batch regression |
+| Precision testing (`@精准测试`, alias `@变更回归`) | Assess impact and property-level coverage, fill gaps, then confirm and execute a frozen test selection |
 | Code review (`@代码审查`) | Review the selected version and entry point, retaining findings and coverage gaps |
 
 The workspace advances through bounded, sequential tasks with persisted checkpoints and child-task identifiers. Results remain accessible after closing the page. Case generation does not automatically call the system under test; execution authorization and draft adoption are separate actions.
@@ -285,6 +285,8 @@ OCTOPUS_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef \
 ```
 
 PSI has separate [golden fixtures](jvm-project-analyzer/golden/README.md). Its [scheduled workflow](.github/workflows/psi-golden.yml) runs only when the repository variable `IDEA_DOWNLOAD_URL` is configured.
+
+The [Agent effectiveness evaluation suite](evals/agent/README.md) includes 64 fixed regressions, 3 native regression tasks, 14 autonomous planning tasks, and 22 valid fault variants. It supports independent source/execution verification, paired reference/faulty targets, family-level holdouts, repeated-trial statistics, and cost telemetry. Run `python3 evals/agent/run.py self-check` to calibrate the evaluator and `replay` to verify production constraints. Agent results and human calibration are reported separately. [SQL / Redis verification](evals/datastore/README.md) adds isolated native generation and real MySQL, Redis, and JMeter experiments for entity correlation, counts, cache state, and TTL.
 
 ## Documentation
 

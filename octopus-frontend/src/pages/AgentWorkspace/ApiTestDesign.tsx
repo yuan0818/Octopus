@@ -11,7 +11,7 @@ export function ApiTestDesign({ data }: { data: Record<string, unknown> }) {
   const items = data.testItems as TestItem[];
   const sources = (data.sources || []) as Evidence[];
   const questions = (data.questions || []) as string[];
-  const reads = (data.reads || []) as { action: string; targets: string[]; sourceCount: number }[];
+  const reads = (data.reads || []) as { action: string; targets: string[]; sourceCount: number; result?: { capturedAt?: string; digest?: string; tables?: { name: string; ddl: string }[]; responses?: Record<string, { path: string; type: string; limitation: string }[]>; complete?: boolean; fields?: { callId: string; path: string; state: string; reason: string }[] } }[];
   return <div className="aw-test-design">
     <p>{data.state === 'ANALYZING' ? '取证记录已保存，测试设计尚未完成' : `${items.length} 项测试设计 · 待审阅 · 尚未执行`}</p>
     {items.map(item => <details key={item.id}>
@@ -22,6 +22,9 @@ export function ApiTestDesign({ data }: { data: Record<string, unknown> }) {
       {item.evidenceIds.map(id => sources.find(source => source.id === id)).filter((s): s is Evidence => !!s).map(s => <details key={s.id}><summary>{s.filePath}:{s.lineStart}–{s.lineEnd}{s.truncated ? '（部分内容）' : ''}</summary><pre>{s.text}</pre></details>)}
     </details>)}
     {!!questions.length && <div><h4>覆盖缺口与待确认</h4><ul>{questions.map((q, index) => <li key={index}>{q}</li>)}</ul></div>}
-    <details><summary>取证过程 · {reads.length} 次查询 · {sources.length} 份源码证据</summary><ol>{reads.map((read, index) => <li key={index}>{read.action === 'READ_API' ? '接口契约' : read.action === 'SEARCH_FILES' ? '检索文件' : '实现文件'}：{read.targets.join('、')}</li>)}</ol></details>
+    {reads.filter(read => read.action === 'READ_RESPONSE_FIELDS').map((read, index) => <details key={`fields-${index}`}><summary>完整响应字段清单 · {read.targets.join('、')}</summary>{Object.entries(read.result?.responses || {}).map(([status, fields]) => <div key={status}><strong>HTTP {status} · {fields.length} 个字段/结构检查点</strong><ul>{fields.map((field, i) => <li key={i}>{field.path} · {field.type}{field.limitation ? ` · ${field.limitation}` : ''}</li>)}</ul></div>)}</details>)}
+    {reads.filter(read => read.action === 'READ_DATASTORE_SCHEMA').map((read, index) => <details key={`ddl-${index}`}><summary>DDL 结构取证 · {read.targets.join('、')} · {read.result?.capturedAt}</summary>{read.result?.tables?.map(table => <details key={table.name}><summary>{table.name}</summary><pre>{table.ddl}</pre></details>)}<small>结构摘要：{read.result?.digest}</small></details>)}
+    {reads.filter(read => read.action === 'CHECK_RESPONSE_COVERAGE').map((read, index) => <details key={`coverage-${index}`} open><summary>完整响应字段覆盖 · {read.targets.join('、')} · {read.result?.complete ? '完整' : '存在缺口，不能宣称完整一致'}</summary><table><thead><tr><th>调用</th><th>响应字段</th><th>覆盖</th><th>缺口</th></tr></thead><tbody>{read.result?.fields?.map((field, i) => <tr key={i}><td>{field.callId}</td><td>{field.path}</td><td>{field.state === 'DATASTORE' ? '存储比较' : field.state === 'CONTRACT' ? '契约值检查' : '未覆盖'}</td><td>{field.reason}</td></tr>)}</tbody></table></details>)}
+    <details><summary>取证过程 · {reads.length} 次查询 · {sources.length} 份源码证据</summary><ol>{reads.map((read, index) => <li key={index}>{read.action === 'READ_API' ? '接口契约' : read.action === 'SEARCH_FILES' ? '检索文件' : read.action === 'READ_DATASTORE_SCHEMA' ? '读取 DDL' : read.action === 'CHECK_RESPONSE_COVERAGE' ? '响应覆盖检查' : read.action === 'READ_RESPONSE_FIELDS' ? '枚举完整响应字段' : read.action === 'BLOCK_DATASTORE_DESIGN' ? '保存被阻断的查询设计' : '实现文件'}：{read.targets.join('、')}</li>)}</ol></details>
   </div>;
 }

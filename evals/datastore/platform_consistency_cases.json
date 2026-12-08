@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "task": "octopus-analysis-task-response-consistency",
+  "fields": [
+    {"responsePath": "$.body.data.branch", "sqlColumn": "branch", "redisPath": "$.value.data.branch"},
+    {"responsePath": "$.body.data.currentStep", "sqlColumn": "current_step", "redisPath": "$.value.data.currentStep"}
+  ],
+  "faults": [
+    {"mode": "API_BRANCH", "expectedDetector": "SQL"},
+    {"mode": "API_CURRENT_STEP", "expectedDetector": "SQL"},
+    {"mode": "CACHE_BRANCH", "expectedDetector": "REDIS"},
+    {"mode": "CACHE_CURRENT_STEP", "expectedDetector": "REDIS"},
+    {"mode": "BOTH_BRANCH", "expectedDetector": "SQL"}
+  ],
+  "invariants": ["one HTTP request per run", "same frozen scenario for all faults", "real business task unchanged", "old count and status oracle misses these faults", "connection errors are not detections", "restore REFERENCE"]
+}

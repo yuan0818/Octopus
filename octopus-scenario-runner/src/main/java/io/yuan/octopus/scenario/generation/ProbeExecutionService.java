@@ -124,7 +124,7 @@ public class ProbeExecutionService {
             if (s.ir().cleanup() != null) s.ir().cleanup().forEach(c -> allCalls.add(c.call()));
             for (var step : allCalls) for (var assertion : DatastoreChecks.of(step)) {
                 require(contexts != null, "数据侧检查需要项目上下文服务");
-                var check = DatastoreChecks.plan(assertion);
+                for(var check : DatastoreChecks.reads(assertion))
                 connections.put(DatastoreChecks.key(check.connection()), contexts.runtimeConnection(check.connection(), namespaced.environment(), check.kind()));
             }
             var initial = namespaced.initialContext() == null ? Map.<String, Object>of() : namespaced.initialContext();

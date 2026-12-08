@@ -15,7 +15,7 @@ import java.util.*;
 public final class CaseOutputSchemas {
     private CaseOutputSchemas() {}
 
-    public static final String VERSION = "schema@1";
+    public static final String VERSION = "schema@2";
     public static final String PLAN_NEW = "case_plan_new";
     public static final String PLAN_REVISE = "case_plan_revise";
     public static final String MATERIALIZE = "case_materialize";
@@ -59,7 +59,7 @@ public final class CaseOutputSchemas {
                     "data", array(DATA_ENTRY),
                     "slots", array(SLOT_ENTRY),
                     "rejectionStatus", type("integer"),
-                    "assertions", array(object("kind", oneOf("JSON_EQUALS", "JSON_EXISTS"), "path", string(), "expected", LITERAL)),
+                    "assertions", array(object("kind", oneOf("JSON_EQUALS", "JSON_EXISTS", "JSON_CONTAINS"), "path", string(), "expected", LITERAL)),
                     "intentionallyViolatedRule", nullable("string"),
                     "rationale", string(),
                     "evidence", array(string()),

@@ -154,6 +154,8 @@ class BusinessImpactPipelineIntegrationTest {
             assertArrayEquals(new int[] {3, 3}, report.evidence().getFirst().ranges().getFirst());
             assertEquals("PARTIAL", report.coverage());
             assertTrue(report.warnings().contains("UNSUPPORTED_CHANGED_FILE:policy.yaml"));
+            assertTrue(report.changedFiles().stream().anyMatch(f->"policy.yaml".equals(f.path())));
+            assertTrue(report.changedFiles().stream().anyMatch(f->"Login.java".equals(f.path()) && !f.oldRanges().isEmpty()));
             var store = new BusinessKnowledgeStore(driver);
             var login = TestingFixtures.login();
             store.saveOperation(

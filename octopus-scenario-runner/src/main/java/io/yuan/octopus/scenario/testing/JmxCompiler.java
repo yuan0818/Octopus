@@ -168,7 +168,7 @@ public class JmxCompiler {
                 tag(timer, "org.apache.jmeter.timers.gui.ConstantTimerGui");
                 guardTree.add(timer);
             }
-            for (var check : DatastoreChecks.of(step)) if ("KAFKA".equals(DatastoreChecks.plan(check).kind()))
+            for (var check : DatastoreChecks.of(step)) if (DatastoreChecks.KIND.equals(check.kind()) && "KAFKA".equals(DatastoreChecks.plan(check).kind()))
                 verification(sequence, ir, step, check, true, sourceMap);
             // Phase 2.1：轮询时把预处理与请求放进 While 循环；条件变量由 guard 初始化、assert 在最后一轮置 false
             var requestTree = sequence;
@@ -268,7 +268,11 @@ public class JmxCompiler {
                             + "#"
                             + ir.testPointId());
             sourceMap.put(guard.getName(), sourceMap.get(sampler.getName()));
-            for (var check : DatastoreChecks.of(step)) verification(sequence, ir, step, check, false, sourceMap);
+            for(var a:DatastoreChecks.of(step))if(DatastoreChecks.RESPONSE.equals(a.kind())) responseVerification(sequence,ir,step,a,sourceMap);
+            var datastoreChecks=DatastoreChecks.of(step).stream().filter(a->DatastoreChecks.KIND.equals(a.kind())).toList();
+            var plans=datastoreChecks.stream().map(DatastoreChecks::plan).toList();
+            for(var queryGroup:io.yuan.octopus.verification.VerificationBatch.groups(plans))
+                verification(sequence,ir,step,queryGroup.stream().map(datastoreChecks::get).toList(),false,sourceMap);
             if (ir.executionSteps() != null) {
                 var commit = new JSR223Sampler();
                 commit.setName("complete:" + step.id());
@@ -325,18 +329,36 @@ public class JmxCompiler {
 
     private static void verification(org.apache.jorphan.collections.HashTree sequence, TestIR ir, Step step,
                                      Assertion assertion, boolean capture, Map<String,String> sourceMap) {
+        verification(sequence,ir,step,List.of(assertion),capture,sourceMap);
+    }
+    private static void verification(org.apache.jorphan.collections.HashTree sequence, TestIR ir, Step step,
+                                     List<Assertion> assertions, boolean capture, Map<String,String> sourceMap) {
+        var assertion=assertions.getFirst();
         var check = DatastoreChecks.plan(assertion);
         var sensitive = new TreeSet<String>();
         ir.initialContext().forEach((key, value) -> { if (value.sensitive()) sensitive.add(key); });
         ir.steps().forEach(s -> s.outputs().forEach(o -> { if (o.sensitive()) sensitive.add(o.key()); }));
         var payload = Map.of("plan", check, "connectionKey", DatastoreChecks.key(check.connection()),
-                "markerKey", step.id() + ":" + assertion.id(), "capture", capture, "checkId", assertion.id(), "sensitiveContextKeys", sensitive);
+                "markerKey", step.id() + ":" + assertion.id(), "capture", capture, "checkId", assertion.id(), "sensitiveContextKeys", sensitive,
+                "responseOutputs",step.outputs(),"checks",assertions.stream().map(a->Map.of("id",a.id(),"plan",DatastoreChecks.plan(a))).toList());
         var sampler = new JSR223Sampler();
         sampler.setName((capture ? "observe:" : "verify:") + step.id() + ":" + assertion.id());
         script(sampler, "verify.groovy", Base64.getEncoder().encodeToString(canonical(payload).getBytes(StandardCharsets.UTF_8)), "octopus-verify-v1");
         tag(sampler, "org.apache.jmeter.testbeans.gui.TestBeanGUI");
         sequence.add(sampler);
         sourceMap.put(sampler.getName(), ir.flowId() + "@" + ir.flowRevision() + "/" + step.id() + "#" + ir.testPointId() + "/" + assertion.id());
+    }
+
+    private static void responseVerification(org.apache.jorphan.collections.HashTree sequence,TestIR ir,Step step,Assertion assertion,Map<String,String> sourceMap) {
+        var plan=DatastoreChecks.response(assertion);var keys=new LinkedHashMap<String,String>();
+        plan.reads().forEach(r->keys.put(r.id(),DatastoreChecks.key(r.connection())));
+        var sensitive=new TreeSet<String>();ir.initialContext().forEach((k,v)->{if(v.sensitive())sensitive.add(k);});
+        ir.steps().forEach(s->s.outputs().forEach(o->{if(o.sensitive())sensitive.add(o.key());}));
+        var payload=Map.of("plan",plan,"connectionKeys",keys,"checkId",assertion.id(),"callId",step.id(),"sensitiveContextKeys",sensitive);
+        var sampler=new JSR223Sampler();sampler.setName("verify:"+step.id()+":"+assertion.id());
+        script(sampler,"verify-response.groovy",encode(payload),"octopus-verify-response-v1");
+        tag(sampler,"org.apache.jmeter.testbeans.gui.TestBeanGUI");sequence.add(sampler);
+        sourceMap.put(sampler.getName(),ir.flowId()+"@"+ir.flowRevision()+"/"+step.id()+"#"+ir.testPointId()+"/"+assertion.id());
     }
 
     private static synchronized void initialize() {

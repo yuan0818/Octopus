@@ -19,7 +19,7 @@ export interface AgentContext {
 }
 export interface AgentMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: string; files: string[]; turnId: string }
 export interface AgentMemory { id: string; content: string; context: AgentContext; sourceSessionId: string; sourceMessageId: string; state: string; createdAt: string; supersedes?: string }
-export interface AgentTask { id: string; plan: { action: string; goal: string; reason: string }; state: string; childId?: string; result?: string; executionApproved: boolean; policy?: { phase: string; validator: string; completion: string; observation: boolean; automaticRetry: boolean }; recoveryAttempts?: number }
+export interface AgentTask { id: string; plan: { action: string; goal: string; reason: string }; state: string; childId?: string; result?: string; executionApproved: boolean; precisionSelection?: { digest: string; impact: { testPoints: { flowId: string; flowRevision: number; testPointId: string; reason: string }[] }; assessment: Record<string, unknown> }; policy?: { phase: string; validator: string; completion: string; observation: boolean; automaticRetry: boolean }; recoveryAttempts?: number }
 export interface AgentTurn {
   id: string; goal: string; context: AgentContext; state: string; phase: string; error?: string;
   delivery?: { state: string; total: number; reviewable: number; executed: boolean };

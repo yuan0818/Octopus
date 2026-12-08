@@ -47,6 +47,8 @@ import {
 } from "../../api/businessTesting";
 import AgentEntry from "../AgentWorkspace/AgentEntry";
 import FlowEditor from "./FlowEditor";
+import type { VerificationPlan } from "../../api/verification";
+import { expectationLabels, expectationValueLabel } from "./verificationModel";
 import ApiCatalog from "./ApiCatalog";
 
 import ProjectContextPanel from "./ProjectContextPanel";
@@ -1261,7 +1263,9 @@ export default function BusinessTestingPage() {
                         ?.assertions[n.id] || []
                     ).map((a) => (
                       <p key={a.id}>
-                        {a.kind === "STATUS_EQUALS"
+                        {a.kind === "DATASTORE_RESPONSE" ? "完整响应与存储一致：递归比较全部字段、空值和集合（映射见调用详情）" : a.kind === "DATASTORE_VERIFY"
+                          ? `${(a.expected as VerificationPlan).kind} · ${(a.expected as VerificationPlan).description}：${(a.expected as VerificationPlan).expect.path} ${expectationLabels[(a.expected as VerificationPlan).expect.operator]} ${expectationValueLabel(a.expected as VerificationPlan)}`
+                          : a.kind === "STATUS_EQUALS"
                           ? `响应状态码应为 ${a.expected}`
                           : a.kind === "JSON_EXISTS"
                             ? `响应应包含 ${a.path}`

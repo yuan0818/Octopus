@@ -1,0 +1,27 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: octopus-validation-redis
+    command: [redis-server, --save, "", --appendonly, "no"]
+    restart: unless-stopped
+    networks: [octopus]
+  cache:
+    image: python:3.13-alpine
+    container_name: octopus-validation-cache
+    command: [python, -u, /app/cache.py]
+    environment:
+      REDIS_HOST: octopus-validation-redis
+      UPSTREAM_URL: http://api:8080
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./platform_cache.py:/app/cache.py:ro
+    ports:
+      - "127.0.0.1:18088:8088"
+    read_only: true
+    restart: unless-stopped
+    depends_on: [redis]
+    networks: [octopus]
+networks:
+  octopus:
+    external: true
+    name: octopus-all_default

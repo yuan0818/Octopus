@@ -15,6 +15,20 @@ import static org.junit.jupiter.api.Assertions.*;
 class RequestEvidenceTest {
     @TempDir Path directory;
 
+    @Test void datastoreAttemptsSurviveEvidenceMergeAndReportSerialization() throws Exception {
+        Files.writeString(directory.resolve("requests.jsonl"), """
+                {"label":"verify:call:cache","timestamp":10,"threadName":"worker","datastore":{"attemptCount":2,"omittedAttempts":0,"attempts":[{"status":"RETURNED","resultPresent":true,"query":{"body":"GET key"},"result":{"body":"null"}},{"status":"RETURNED","resultPresent":true,"query":{"body":"GET key"},"result":{"body":"ready"}}]}}
+                {"label":"verify:call:cache","timestamp":10,"threadName":"worker","checks":[{"id":"cache","result":"PASS"}]}
+                """);
+        var jtl=directory.resolve("results.jtl");
+        Files.writeString(jtl,"timeStamp,elapsed,label,responseCode,threadName,success\n10,250,verify:call:cache,200,worker,true\n");
+        var sample=JmeterProcessExecutor.readSamples(jtl).getFirst();
+        assertEquals(2,sample.datastore().attemptCount());assertEquals(2,sample.datastore().attempts().size());
+        assertEquals("null",((Map<?,?>)sample.datastore().attempts().getFirst().get("result")).get("body"));
+        assertEquals("PASS",sample.checks().getFirst().result());
+        assertTrue(TestingJson.canonical(sample).contains("datastore"));
+    }
+
     @Test void capturesResponseAndEveryOracleIncludingNullMissingAndFailures() throws Exception {
         var prev = new HTTPSampleResult();
         prev.setSampleLabel("step:call"); prev.setStampAndTime(1234, 25); prev.setThreadName("worker-1");

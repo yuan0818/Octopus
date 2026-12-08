@@ -1,0 +1,716 @@
+{
+  "schemaVersion": 1,
+  "version": "agent-v2.1",
+  "replay": [
+    {
+      "id": "source-snapshot",
+      "stage": "SOURCE",
+      "title": "固定提交不受工作区变化影响",
+      "checks": [
+        {
+          "module": "code-intelligence",
+          "test": "io.yuan.octopus.service.LocalAnalysisSnapshotsTest.analyzesCommitObjectsDespiteModifiedDeletedAndUntrackedWorkspaceFiles"
+        }
+      ]
+    },
+    {
+      "id": "source-cross-module",
+      "stage": "SOURCE",
+      "title": "跨模块按行读取源码并保留坐标",
+      "checks": [
+        {
+          "module": "code-intelligence",
+          "test": "io.yuan.octopus.service.RepositoryExplorationServiceTest.rawExplorationReachesUnindexedModuleAndKeepsOriginalCoordinates"
+        }
+      ]
+    },
+    {
+      "id": "source-scope",
+      "stage": "SOURCE",
+      "title": "符号查询固定仓库分支提交",
+      "checks": [
+        {
+          "module": "code-intelligence",
+          "test": "io.yuan.octopus.service.RepositorySymbolServiceTest.sqlLookupPinsRepositoryBranchCommitEscapesWildcardsAndPaginates"
+        }
+      ]
+    },
+    {
+      "id": "contract-conditional",
+      "stage": "DOCUMENTATION",
+      "title": "条件规则不覆盖声明契约",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.ApiDocumentationExplorationTest.documentsCrossModuleRulesWithEvidenceAndTheirConditionsWithoutChangingContract"
+        }
+      ]
+    },
+    {
+      "id": "source-fabrication",
+      "stage": "DOCUMENTATION",
+      "title": "虚构证据不能完成探索",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.ApiDocumentationExplorationTest.rejectsSearchOnlyOrInventedEvidenceAndDoesNotClaimCompleteOnModelFailure"
+        }
+      ]
+    },
+    {
+      "id": "source-version",
+      "stage": "DOCUMENTATION",
+      "title": "同名证据不得混用其他版本",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.ApiDocumentationExplorationTest.preventsMixingOtherCommitEvenWhenPathAndEvidenceIdMatch"
+        }
+      ]
+    },
+    {
+      "id": "design-branches",
+      "stage": "DESIGN",
+      "title": "正常与404分离且保留null和来源",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.HarnessRemediationTest.normalAndAbsentTaskAreSeparateExecutionsWithPreservedNullAndSource"
+        }
+      ]
+    },
+    {
+      "id": "design-tampering",
+      "stage": "MATERIALIZATION",
+      "title": "改写状态码或输入不能通过语义校验",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.HarnessRemediationTest.changingOnlyStatusOrNullOrInputCannotPassSemanticGate"
+        }
+      ]
+    },
+    {
+      "id": "null-presence",
+      "stage": "MATERIALIZATION",
+      "title": "显式null与遗漏expected保持区别",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.HarnessRemediationTest.explicitNullSurvivesHttpAndPersistenceButMissingExpectedFails"
+        }
+      ]
+    },
+    {
+      "id": "design-resume",
+      "stage": "RECOVERY",
+      "title": "非法JSON后恢复已保存设计",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.ApiTestPlanningServiceTest.savedBatchSurvivesLaterInvalidJsonAndResumesWithoutRereadingSources"
+        }
+      ]
+    },
+    {
+      "id": "repair-budget",
+      "stage": "RECOVERY",
+      "title": "截断分类和累计预算跨恢复保留",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.HarnessRemediationTest.repairDiagnosticsDistinguishTruncationSyntaxAndSemanticAndSurviveResume"
+        }
+      ]
+    },
+    {
+      "id": "search-pagination",
+      "stage": "SOURCE",
+      "title": "保留分页cursor并仅在完成后清除",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.HarnessRemediationTest.pendingSearchRetainsCursorAndClearsOnlyAfterLastPage"
+        }
+      ]
+    },
+    {
+      "id": "source-budget",
+      "stage": "RECOVERY",
+      "title": "探索总预算不能被恢复重置",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.ApiDocumentationExplorationTest.budgetStopsSaveProgressAndResumeWithoutExceedingLifetimeLimit"
+        }
+      ]
+    },
+    {
+      "id": "design-no-probe",
+      "stage": "GENERATION",
+      "title": "纯生成不发送业务探测",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.generation.CaseGenerationEngineTest.staticModeNeverProbes"
+        }
+      ]
+    },
+    {
+      "id": "recovery-no-rerun",
+      "stage": "RECOVERY",
+      "title": "检查点恢复不重复派发探测",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.generation.CaseGenerationEngineTest.recoveryFromAnyCheckpointNeverResubmitsAProbe"
+        }
+      ]
+    },
+    {
+      "id": "runtime-fail-complete",
+      "stage": "EXECUTION",
+      "title": "请求已返回但断言失败仍为FAIL",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.HarnessRemediationTest.receivedHttpFailureIsCompleteEvenIfSuccessOnlyMarkerIsMissing"
+        }
+      ]
+    },
+    {
+      "id": "runtime-null",
+      "stage": "EXECUTION",
+      "title": "运行时区分null与字段缺失",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.AssertTemplateTest.explicitNullDiffersFromMissingResponseField"
+        }
+      ]
+    },
+    {
+      "id": "runtime-context",
+      "stage": "EXECUTION",
+      "title": "上下文预期不被实际响应替换",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.AssertTemplateTest.contextOraclesCompareExistingVariablesWithoutReplacingExpectationsFromResponses"
+        }
+      ]
+    },
+    {
+      "id": "runtime-property",
+      "stage": "EXECUTION",
+      "title": "数组包含仅匹配指定业务属性",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.AssertTemplateTest.wildcardMembershipComparesOnlyTheSelectedPropertyRegardlessOfIndex"
+        }
+      ]
+    },
+    {
+      "id": "observer-boundary",
+      "stage": "OBSERVER",
+      "title": "Observer只消费执行结论且不自动重跑",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.WorkspaceRecoveryTest.onlyRuntimeVerdictsAreObserversAndBusinessRunsAreNeverAutomaticallyRetried"
+        }
+      ]
+    },
+    {
+      "id": "knowledge-version",
+      "stage": "KNOWLEDGE",
+      "title": "已采用背景不跨版本复用",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.RepositoryKnowledgeChatTest.rejectsQuestionsPinnedToAnOutdatedAdoptedReport"
+        }
+      ]
+    },
+    {
+      "id": "runtime-gap",
+      "stage": "DESIGN",
+      "title": "执行前条件与源码缺口分开",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.HarnessRemediationTest.typedGapsSeparateRuntimeAndOptionalConditionsWithoutStringEquality"
+        }
+      ]
+    },
+    {
+      "id": "datastore-sql-null",
+      "stage": "EXECUTION",
+      "title": "SQL NULL 过滤与参数位置正确",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.DatastoreQueryTest.nullFilterDoesNotConsumeAPlaceholderAndNullIsNotMissing"
+        }
+      ]
+    },
+    {
+      "id": "datastore-path-semantics",
+      "stage": "EXECUTION",
+      "title": "区分字段缺失、显式 null 和错误容器类型",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.DatastoreQueryTest.missingPathNullAndWrongContainerAreDifferent"
+        }
+      ]
+    },
+    {
+      "id": "datastore-redis-scalar",
+      "stage": "EXECUTION",
+      "title": "Redis EXISTS 和 TTL 禁止空洞存在性断言",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.DatastoreQueryTest.scalarRedisCommandsCannotUseExistenceAsBusinessOracle"
+        }
+      ]
+    },
+    {
+      "id": "datastore-count-oracle",
+      "stage": "EXECUTION",
+      "title": "COUNT 与字段选择必须匹配有效预期",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.DatastoreQueryTest.countAndSelectedColumnsCannotUseVacuousOrImpossiblePaths"
+        }
+      ]
+    },
+    {
+      "id": "datastore-closed-json",
+      "stage": "EXECUTION",
+      "title": "拒绝额外 SQL 脚本和隐式类型转换",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.DatastoreQueryTest.generatedJsonCannotSmuggleSqlOrCoerceBooleanFields"
+        }
+      ]
+    },
+    {
+      "id": "datastore-variable-type",
+      "stage": "EXECUTION",
+      "title": "Redis 标量的预期变量类型受约束",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.DatastoreQueryTest.expectedContextTypeMustMatchRedisScalarSemantics"
+        }
+      ]
+    },
+    {
+      "id": "datastore-native-design",
+      "stage": "DESIGN",
+      "title": "SQL Redis 从设计保留到 IR 和 JMX",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreDesignTest.generatedSqlAndRedisSurviveDesignCompilationAndRuntimeOrdering"
+        }
+      ]
+    },
+    {
+      "id": "datastore-source-boundary",
+      "stage": "DESIGN",
+      "title": "禁止虚构连接和未来或敏感输出",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreDesignTest.inventedConnectionFutureVariableAndSensitiveOutputAreRejected"
+        }
+      ]
+    },
+    {
+      "id": "datastore-context",
+      "stage": "DESIGN",
+      "title": "查询变量来自已声明环境",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreDesignTest.configuredQueryOnlyVariableIsDeclaredButNotInvented"
+        }
+      ]
+    },
+    {
+      "id": "datastore-oracle-preservation",
+      "stage": "DESIGN",
+      "title": "后续补全不能删除或改写数据预期",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreDesignTest.laterFillingCannotDropOrRewriteGeneratedDatastoreOracle"
+        }
+      ]
+    },
+    {
+      "id": "datastore-missing-schema",
+      "stage": "GENERATION",
+      "title": "未选目标表时列出实际表目录并阻止模型生成",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.VerificationControllerTest.tableSelectionIsRequiredBeforeCallingModel"
+        }
+      ]
+    },
+    {
+      "id": "datastore-model-scope",
+      "stage": "GENERATION",
+      "title": "模型不能夹带查询文本或越权连接",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.VerificationControllerTest.generatedSqlCannotSmuggleIgnoredQueryOrForeignConnection"
+        }
+      ]
+    },
+    {
+      "id": "api-datastore-response-values",
+      "stage": "EXECUTION",
+      "title": "记录存在但 API 字段不符应失败，并拒绝重复实体",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.ResponseConsistencyTest.countPassesButIndependentResponseComparisonDetectsWrongValueAndDuplicates"
+        }
+      ]
+    },
+    {
+      "id": "api-datastore-weak-oracles",
+      "stage": "EXECUTION",
+      "title": "一致性拒绝 COUNT 和期望值过滤，保留合法存在性",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.ResponseConsistencyTest.consistencyRejectsWeakOrTautologicalQueriesWithoutBreakingBusinessCounts"
+        }
+      ]
+    },
+    {
+      "id": "api-redis-response-types",
+      "stage": "EXECUTION",
+      "title": "Redis 与当前响应比较保持类型与缺失语义",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.ResponseConsistencyTest.redisUsesResponseValuesAndPreservesTypeAndMissingValueSemantics"
+        }
+      ]
+    },
+    {
+      "id": "api-datastore-response-provenance",
+      "stage": "DESIGN",
+      "title": "禁止环境和上游变量冒充本次响应",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreResponseTest.responseMustBeCurrentNonSensitiveOutputNotEnvironmentOrUpstream"
+        }
+      ]
+    },
+    {
+      "id": "api-datastore-response-ir",
+      "stage": "DESIGN",
+      "title": "生成到 IR 保留响应比较并禁止错误预期来源",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreResponseTest.designCompilationCannotTreatAnEnvironmentValueAsCurrentResponse"
+        }
+      ]
+    },
+    {
+      "id": "api-datastore-response-schema",
+      "stage": "GENERATION",
+      "title": "模型结构化输出仅允许当前响应字段用于值查询",
+      "checks": [
+        {
+          "module": "octopus-review-agent",
+          "test": "io.yuan.octopus.review.service.VerificationOutputSchemasTest.responseComparisonsOnlyUseExplicitCurrentOutputsOnValueQueries"
+        }
+      ]
+    },
+    {
+      "id": "api-datastore-entity-binding",
+      "stage": "DESIGN",
+      "title": "一致性查询不能关联无关环境实体",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreResponseTest.identityMustBeLinkedToTheCurrentRequestOrResponse"
+        }
+      ]
+    },
+    {
+      "id": "model-nested-json-diagnostic",
+      "stage": "GENERATION",
+      "title": "嵌套 JSON 拒绝时给出括号位置且不泄露值",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.RepositoryModelJsonTest.missingNestedClosureReportsPositionWithoutRepairingOrLeakingValues"
+        }
+      ]
+    },
+    {
+      "id": "datastore-batch-sql",
+      "stage": "EXECUTION",
+      "title": "一次 SQL 读取多列并保留逐字段判定",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.VerificationBatchTest.oneSqlReadFetchesBothColumnsAndPreservesBothOracles"
+        }
+      ]
+    },
+    {
+      "id": "datastore-batch-redis",
+      "stage": "EXECUTION",
+      "title": "同一个 Redis JSON 查询复用结果并隔离不同读取",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.VerificationBatchTest.redisJsonFieldsShareOneReadButDifferentKeysCommandsAndHashFieldsDoNot"
+        }
+      ]
+    },
+    {
+      "id": "datastore-batch-snapshot",
+      "stage": "EXECUTION",
+      "title": "禁止累积不同轮次的字段成功",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.VerificationBatchTest.pollingRequiresAllFieldsInTheSameSnapshotAndRetainsPerFieldFailure"
+        }
+      ]
+    },
+    {
+      "id": "datastore-batch-error",
+      "stage": "EXECUTION",
+      "title": "共享查询失败不能复用上轮通过值",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.VerificationBatchTest.queryFailureCannotReuseAnEarlierPassingField"
+        }
+      ]
+    },
+    {
+      "id": "datastore-batch-scope",
+      "stage": "EXECUTION",
+      "title": "不同 SQL 条件和等待窗口不合并",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.VerificationBatchTest.differentSqlPredicatesAndWaitWindowsCannotBeMerged"
+        }
+      ]
+    },
+    {
+      "id": "datastore-batch-state-boundary",
+      "stage": "EXECUTION",
+      "title": "旧状态等待保留顺序并作为合并边界",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.VerificationBatchTest.legacySuccessiveStateChecksKeepTheirOwnWaitWindows"
+        }
+      ]
+    },
+    {
+      "id": "datastore-batch-compilation",
+      "stage": "DESIGN",
+      "title": "合并物理查询不改写已审阅字段和 IR",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreBatchCompilationTest.compileCombinesQueriesWithoutChangingReviewedChecksOrFlowHash"
+        }
+      ]
+    },
+    {
+      "id": "datastore-ddl-before-model",
+      "stage": "DESIGN",
+      "title": "DDL 失败时禁止生成查询",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.VerificationControllerTest.failedDdlReadStopsBeforeModelGeneration"
+        }
+      ]
+    },
+    {
+      "id": "datastore-ddl-column-proof",
+      "stage": "DESIGN",
+      "title": "查询表列必须有当前环境 DDL 证据",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreSchemaServiceTest.planMustHaveExactConnectionTableColumnsAndEnvironmentEvidence"
+        }
+      ]
+    },
+    {
+      "id": "datastore-ddl-full-metadata",
+      "stage": "DESIGN",
+      "title": "读取完整列和键结构且不读取业务行",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreSchemaServiceTest.metadataIncludesEveryColumnKeysAndNullabilityWithoutBusinessRows"
+        }
+      ]
+    },
+    {
+      "id": "datastore-response-omission",
+      "stage": "DESIGN",
+      "title": "完整契约检查不能遗漏字段或删除全部断言绕过",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreResponseCoverageTest.unselectedFieldCannotDisappearAndRemovingAllChecksCannotBypassGate"
+        }
+      ]
+    },
+    {
+      "id": "datastore-response-unsupported",
+      "stage": "DESIGN",
+      "title": "旧标量模式不能静默跳过可空和集合字段，完整模式可继续生成",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreResponseCoverageTest.allSupportedFieldsAreCoveredButNullableArraysAndDynamicObjectsAreExplicitGaps"
+        }
+      ]
+    },
+    {
+      "id": "datastore-ddl-identifiers",
+      "stage": "DESIGN",
+      "title": "DDL 取证只接受表标识符",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreSchemaServiceTest.injectedIdentifiersStopBeforeResolvingCredentials"
+        }
+      ]
+    },
+    {
+      "id": "datastore-octopus-full-response",
+      "stage": "DESIGN",
+      "title": "真实 Octopus 两字段用例不能冒充完整返回体覆盖",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.DatastoreResponseCoverageTest.actualOctopusTwoFieldCaseIsRejectedAgainstTheWholeResponseContract"
+        }
+      ]
+    },
+    {
+      "id": "datastore-full-response-compile",
+      "stage": "EXECUTION",
+      "title": "完整响应无标量输出仍可编译执行",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.FullResponseCompilationTest.fullResponseCompilesWithoutScalarOutputsAndCapturesTheCurrentCall"
+        }
+      ]
+    },
+    {
+      "id": "datastore-full-request-identity",
+      "stage": "DESIGN",
+      "title": "请求 ID 可比较，响应身份不能过滤预期",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.FullResponseCompilationTest.returnedIdentityCannotFilterTheOracleAndComparedRequestIdentityIsAllowed"
+        }
+      ]
+    },
+    {
+      "id": "datastore-full-jdbc",
+      "stage": "EXECUTION",
+      "title": "时间及空值和多父子行完整组装",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.ResponseVerificationTest.jdbcTemporalNullableColumnsAndMultiParentRowsAssembleWithoutExtraQueries"
+        }
+      ]
+    },
+    {
+      "id": "datastore-full-null-presence",
+      "stage": "OBSERVER",
+      "title": "区分 null 缺失多余字段和标量类型",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.ResponseVerificationTest.nullMissingExtraAndWrongScalarTypeAreDistinct"
+        }
+      ]
+    },
+    {
+      "id": "datastore-full-array",
+      "stage": "OBSERVER",
+      "title": "数组按身份检出漏项多项重复",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.ResponseVerificationTest.arrayIdentityCatchesOmissionsExtrasDuplicatesAndIgnoresUnspecifiedOrder"
+        }
+      ]
+    },
+    {
+      "id": "datastore-full-time",
+      "stage": "OBSERVER",
+      "title": "明确时间精度时区且不隐式转换",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.ResponseVerificationTest.timePrecisionIsExplicitAndNoImplicitTimezoneOrNumberCoercion"
+        }
+      ]
+    },
+    {
+      "id": "datastore-full-redis",
+      "stage": "OBSERVER",
+      "title": "Redis 完整 JSON 的空值和数组比较",
+      "checks": [
+        {
+          "module": "octopus-jmeter-ext",
+          "test": "io.yuan.octopus.verification.ResponseVerificationTest.fullRedisJsonRetainsNullAndArrays"
+        }
+      ]
+    },
+    {
+      "id": "datastore-full-no-constants",
+      "stage": "DESIGN",
+      "title": "完整模板不能漏字段或硬编码业务值",
+      "checks": [
+        {
+          "module": "octopus-scenario-runner",
+          "test": "io.yuan.octopus.scenario.testing.FullResponseCompilationTest.fullPlanStillCannotOmitOrHardcodeBusinessFields"
+        }
+      ]
+    }
+  ],
+  "golden": [
+    "golden/task-branches.json",
+    "golden/five-api-chain.json",
+    "golden/endpoint-properties.json"
+  ],
+  "capability": "public/tasks.json"
+}

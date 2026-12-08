@@ -1,3 +1,5 @@
+import { datastoreValues } from "./datastoreResponseModel.ts";
+import { assertionTargetIssue } from "./assertionModel.ts";
 import { synchronizeOrdered, orderedReferenceIssues } from "./orderedFlowModel.ts";
 import { preparationValues, preparationIssues, preparedPort } from "./preparationModel.ts";
 import { verificationValues } from "./verificationModel.ts";
@@ -159,8 +161,8 @@ export function flowEdges(flow: Flow) {
           ...[...Object.values(n.inputs), ...preparationValues(n.preparation)]
             .filter((b) => b.source === "context")
             .map((b) => String(b.value)),
-          ...flow.testPoints.flatMap(p => (p.assertions[n.id] || []).filter(a => a.kind === "DATASTORE_VERIFY")
-            .flatMap(a => verificationValues(a.expected as VerificationPlan)).filter(v => v.source === "context" && producers.get(String(v.value)) !== n.id).map(v => String(v.value))),
+          ...flow.testPoints.flatMap(p => (p.assertions[n.id] || []).filter(a => ["DATASTORE_VERIFY","DATASTORE_RESPONSE"].includes(a.kind))
+            .flatMap(a => datastoreValues(a)).filter(v => v.source === "context" && producers.get(String(v.value)) !== n.id).map(v => String(v.value))),
           ...n.states.flatMap((s) => [
             s.entityContext,
             s.observedContext,
@@ -236,10 +238,15 @@ export function flowIssues(flow: Flow, operations: Operation[]): string[] {
         const p = a.expected as VerificationPlan;
         if (!p?.connection?.connectionId || !p.description || !p.expect?.path) issues.push(`${point.title} / ${n.label}：完善数据验证配置`);
         else if (verificationValues(p).some(v => v.source === "context" && !keys.includes(String(v.value)))) issues.push(`${point.title} / ${n.label}：数据验证引用的流程变量不可用`);
+        else if (p.expect.value?.source === "response" && !n.outputs.some(o=>o.key===p.expect.value?.value && !o.sensitive)) issues.push(`${point.title} / ${n.label}：一致性预期必须来自本次接口响应输出`);
+      }
+      for (const assertion of assertions) {
+        const problem = assertionTargetIssue(assertion);
+        if (problem) issues.push(`${point.title} / ${assertion.id}：${problem}`);
       }
       if (assertions.filter((a) => a.kind === "STATUS_EQUALS").length !== 1)
         issues.push(`${point.title} / ${n.label}：需要一个预期状态码`);
-      if (assertions.some((a) => a.kind !== "STATUS_EQUALS" && a.kind !== "DATASTORE_VERIFY" && !a.path))
+      if (assertions.some((a) => a.kind !== "STATUS_EQUALS" && a.kind !== "DATASTORE_VERIFY" && a.kind !== "DATASTORE_RESPONSE" && !a.path))
         issues.push(`${point.title} / ${n.label}：填写检查的响应字段`);
     }
   }
@@ -248,8 +255,8 @@ export function flowIssues(flow: Flow, operations: Operation[]): string[] {
       ...flow.testPoints.flatMap(p => Object.values(p.inputOverrides[n.id] || {}))]
       .filter(b => b.source === "context").map(b => String(b.value)),
     ...n.states.flatMap(s=>[s.entityContext,s.observedContext,s.observedEntityContext]),
-    ...flow.testPoints.flatMap(p=>(p.assertions[n.id]||[]).filter(a=>a.kind==="DATASTORE_VERIFY")
-      .flatMap(a=>verificationValues(a.expected as VerificationPlan)).filter(b=>b.source==="context" && !n.outputs.some(o=>o.key===b.value)).map(b=>String(b.value))),
+    ...flow.testPoints.flatMap(p=>(p.assertions[n.id]||[]).filter(a=>["DATASTORE_VERIFY","DATASTORE_RESPONSE"].includes(a.kind))
+      .flatMap(a=>datastoreValues(a)).filter(b=>b.source==="context" && !n.outputs.some(o=>o.key===b.value)).map(b=>String(b.value))),
   ]));
   for(const point of flow.testPoints) for(const id of point.suppressedOutputCalls||[]) {
     if(!point.endAtStepRef || !flow.steps) issues.push(`${point.title}：负向用例需要明确结束步骤`);

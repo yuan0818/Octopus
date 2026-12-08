@@ -1,0 +1,40 @@
+name: Agent evaluation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: agent-evaluation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fixed-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Validate scorer and native API contracts
+        run: python3 -m unittest discover -s evals/agent/tests -v
+      - name: Run fixed Agent regressions
+        run: python3 evals/agent/run.py replay --out evals/agent/results/ci
+      - name: Calibrate paired HTTP fault detection
+        if: success() || failure()
+        run: python3 evals/agent/run.py self-check --out evals/agent/results/ci-calibration
+      - name: Upload evaluation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-evaluation
+          path: evals/agent/results/ci*/
+          if-no-files-found: warn

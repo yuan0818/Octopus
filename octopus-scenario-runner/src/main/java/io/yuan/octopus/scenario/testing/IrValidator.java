@@ -168,16 +168,26 @@ public class IrValidator {
                 identifier(assertion.id(), "assertion id");
                 require(assertionIds.add(assertion.id()), "Duplicate assertion id");
                 require(
-                        Set.of("STATUS_EQUALS", "JSON_EQUALS", "JSON_EXISTS", "JSON_EQUALS_CONTEXT", "JSON_CONTAINS_CONTEXT", DatastoreChecks.KIND, ResponseSchemaChecks.KIND)
+                        Set.of("STATUS_EQUALS", "JSON_EQUALS", "JSON_EXISTS", "JSON_CONTAINS", "JSON_EQUALS_CONTEXT", "JSON_CONTAINS_CONTEXT", DatastoreChecks.KIND, DatastoreChecks.RESPONSE, ResponseSchemaChecks.KIND)
                                 .contains(assertion.kind()),
                         "Unsupported assertion: " + assertion.kind());
                 if (ResponseSchemaChecks.KIND.equals(assertion.kind())) {
                     require(ir.requiresCapabilities().contains(ResponseSchemaChecks.CAPABILITY), "IR omits response schema capability");
                     ResponseSchemaChecks.validate(assertion, step, operation);
+                } else if (DatastoreChecks.RESPONSE.equals(assertion.kind())) {
+                    require(assertion.path()==null,"完整响应断言外层 path 必须为空");
+                    DatastoreChecks.requestBindings(DatastoreChecks.response(assertion),step.inputs());
+                    DatastoreResponseCoverage.validateFullAssertion(assertion,operation,step.assertions().stream().filter(a->"STATUS_EQUALS".equals(a.kind()) && a.expected() instanceof Number).map(a->((Number)a.expected()).intValue()).findFirst().orElse(null));
+                    for(var check:DatastoreChecks.reads(assertion)) {
+                        require(ir.requiresCapabilities().contains(DatastoreChecks.capability(check)),"IR omits datastore capability");
+                        DatastoreChecks.bindings(check,step.id(),variables,producers,dependencies.get(step.id()));
+                    }
                 } else if (DatastoreChecks.KIND.equals(assertion.kind())) {
                     var check = DatastoreChecks.plan(assertion);
                     require(ir.requiresCapabilities().contains(DatastoreChecks.capability(check)), "IR omits datastore verification capability");
                     DatastoreChecks.bindings(check, step.id(), variables, producers, dependencies.get(step.id()));
+                    DatastoreChecks.responseBindings(check,step.outputs());
+                    DatastoreChecks.entityBindings(check,step.inputs(),step.outputs());
                 } else if ("STATUS_EQUALS".equals(assertion.kind())) {
                     require(
                             assertion.expected() instanceof Number n
@@ -186,7 +196,7 @@ public class IrValidator {
                                     && n.intValue() <= 599,
                             "Invalid expected HTTP status");
                 } else {
-                    jsonPath(assertion.path());
+                    PropertyAssertions.validate(assertion, operation, step.assertions().stream().filter(a -> "STATUS_EQUALS".equals(a.kind()) && a.expected() instanceof Number).map(a -> ((Number) a.expected()).intValue()).findFirst().orElse(null));
                     if(ContextAssertions.supports(assertion.kind())) {
                         var reference=ContextAssertions.reference(assertion.expected());
                         context(reference.key(),reference.type(),variables,producers,dependencies.get(step.id()));

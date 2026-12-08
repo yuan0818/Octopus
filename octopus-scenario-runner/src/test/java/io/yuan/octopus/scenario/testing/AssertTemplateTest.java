@@ -136,6 +136,47 @@ class AssertTemplateTest {
         assertEquals(Boolean.TRUE,run(List.of(status(404),check),List.of(),"{}","404").assertion().failure);
     }
 
+    @Test void wildcardMembershipComparesOnlyTheSelectedPropertyRegardlessOfIndex() throws IOException {
+        var check = Map.<String,Object>of("id", "role", "kind", "JSON_CONTAINS", "path", "$.groups[*].members[*].role", "expected", "owner");
+        assertEquals(Boolean.TRUE, run(List.of(status(200), check), List.of(), "{\"groups\":[{\"members\":[{\"role\":\"reader\",\"other\":\"owner\"}]}]}", "200").assertion().failure);
+        assertEquals(Boolean.FALSE, run(List.of(status(200), check), List.of(), "{\"groups\":[{\"members\":[{\"role\":\"reader\"},{\"role\":\"owner\"}]}]}", "200").assertion().failure);
+        for (String body : List.of("{\"groups\":[]}", "{\"groups\":[{\"members\":[]}]}", "{\"groups\":[{\"members\":[{\"other\":\"owner\"}]}]}"))
+            assertEquals(Boolean.TRUE, run(List.of(status(200), check), List.of(), body, "200").assertion().failure, body);
+    }
+
+    @Test void contextualProjectionPreservesValueTypesAndReportsOnlyPropertyValues() throws IOException {
+        var vars = new FakeVars(); vars.putObject("oct.context", new HashMap<>(Map.of("wanted", 7)));
+        var check = Map.<String,Object>of("id", "selected", "kind", "JSON_CONTAINS_CONTEXT", "path", "$.body.items", "expected", Map.of("key", "wanted", "type", "integer", "field", "code"));
+        assertEquals(Boolean.TRUE, run(List.of(status(200), check), List.of(), "{\"items\":[{\"code\":\"7\",\"other\":7}]}", "200", null, vars).assertion().failure);
+        var file = java.nio.file.Files.createTempFile("property-evidence", ".jsonl");
+        var props = new Properties(); props.setProperty("octopus.probeEvidenceFile", file.toString()); PROPS.set(props);
+        try {
+            assertEquals(Boolean.FALSE, run(List.of(status(200), check), List.of(), "{\"items\":[{\"code\":2},{\"code\":7}]}", "200", null, vars).assertion().failure);
+            var evidence = new Gson().fromJson(java.nio.file.Files.readString(file).strip(), Map.class);
+            var row = (Map<?,?>)((List<?>)evidence.get("assertions")).get(1);
+            assertEquals("$.body.items[*].code", row.get("path"));
+            assertEquals("[2,7]", row.get("actual"));
+            assertEquals(7, vars.objects.containsKey("oct.context") ? ((Map<?,?>)vars.objects.get("oct.context")).get("wanted") : null);
+        } finally { PROPS.remove(); java.nio.file.Files.deleteIfExists(file); }
+    }
+
+    @Test void wildcardExistenceRequiresNonemptySelectionAndEveryProperty() throws IOException {
+        var check = Map.<String,Object>of("id", "exists", "kind", "JSON_EXISTS", "path", "$.items[*].code", "expected", true);
+        assertEquals(Boolean.FALSE, run(List.of(status(200), check), List.of(), "{\"items\":[{\"code\":null},{\"code\":1}]}", "200").assertion().failure);
+        for (String body : List.of("{\"items\":[]}", "{\"items\":[{\"code\":1},{}]}"))
+            assertEquals(Boolean.TRUE, run(List.of(status(200), check), List.of(), body, "200").assertion().failure);
+    }
+
+    @Test void membershipCannotSearchObjectValuesAndUnsupportedTokensCannotBeIgnored() throws IOException {
+        for (String path : List.of("$.items", "$.items[*]ignored.code", "$..code")) {
+            var check = Map.<String,Object>of("id", "bad", "kind", "JSON_CONTAINS", "path", path, "expected", 7);
+            assertEquals(Boolean.TRUE, run(List.of(status(200), check), List.of(), "{\"items\":[{\"code\":7}]}", "200").assertion().failure, path);
+        }
+        var nullCheck = new LinkedHashMap<String,Object>(); nullCheck.put("id", "null"); nullCheck.put("kind", "JSON_CONTAINS"); nullCheck.put("path", "$.items[*].code"); nullCheck.put("expected", null);
+        assertEquals(Boolean.FALSE, run(List.of(status(200), nullCheck), List.of(), "{\"items\":[{\"code\":null}]}", "200").assertion().failure);
+        assertEquals(Boolean.TRUE, run(List.of(status(200), nullCheck), List.of(), "{\"items\":[{}]}", "200").assertion().failure);
+    }
+
     @Test
     void schemaConformingResponsePasses() throws IOException {
         var r = run(List.of(status(200), schemaCheck()), List.of(), "{\"id\":\"o1\",\"status\":\"PAID\"}", "200");

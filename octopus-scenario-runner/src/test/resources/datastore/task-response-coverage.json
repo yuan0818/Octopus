@@ -1,0 +1,349 @@
+{
+  "operation": {
+    "operationId": "analysis.p8.api_788017f05f7ae438accd458f",
+    "revision": "contract_7a829d2804dbaff520c2deb8f271cf63",
+    "system": "octopus-self-validation-7eda852fd7",
+    "service": "code-intelligence",
+    "method": "GET",
+    "path": "/api/analysis/tasks/{taskId}",
+    "inputs": {
+      "path.taskId": {
+        "location": "path",
+        "name": "taskId",
+        "type": "integer",
+        "required": true,
+        "prefix": null
+      }
+    },
+    "requestSchema": {
+      "type": "object",
+      "x-octopus-parameters": {
+        "path.taskId": {
+          "format": "int64",
+          "type": "integer",
+          "x-java-type": "Long"
+        }
+      }
+    },
+    "responseSchema": {
+      "200": {
+        "properties": {
+          "code": {
+            "format": "int32",
+            "nullable": true,
+            "type": "integer",
+            "x-java-type": "Integer"
+          },
+          "data": {
+            "nullable": true,
+            "properties": {
+              "branch": {
+                "nullable": true,
+                "type": "string",
+                "x-java-type": "String"
+              },
+              "commitId": {
+                "nullable": true,
+                "type": "string",
+                "x-java-type": "String"
+              },
+              "createdAt": {
+                "nullable": true,
+                "type": "string",
+                "x-java-type": "java.time.LocalDateTime"
+              },
+              "currentStep": {
+                "nullable": true,
+                "type": "string",
+                "x-java-type": "String"
+              },
+              "errorMessage": {
+                "nullable": true,
+                "type": "string",
+                "x-java-type": "String"
+              },
+              "id": {
+                "format": "int64",
+                "nullable": true,
+                "type": "integer",
+                "x-java-type": "Long"
+              },
+              "repoConfigId": {
+                "format": "int64",
+                "nullable": true,
+                "type": "integer",
+                "x-java-type": "Long"
+              },
+              "status": {
+                "nullable": true,
+                "type": "string",
+                "x-java-type": "String"
+              },
+              "steps": {
+                "items": {
+                  "properties": {
+                    "completedAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "x-java-type": "java.time.LocalDateTime"
+                    },
+                    "errorMessage": {
+                      "nullable": true,
+                      "type": "string",
+                      "x-java-type": "String"
+                    },
+                    "id": {
+                      "format": "int64",
+                      "nullable": true,
+                      "type": "integer",
+                      "x-java-type": "Long"
+                    },
+                    "startedAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "x-java-type": "java.time.LocalDateTime"
+                    },
+                    "status": {
+                      "nullable": true,
+                      "type": "string",
+                      "x-java-type": "String"
+                    },
+                    "stepName": {
+                      "nullable": true,
+                      "type": "string",
+                      "x-java-type": "String"
+                    },
+                    "taskId": {
+                      "format": "int64",
+                      "nullable": true,
+                      "type": "integer",
+                      "x-java-type": "Long"
+                    }
+                  },
+                  "type": "object",
+                  "x-java-type": "io.yuan.octopus.entity.AnalysisTaskStep"
+                },
+                "nullable": true,
+                "type": "array"
+              },
+              "tag": {
+                "nullable": true,
+                "type": "string",
+                "x-java-type": "String"
+              },
+              "updatedAt": {
+                "nullable": true,
+                "type": "string",
+                "x-java-type": "java.time.LocalDateTime"
+              }
+            },
+            "type": "object",
+            "x-java-type": "io.yuan.octopus.dto.response.AnalysisTaskDTO"
+          },
+          "message": {
+            "nullable": true,
+            "type": "string",
+            "x-java-type": "String"
+          },
+          "success": {
+            "nullable": true,
+            "type": "boolean",
+            "x-java-type": "Boolean"
+          }
+        },
+        "type": "object",
+        "x-java-type": "io.yuan.octopus.infra.common.Result<io.yuan.octopus.dto.response.AnalysisTaskDTO>",
+        "x-octopus-response-origin": "SPRING_MVC_DEFAULT"
+      },
+      "400": {
+        "properties": {
+          "code": {
+            "format": "int32",
+            "nullable": true,
+            "type": "integer",
+            "x-java-type": "Integer"
+          },
+          "data": {
+            "nullable": true,
+            "type": "null"
+          },
+          "message": {
+            "nullable": true,
+            "type": "string",
+            "x-java-type": "String"
+          },
+          "success": {
+            "nullable": true,
+            "type": "boolean",
+            "x-java-type": "Boolean"
+          }
+        },
+        "type": "object",
+        "x-java-type": "io.yuan.octopus.infra.common.Result<Void>",
+        "x-octopus-response-condition": "仅当列出的异常由此处理器接管时使用该结构；不代表该接口必然触发，也不代表绑定错误等所有同状态响应均有相同结构",
+        "x-octopus-response-exceptions": [
+          "@ExceptionHandler(ValidationException.class)",
+          "@ExceptionHandler(IllegalArgumentException.class)"
+        ],
+        "x-octopus-response-origin": "DECLARED_GLOBAL_EXCEPTION_HANDLER"
+      },
+      "404": {
+        "properties": {
+          "code": {
+            "format": "int32",
+            "nullable": true,
+            "type": "integer",
+            "x-java-type": "Integer"
+          },
+          "data": {
+            "nullable": true,
+            "type": "null"
+          },
+          "message": {
+            "nullable": true,
+            "type": "string",
+            "x-java-type": "String"
+          },
+          "success": {
+            "nullable": true,
+            "type": "boolean",
+            "x-java-type": "Boolean"
+          }
+        },
+        "type": "object",
+        "x-java-type": "io.yuan.octopus.infra.common.Result<Void>",
+        "x-octopus-response-condition": "仅当列出的异常由此处理器接管时使用该结构；不代表该接口必然触发，也不代表绑定错误等所有同状态响应均有相同结构",
+        "x-octopus-response-exceptions": [
+          "@ExceptionHandler(ResourceNotFoundException.class)"
+        ],
+        "x-octopus-response-origin": "DECLARED_GLOBAL_EXCEPTION_HANDLER"
+      },
+      "500": {
+        "properties": {
+          "code": {
+            "format": "int32",
+            "nullable": true,
+            "type": "integer",
+            "x-java-type": "Integer"
+          },
+          "data": {
+            "nullable": true,
+            "type": "null"
+          },
+          "message": {
+            "nullable": true,
+            "type": "string",
+            "x-java-type": "String"
+          },
+          "success": {
+            "nullable": true,
+            "type": "boolean",
+            "x-java-type": "Boolean"
+          }
+        },
+        "type": "object",
+        "x-java-type": "io.yuan.octopus.infra.common.Result<Void>",
+        "x-octopus-response-condition": "仅当列出的异常由此处理器接管时使用该结构；不代表该接口必然触发，也不代表绑定错误等所有同状态响应均有相同结构",
+        "x-octopus-response-exceptions": [
+          "@ExceptionHandler(AnalysisException.class)",
+          "@ExceptionHandler(io.yuan.octopus.infra.common.OctopusException.class)"
+        ],
+        "x-octopus-response-origin": "DECLARED_GLOBAL_EXCEPTION_HANDLER"
+      }
+    },
+    "implementations": [
+      {
+        "projectId": 8,
+        "branch": "self-validation",
+        "commitId": "7eda852fd72e38fb60bf6db695158ff5100396de",
+        "signature": "io.yuan.octopus.controller.AnalysisController.getTaskStatus(java.lang.Long):io.yuan.octopus.infra.common.Result<io.yuan.octopus.dto.response.AnalysisTaskDTO>"
+      }
+    ],
+    "source": {
+      "kind": "CODE_CONTRACT",
+      "location": "io.yuan.octopus.controller.AnalysisController.getTaskStatus(java.lang.Long):io.yuan.octopus.infra.common.Result<io.yuan.octopus.dto.response.AnalysisTaskDTO>",
+      "digest": "7a829d2804dbaff520c2deb8f271cf631ea610e9d1559ce2bc17c32d867545f2"
+    },
+    "requiresCapabilities": [
+      "http",
+      "json"
+    ],
+    "securityProfile": null
+  },
+  "outputs": [
+    {
+      "key": "taskIdFromApi",
+      "path": "$.body.data.id",
+      "type": "integer",
+      "sensitive": false
+    },
+    {
+      "key": "branchFromApi",
+      "path": "$.body.data.branch",
+      "type": "string",
+      "sensitive": false
+    },
+    {
+      "key": "currentStepFromApi",
+      "path": "$.body.data.currentStep",
+      "type": "string",
+      "sensitive": false
+    }
+  ],
+  "checks": [
+    {
+      "id": "http-success",
+      "kind": "JSON_EQUALS",
+      "path": "$.body.success",
+      "expectedJson": "true"
+    },
+    {
+      "id": "http-code",
+      "kind": "JSON_EQUALS",
+      "path": "$.body.code",
+      "expectedJson": "200.0"
+    },
+    {
+      "id": "data-present",
+      "kind": "JSON_EXISTS",
+      "path": "$.body.data",
+      "expectedJson": "true"
+    },
+    {
+      "id": "id-matches-request",
+      "kind": "JSON_EQUALS_CONTEXT",
+      "path": "$.body.data.id",
+      "expectedJson": "{\"field\": null, \"key\": \"analysisTaskId\", \"type\": \"integer\"}"
+    },
+    {
+      "id": "mysql-branch-consistency",
+      "kind": "DATASTORE_VERIFY",
+      "path": null,
+      "expectedJson": "{\"connection\": {\"connectionId\": \"business_mysql\", \"modulePath\": \"code-intelligence\", \"repositoryKey\": \"local:L1VzZXJzL3dhbnl1YW4uemhvbmcvRG9jdW1lbnRzL0dpdEh1Yi9PY3RvcHVzL2RhdGEvcmVwb3Mvb2N0b3B1cy1zZWxmLXZhbGlkYXRpb24tN2VkYTg1MmZkNw\"}, \"description\": \"按请求 analysisTaskId 单行查询 analysis_task.branch 并与本次响应 data.branch 比较\", \"expect\": {\"operator\": \"EQ\", \"path\": \"$.rows[0].branch\", \"value\": {\"source\": \"response\", \"value\": \"branchFromApi\"}}, \"kafka\": null, \"kind\": \"SQL\", \"redis\": null, \"sql\": {\"columns\": [\"branch\"], \"count\": false, \"table\": \"analysis_task\", \"where\": [{\"column\": \"id\", \"operator\": \"EQ\", \"value\": {\"source\": \"context\", \"value\": \"analysisTaskId\"}}]}, \"timeoutMillis\": 5000.0}"
+    },
+    {
+      "id": "mysql-current-step-consistency",
+      "kind": "DATASTORE_VERIFY",
+      "path": null,
+      "expectedJson": "{\"connection\": {\"connectionId\": \"business_mysql\", \"modulePath\": \"code-intelligence\", \"repositoryKey\": \"local:L1VzZXJzL3dhbnl1YW4uemhvbmcvRG9jdW1lbnRzL0dpdEh1Yi9PY3RvcHVzL2RhdGEvcmVwb3Mvb2N0b3B1cy1zZWxmLXZhbGlkYXRpb24tN2VkYTg1MmZkNw\"}, \"description\": \"按请求 analysisTaskId 单行查询 analysis_task.current_step 并与本次响应 data.currentStep 比较\", \"expect\": {\"operator\": \"EQ\", \"path\": \"$.rows[0].current_step\", \"value\": {\"source\": \"response\", \"value\": \"currentStepFromApi\"}}, \"kafka\": null, \"kind\": \"SQL\", \"redis\": null, \"sql\": {\"columns\": [\"current_step\"], \"count\": false, \"table\": \"analysis_task\", \"where\": [{\"column\": \"id\", \"operator\": \"EQ\", \"value\": {\"source\": \"context\", \"value\": \"analysisTaskId\"}}]}, \"timeoutMillis\": 5000.0}"
+    },
+    {
+      "id": "cache-branch-consistency",
+      "kind": "DATASTORE_VERIFY",
+      "path": null,
+      "expectedJson": "{\"connection\": {\"connectionId\": \"task_cache\", \"modulePath\": \"code-intelligence\", \"repositoryKey\": \"local:L1VzZXJzL3dhbnl1YW4uemhvbmcvRG9jdW1lbnRzL0dpdEh1Yi9PY3RvcHVzL2RhdGEvcmVwb3Mvb2N0b3B1cy1zZWxmLXZhbGlkYXRpb24tN2VkYTg1MmZkNw\"}, \"description\": \"按本次响应 data.id 读取缓存完整响应 JSON，比较 data.branch 与本次 API data.branch\", \"expect\": {\"operator\": \"EQ\", \"path\": \"$.value.data.branch\", \"value\": {\"source\": \"response\", \"value\": \"branchFromApi\"}}, \"kafka\": null, \"kind\": \"REDIS\", \"redis\": {\"command\": \"GET\", \"field\": null, \"key\": {\"source\": \"context\", \"value\": \"taskIdFromApi\"}, \"keyPrefix\": \"octopus:analysis-task:self-validation:\"}, \"sql\": null, \"timeoutMillis\": 5000.0}"
+    },
+    {
+      "id": "cache-current-step-consistency",
+      "kind": "DATASTORE_VERIFY",
+      "path": null,
+      "expectedJson": "{\"connection\": {\"connectionId\": \"task_cache\", \"modulePath\": \"code-intelligence\", \"repositoryKey\": \"local:L1VzZXJzL3dhbnl1YW4uemhvbmcvRG9jdW1lbnRzL0dpdEh1Yi9PY3RvcHVzL2RhdGEvcmVwb3Mvb2N0b3B1cy1zZWxmLXZhbGlkYXRpb24tN2VkYTg1MmZkNw\"}, \"description\": \"按本次响应 data.id 读取缓存完整响应 JSON，比较 data.currentStep 与本次 API data.currentStep\", \"expect\": {\"operator\": \"EQ\", \"path\": \"$.value.data.currentStep\", \"value\": {\"source\": \"response\", \"value\": \"currentStepFromApi\"}}, \"kafka\": null, \"kind\": \"REDIS\", \"redis\": {\"command\": \"GET\", \"field\": null, \"key\": {\"source\": \"context\", \"value\": \"taskIdFromApi\"}, \"keyPrefix\": \"octopus:analysis-task:self-validation:\"}, \"sql\": null, \"timeoutMillis\": 5000.0}"
+    },
+    {
+      "id": "cache-ttl-positive",
+      "kind": "DATASTORE_VERIFY",
+      "path": null,
+      "expectedJson": "{\"connection\": {\"connectionId\": \"task_cache\", \"modulePath\": \"code-intelligence\", \"repositoryKey\": \"local:L1VzZXJzL3dhbnl1YW4uemhvbmcvRG9jdW1lbnRzL0dpdEh1Yi9PY3RvcHVzL2RhdGEvcmVwb3Mvb2N0b3B1cy1zZWxmLXZhbGlkYXRpb24tN2VkYTg1MmZkNw\"}, \"description\": \"校验该任务缓存 key 的 TTL 为正数秒，证明缓存项有效\", \"expect\": {\"operator\": \"GT\", \"path\": \"$.value\", \"value\": {\"source\": \"literal\", \"value\": 0}}, \"kafka\": null, \"kind\": \"REDIS\", \"redis\": {\"command\": \"TTL\", \"field\": null, \"key\": {\"source\": \"context\", \"value\": \"taskIdFromApi\"}, \"keyPrefix\": \"octopus:analysis-task:self-validation:\"}, \"sql\": null, \"timeoutMillis\": 5000.0}"
+    }
+  ]
+}

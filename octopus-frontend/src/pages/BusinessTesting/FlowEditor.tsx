@@ -1,3 +1,5 @@
+import FullResponseCard from "./FullResponseCard";
+import { assertionEditorPath } from "./assertionModel";
 import DetailPage from "../../components/DetailPage";
 import CleanupEditor from "./CleanupEditor";
 import CaseGenerationPanel from "./CaseGenerationPanel";
@@ -518,6 +520,7 @@ export default function FlowEditor({
                   updateAssertions(
                     all.map((v, j) => (i === j ? { ...v, ...patch } : v)),
                   );
+                if (a.kind === "DATASTORE_RESPONSE") return <FullResponseCard key={a.id} assertion={a} onSave={expected=>update({expected})} onRemove={()=>updateAssertions(all.filter((_,j)=>j!==i))} />;
                 if (a.kind === "DATASTORE_VERIFY") return <VerificationCard key={a.id} assertion={a}
                   onEdit={() => setVerificationEdit({ nodeId: node.id, pointId: point!.id, assertion: a })}
                   onRemove={() => updateAssertions(all.filter((_, j) => j !== i))} />;
@@ -561,7 +564,8 @@ export default function FlowEditor({
                                 label: "响应字段等于预期值",
                               },
                               { value: "JSON_EQUALS_CONTEXT", label: "响应字段等于上下文变量" },
-                              { value: "JSON_CONTAINS_CONTEXT", label: "响应数组包含上下文变量" },
+                              { value: "JSON_CONTAINS", label: "数组属性至少一项等于预期值" },
+                              { value: "JSON_CONTAINS_CONTEXT", label: "数组属性至少一项等于上下文变量" },
                               {
                                 value: "JSON_EXISTS",
                                 label: "响应中存在这个字段",
@@ -591,26 +595,26 @@ export default function FlowEditor({
                         {a.kind !== "SCHEMA_CONFORMS" && (
                         <Field
                           label={`检查项 ${i} 响应字段`}
-                          hint="例如 $.data.id 或 $.success"
+                          hint={a.kind.startsWith("JSON_CONTAINS") ? "指定属性，如 $.data[*].state 或 $.groups[*].members[*].role；至少一项匹配，不依赖下标" : "例如 $.data.id；字段存在支持 [*]，要求非空且每项属性都存在"}
                         >
                           <Input
-                            value={a.path || ""}
-                            onChange={(e) => update({ path: e.target.value })}
+                            value={assertionEditorPath(a)}
+                            onChange={(e) => update({ path: e.target.value, ...(a.kind === "JSON_CONTAINS_CONTEXT" ? { expected: { ...(a.expected as object), field: null } } : {}) })}
                           />
                         </Field>
                         )}
                         {a.kind.endsWith("_CONTEXT") && (() => {
                           const ref = (a.expected || {}) as { key?: string; type?: string; field?: string | null };
                           return <><Field label="比较变量" hint="引用已配置环境变量或前序调用输出"><Input value={ref.key || ''} onChange={e => update({ expected: { ...ref, key: e.target.value } })}/></Field>
-                            <Field label="变量类型"><Select value={ref.type || 'string'} options={typeOptions} onChange={type => update({ expected: { ...ref, type } })}/></Field>
-                            {a.kind === 'JSON_CONTAINS_CONTEXT' && <Field label="数组元素字段" hint="对象数组填写直接属性名；普通值数组留空"><Input value={ref.field || ''} onChange={e => update({ expected: { ...ref, field: e.target.value || null } })}/></Field>}</>;
+                            <Field label="变量类型"><Select value={ref.type || 'string'} options={typeOptions.filter(t => a.kind !== 'JSON_CONTAINS_CONTEXT' || !['object', 'array'].includes(t.value))} onChange={type => update({ expected: { ...ref, type } })}/></Field>
+                            </>;
                         })()}
-                        {a.kind === "JSON_EQUALS" && (
+                        {(a.kind === "JSON_EQUALS" || a.kind === "JSON_CONTAINS") && (
                           <>
                             <Field label={`检查项 ${i} 值类型`}>
                               <Select
                                 value={valueType(a.expected)}
-                                options={[...typeOptions.filter(t => t.value !== "integer"), { value: "null", label: "空值 null（字段存在）" }]}
+                                options={[...typeOptions.filter(t => t.value !== "integer" && (a.kind !== "JSON_CONTAINS" || !["object", "array"].includes(t.value))), { value: "null", label: "空值 null（字段存在）" }]}
                                 onChange={(type) =>
                                   update({ expected: defaultValue(type) })
                                 }
@@ -922,6 +926,7 @@ export default function FlowEditor({
         </details>
       </DetailPage>
       {verificationEdit && <VerificationEditor flow={flow} initialEnvironment={verificationEnvironment} onEnvironmentChange={setVerificationEnvironment}
+        responseOutputs={(flow.nodes.find(n=>n.id===verificationEdit.nodeId) || flow.cleanup?.find(c=>c.call.id===verificationEdit.nodeId)?.call)?.outputs || []}
         operation={operationMap.get((flow.nodes.find(n => n.id === verificationEdit.nodeId) || flow.cleanup?.find(c=>c.call.id===verificationEdit.nodeId)?.call)?.operationRef || "")}
         assertion={verificationEdit.assertion} onClose={() => setVerificationEdit(null)}
         onSave={assertion => {

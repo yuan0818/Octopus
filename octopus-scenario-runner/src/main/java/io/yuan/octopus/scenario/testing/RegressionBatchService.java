@@ -103,7 +103,11 @@ public class RegressionBatchService {
             String environment,
             long timeoutSeconds,
             Map<String, Object> initialContext,
-            Map<String, String> secretEnvironmentNames) {}
+            Map<String, String> secretEnvironmentNames, PrecisionSelection frozen) {
+        StoredRequest(List<Long> projectIds,String branch,String baseCommitId,String targetCommitId,String environment,long timeoutSeconds,Map<String,Object> initialContext,Map<String,String> secretEnvironmentNames) {
+            this(projectIds,branch,baseCommitId,targetCommitId,environment,timeoutSeconds,initialContext,secretEnvironmentNames,null);
+        }
+    }
 
     private static final Set<String> TERMINAL_RUN_STATES_EXCLUDED = Set.of("QUEUED", "RUNNING");
 
@@ -157,7 +161,13 @@ public class RegressionBatchService {
 
     // ------------------------------------------------------------------ API
 
-    public Summary start(StartRequest request) {
+    public Summary start(StartRequest request) {return start(request,null);}
+    Summary startFrozen(StartRequest request,PrecisionSelection frozen) {
+        require(request!=null && frozen!=null,"缺少精准测试执行快照");
+        frozen.validate(request.projectIds(),request.branch(),request.baseCommitId(),request.targetCommitId(),request.environment());
+        return start(request,frozen);
+    }
+    private Summary start(StartRequest request,PrecisionSelection frozen) {
         require(request != null, "请求不能为空");
         require(request.projectIds() != null && !request.projectIds().isEmpty() && request.projectIds().size() <= 50
                 && request.projectIds().stream().allMatch(id -> id != null && id > 0), "projectIds 需要 1–50 个已分析项目");
@@ -172,7 +182,11 @@ public class RegressionBatchService {
         if (request.idempotencyKey() != null) {
             require(request.idempotencyKey().matches("[A-Za-z0-9_.:~@/-]{1,128}"), "幂等键需要 1–128 位字母、数字或 _ . : ~ @ / -");
             var existing = batches.findByIdempotencyKey(request.idempotencyKey());
-            if (existing.isPresent()) return summary(existing.get());
+            if (existing.isPresent()) {
+                var previous=read(existing.get().requestJson,StoredRequest.class).frozen();
+                require(Objects.equals(previous==null?null:previous.digest(),frozen==null?null:frozen.digest()),"幂等键已绑定不同的执行范围");
+                return summary(existing.get());
+            }
         }
         if (request.callbackUrl() != null && !request.callbackUrl().isBlank()) {
             require(request.callbackUrl().length() <= 500 && callbackAllowed(request.callbackUrl()),
@@ -195,7 +209,7 @@ public class RegressionBatchService {
         batch.verdict = "PENDING";
         batch.requestJson = canonical(new StoredRequest(List.copyOf(request.projectIds()), request.branch(),
                 request.baseCommitId().toLowerCase(Locale.ROOT), request.targetCommitId().toLowerCase(Locale.ROOT),
-                request.environment(), timeout, new TreeMap<>(context), new TreeMap<>(secrets)));
+                request.environment(), timeout, new TreeMap<>(context), new TreeMap<>(secrets),frozen));
         batch.itemsJson = "[]";
         batch.callbackUrl = blankToNull(request.callbackUrl());
         batch.callbackStatus = batch.callbackUrl == null ? "NOT_REQUIRED" : "PENDING_RESULT";
@@ -207,7 +221,11 @@ public class RegressionBatchService {
             // 并发提交同一幂等键
             if (request.idempotencyKey() != null) {
                 var existing = batches.findByIdempotencyKey(request.idempotencyKey());
-                if (existing.isPresent()) return summary(existing.get());
+                if (existing.isPresent()) {
+                    var previous=read(existing.get().requestJson,StoredRequest.class).frozen();
+                    require(Objects.equals(previous==null?null:previous.digest(),frozen==null?null:frozen.digest()),"幂等键已绑定不同的执行范围");
+                    return summary(existing.get());
+                }
             }
             throw conflict;
         }
@@ -238,6 +256,7 @@ public class RegressionBatchService {
         batch.itemsJson = canonical(items);
         batch.status = "CANCELLED";
         batch.verdict = aggregate(items);
+        if(read(batch.requestJson,StoredRequest.class).frozen()!=null && !"FAIL".equals(batch.verdict))batch.verdict="INCONCLUSIVE";
         finish(batch);
         return summary(batches.save(batch));
     }
@@ -281,7 +300,10 @@ public class RegressionBatchService {
             impactRequest.put("branch", request.branch());
             impactRequest.put("baseCommitId", request.baseCommitId());
             impactRequest.put("targetCommitId", request.targetCommitId());
-            result = impact.analyze(impactRequest);
+            if(request.frozen()!=null) {
+                request.frozen().validate(request.projectIds(),request.branch(),request.baseCommitId(),request.targetCommitId(),request.environment());
+                result=request.frozen().impact();
+            } else result = impact.analyze(impactRequest);
         } catch (RuntimeException e) {
             batch.status = "FAILED";
             batch.verdict = "INCONCLUSIVE";
@@ -300,6 +322,7 @@ public class RegressionBatchService {
                     null, null, "PENDING", null, null);
             try {
                 TestIR ir = planner.generate(point.flowId(), point.flowRevision(), point.testPointId(), point.evidenceRefs());
+                if(request.frozen()!=null)require(Objects.equals(ir.flowHash(),request.frozen().flowHashes().get(point.flowId()+"@"+point.flowRevision())),"固定用例内容已变化，拒绝执行");
                 String scenarioId = execution.save(ir).id;
                 String blocker = inputBlocker(ir, scenarioId, request);
                 items.add(blocker == null ? item.with(scenarioId, null, "PENDING", null, null)
@@ -317,6 +340,7 @@ public class RegressionBatchService {
         impactSummary.put("affectedTestPoints", result.testPoints().size());
         impactSummary.put("truncated", result.testPoints().size() > maxItems);
         impactSummary.put("unmappedEndpoints", result.unmappedEndpoints());
+        if(request.frozen()!=null) {impactSummary.put("selectionDigest",request.frozen().digest());impactSummary.put("precision",request.frozen().assessment());}
         batch.impactJson = canonical(impactSummary);
         batch.itemsJson = canonical(items);
         batch.updatedAt = Instant.now();
@@ -371,6 +395,8 @@ public class RegressionBatchService {
         if (finished) {
             batch.status = "COMPLETED";
             batch.verdict = aggregate(items);
+            if(request.frozen()!=null && Set.of("PASS","NO_AFFECTED_TESTS").contains(batch.verdict)
+                    && (request.frozen().incomplete() || request.frozen().impact().testPoints().size()>maxItems))batch.verdict="INCONCLUSIVE";
             finish(batch);
             changed = true;
             log.info("Regression batch {} completed: {}", batch.id, batch.verdict);
