@@ -114,6 +114,7 @@ nav:
       - 开发与测试: development/index.md
       - 新增语言分析器: development/language-adapter.md
       - Agent 评测: development/agent-evaluation.md
+      - Agent 记忆与上下文: development/agent-memory.md
       - 数据验证与评测: development/datastore-evaluation.md
       - 需求关联与追溯: development/requirement-traceability.md
       - PSI Golden 测试: development/psi-golden.md
