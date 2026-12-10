@@ -20,6 +20,9 @@ class VerificationBatchTest {
         return new VerificationPlan("REDIS",source,"compare "+field,null,new Redis(command,"order:",new Value("context",key),hashField),null,
                 new Expectation("$.value."+field,"EQ",new Value("response","api."+field)),1000);
     }
+    VerificationPlan retry(VerificationPlan p) {
+        return new VerificationPlan(p.kind(),p.connection(),p.description(),p.sql(),p.redis(),p.kafka(),p.expect(),p.timeoutMillis(),new VerificationRetry(3,100,"等待异步落库"));
+    }
     @Test void oneSqlReadFetchesBothColumnsAndPreservesBothOracles() throws Exception {
         var plans=List.of(sql("status"),sql("amount"));var merged=VerificationBatch.query(plans);
         assertEquals(List.of("status","amount"),merged.sql().columns());
@@ -54,18 +57,18 @@ class VerificationBatchTest {
     }
     @Test void pollingRequiresAllFieldsInTheSameSnapshotAndRetainsPerFieldFailure() {
         var reads=new AtomicInteger();var evidence=new ArrayList<Map<String,Object>>();
-        var result=VerificationRuntime.observeBatch(List.of(sql("status"),sql("amount")),settings,context,evidence::add,()->{
+        var result=VerificationRuntime.observeBatch(List.of(retry(sql("status")),retry(sql("amount"))),settings,context,evidence::add,()->{
             boolean even=reads.incrementAndGet()%2==0;
             Object row=Map.of("rows",List.of(Map.of("status",even?"WRONG":"PAID","amount",even?42:0)),"rowCount",1);
             return new VerificationRuntime.Read(row,row);
         });
-        assertFalse(result.success());assertEquals("VERIFY_MISMATCH",result.code());assertTrue(reads.get()>1);
+        assertFalse(result.success());assertEquals("VERIFY_MISMATCH",result.code());assertEquals(3,reads.get());
         assertEquals(1,result.outcomes().stream().filter(VerificationRuntime.Outcome::success).count());
         assertEquals(reads.get(),evidence.size(),"One network observation per poll, not per field");
     }
     @Test void queryFailureCannotReuseAnEarlierPassingField() {
         var reads=new AtomicInteger();
-        var result=VerificationRuntime.observeBatch(List.of(sql("status"),sql("amount")),settings,context,ignored->{},()->{
+        var result=VerificationRuntime.observeBatch(List.of(retry(sql("status")),retry(sql("amount"))),settings,context,ignored->{},()->{
             if(reads.incrementAndGet()>1)throw new java.io.IOException("test-only failure");
             var row=Map.of("rows",List.of(Map.of("status","PAID","amount",0)),"rowCount",1);return new VerificationRuntime.Read(row,row);
         });

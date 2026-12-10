@@ -1678,3 +1678,31 @@
 .bt-request-heading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .bt-request-evidence h4 { margin: 16px 0 8px; }
 .bt-request-evidence pre { margin: 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; background: #fff; border: 1px solid var(--border-color, #e5e7eb); border-radius: 8px; }
+
+.bt-verification-summary p { margin: 6px 0; }
+.bt-verification-technical { margin-top: 10px; }
+.bt-verification-technical summary { cursor: pointer; }
+.bt-verification-technical pre, .bt-verification-result pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 360px;
+  overflow: auto;
+  margin: 8px 0;
+}
+.bt-verification-result { margin: 12px 0; }
+.run-report-page .ant-table-tbody > tr.bt-check-difference > td.ant-table-cell {
+  color: var(--oct-error-text);
+  background: var(--oct-error-bg);
+  border-bottom-color: var(--oct-error-border);
+  font-weight: 600;
+}
+.run-report-page .ant-table-tbody > tr.bt-check-difference > td.ant-table-cell:first-child {
+  border-inline-start: 4px solid var(--oct-error);
+}
+.run-report-page .bt-check-difference pre,
+.run-report-page .bt-check-difference code,
+.run-report-page .bt-check-difference > td > span.bt-muted {
+  color: var(--oct-error-text);
+  font-weight: 600;
+}
+.bt-difference-label { white-space: normal; overflow-wrap: anywhere; }

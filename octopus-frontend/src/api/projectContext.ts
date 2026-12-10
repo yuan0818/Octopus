@@ -48,6 +48,7 @@ export interface ChainNode { nodeId: string; label: string; state: ChainNodeStat
 export interface FlowChain { id: string; revision: number; state: ChainState; original: Flow; candidate: Flow; originalHash: string; resultHash: string; environment: string;
   goal: string; model: string; createdAt: string; updatedAt: string; error: string | null; nodes: ChainNode[]; operations: Operation[]; failure: ChainFailure | null; events: ChainEvent[] }
 export interface RepositoryTaskSummary { taskId: string; current: boolean; repositoryKey: string; repositoryName: string | null; branch: string; commitId: string; modulePaths: string[]; goal: string | null; model: string | null; state: RepositoryAnalysis["state"]; createdAt: string; updatedAt: string; completed: number; total: number; currentTask: string | null; failure: ChainFailure | null }
+export interface RepositoryQuestion { id: string; question: string; relatedRules: string[]; updatedAt: string | null; reply: { answer: string; updatedAt: string } | null }
 export interface RepositoryTaskDetail { taskId: string; current: boolean; analysis: RepositoryAnalysis; adopted: boolean; adoptedAt: string | null }
 export const projectContextApi = {
   variableGroups: (repositoryKey?: string | null) => http.get<VariableGroup[]>("/contexts/variable-groups", {params:{repositoryKey:repositoryKey || undefined}}).then(r=>r.data),
@@ -57,6 +58,8 @@ export const projectContextApi = {
   saveGlobalContext: (body: { environment: string; version: number | null; definition: ContextDefinition; credentials: Record<string,CredentialUpdate> }) => http.put<ResolvedContext>("/contexts/global",body).then(r=>r.data),
   repositoryTasks: (params: Record<string, string | number | undefined>) => http.get<{ items: RepositoryTaskSummary[]; total: number; page: number; pageSize: number }>("/repository-analysis/tasks", { params }).then(r => r.data),
   repositoryTask: (id: string) => http.get<RepositoryTaskDetail>(`/repository-analysis/tasks/${encodeURIComponent(id)}`).then(r => r.data),
+  repositoryQuestions: (taskId: string) => http.get<RepositoryQuestion[]>(`/repository-analysis/tasks/${encodeURIComponent(taskId)}/questions`).then(r => r.data),
+  replyRepositoryQuestion: (taskId: string, questionId: string, body: { answer: string; expectedUpdatedAt: string | null }) => http.put<RepositoryQuestion[]>(`/repository-analysis/tasks/${encodeURIComponent(taskId)}/questions/${encodeURIComponent(questionId)}`, body).then(r => r.data),
   adoptedRepositoryBackground: (params: RepositoryAnalysisRequest) => http.get<{ analysis: RepositoryAnalysis; adoptedAt: string } | null>("/repository-analysis/adopted", { params }).then(r => r.data || null),
   adoptRepositoryTask: (id: string) => http.post(`/repository-analysis/tasks/${encodeURIComponent(id)}/adopt`).then(r => r.data),
   repositoryTaskAction: (id: string, action: "resume" | "cancel") => http.post<RepositoryAnalysis>(`/repository-analysis/tasks/${encodeURIComponent(id)}/${action}`).then(r => r.data),

@@ -17,7 +17,7 @@ public final class FunctionCatalog {
     public static final class Entry {
         public String id;
         public String version;
-        /** PLATFORM, JMETER or EXTENSION. */
+        /** PLATFORM, JMETER, EXTENSION or VERIFICATION. */
         public String kind;
         public String title = "";
         public String summary = "";
@@ -37,6 +37,7 @@ public final class FunctionCatalog {
         public String deprecated = "";
         public List<String> warnings = new ArrayList<>();
         public String owner = "";
+        public String usage = "";
 
         public String key() { return id + "@" + version; }
     }
@@ -198,7 +199,7 @@ public final class FunctionCatalog {
         }
         if (!e.deprecated.isEmpty()) result.put("deprecated", e.deprecated);
         if (!e.warnings.isEmpty()) result.put("warnings", e.warnings);
-        result.put("usage", "在预处理计划中写作 {\"tool\":\"" + e.id + "\",\"version\":\"" + e.version + "\",\"inputs\":{参数:绑定}}；"
+        result.put("usage", !e.usage.isEmpty() ? e.usage : "在预处理计划中写作 {\"tool\":\"" + e.id + "\",\"version\":\"" + e.version + "\",\"inputs\":{参数:绑定}}；"
                 + ("PURE".equals(e.determinism) ? "可用于预期值。" : "不得用于预期值。"));
         return result;
     }
@@ -208,13 +209,16 @@ public final class FunctionCatalog {
         return List.of(
                 tool("search_functions", "按用途关键词检索函数与工具目录，返回名称、用途与确定性类别。先检索，再按需描述。",
                         Map.of("query", Map.of("type", "string", "description", "用途关键词，例如 签名、时间戳、URL 编码"),
-                                "stage", Map.of("type", "string", "enum", List.of("REQUEST_VALUE", "REQUEST_TRANSFORM", "RESPONSE_DECODE", "EXPECTED_VALUE"),
+                                "stage", Map.of("type", "string", "enum", List.of("REQUEST_VALUE", "REQUEST_TRANSFORM", "RESPONSE_DECODE", "EXPECTED_VALUE", "RESPONSE_VERIFY"),
                                         "description", "可选：只返回可用于该阶段的条目")), List.of("query")),
                 tool("describe_function", "读取一个目录条目的完整契约：参数 JSON Schema、输出、示例、错误码、何时不应使用。",
                         Map.of("name", Map.of("type", "string", "description", "search_functions 返回的 name，形如 id@version")), List.of("name")),
                 tool("try_function", "在隔离环境中试算一个 PURE 条目，只允许普通字面量参数，用于核对推导出的值。",
                         Map.of("name", Map.of("type", "string", "description", "id@version"),
-                                "arguments", Map.of("type", "object", "description", "参数名到字面量的映射")), List.of("name", "arguments")));
+                                "arguments", Map.of("type", "object", "description", "参数名到字面量的映射")), List.of("name", "arguments")),
+                tool("prepare_verification", "配置数据校验工具，返回可编译的检查计划；不查询业务数据、不执行请求，不代表业务通过。",
+                        Map.of("name", Map.of("type", "string", "description", "验证工具的 id@version，例如 verify.response@1"),
+                                "arguments", Map.of("type", "object", "description", "{plan:结构化验证计划}；先 describe_function 获取契约")), List.of("name", "arguments")));
     }
 
     private static Map<String, Object> tool(String name, String description, Map<String, Object> properties, List<String> required) {
@@ -237,6 +241,7 @@ public final class FunctionCatalog {
         if (!e.deprecated.isEmpty()) md.append("> **已弃用**：").append(e.deprecated).append("\n\n");
         md.append(e.summary).append("\n\n");
         if (!e.description.isEmpty()) md.append(e.description).append("\n\n");
+        if (!e.usage.isEmpty()) md.append(e.usage).append("\n\n");
         md.append("| 项 | 内容 |\n|---|---|\n");
         md.append("| 类型 | ").append(e.kind).append(" |\n");
         md.append("| 确定性 | ").append(e.determinism).append(" |\n");

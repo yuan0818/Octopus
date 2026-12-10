@@ -45,7 +45,7 @@ SQL 和 Redis 验证已接入 Octopus 原生源码测试设计：`DESIGN_CASES �
 
 没有增加任意 SQL、JOIN、写操作、Redis 扫描或 Lua 脚本执行。额外 `query` / `script` / 连接参数字段会被拒绝。查询语法安全和业务断言有效是两个条件：按 `status=PAID` 查到其他订单仍可能误报，必须审阅对象关联、唯一性和业务字段。
 
-执行节点需要同步安装新版扩展：`./gradlew :octopus-jmeter-ext:distribution`，将 `octopus-jmeter-ext/build/jmeter-extension/` 安装到 JMeter。扩展 manifest 的 `Octopus-Verification-Version` 必须为 `6`；旧节点会明确拒绝运行数据验证，防止缺少查询证据或比较语义时静默降级。
+执行节点需要同步安装新版扩展：`./gradlew :octopus-jmeter-ext:distribution`，将 `octopus-jmeter-ext/build/jmeter-extension/` 安装到 JMeter。扩展 manifest 的 `Octopus-Verification-Version` 必须为 `8`；旧节点会明确拒绝运行数据验证，防止缺少查询证据或比较语义时静默降级。SQL/Redis 缺省单轮读取，异步重试须显式指定次数、间隔及原因；评测同时断言实际读取次数和 HTTP 调用次数。
 
 ### 查询与结果记录
 
@@ -176,3 +176,25 @@ python3 evals/datastore/run_full_response_platform.py \
 ```
 
 脚本通过平台正常执行入口复用冻结 IR，校验真实任务未变化，并在结束时恢复测试缓存。结果区分数据库比较与提前发生的 HTTP 断言拦截。API 和缓存同时出现相同错误时，Redis 一致性可能通过；应结合独立数据库 oracle 评估检出能力。
+
+## 空值省略兼容回归
+
+`run_null_equivalence_platform.py` 通过 `prepare-verification` 工具、正式 Flow/Scenario API 和 JMeter 验证 SQL 与 Redis 的字段级兼容规则。输入 `--scenarios` 为包含 SQL/REDIS 场景 ID 的 JSON；脚本创建明确标记的手工测试副本，只为 `$.data.repoConfigId` 添加规则，保留原始场景。运行 `python3 evals/datastore/run_null_equivalence_platform.py --scenarios /path/to/scenarios.json --out evals/agent/results/null-equivalence`。
+
+覆盖严格模式与兼容模式的正常空值、空字段遗漏，以及兼容后仍须失败的该字段非空值变化、其他字段值变化和列表漏项，共 14 组。断言实际读数、HTTP 只调用一次、应用规则的字段存在性、失败差异与完整查询证据，最终恢复隔离缓存并核对业务原数据和原始 IR 未改变。此回归不调用 LLM，不作为生成准确率测评。
+
+## 源码驱动的多存储生成与遗漏检查
+
+真实模型回归必须从新建 Agent 任务开始，不复用手工完善后的查询。向模型提供固定提交、目标 API、实际测试入口源码及已配置环境，让模型先识别存储责任，再生成同一次 HTTP 下的检查。记录 `ASSESS_STORAGE`、DDL 读取、工具准备、`CHECK_STORAGE_COVERAGE`、生成草稿、确认版本及实际运行。
+
+正常态应实际读取全部必要存储；配对故障至少包含缓存单独错误，以及 API 与缓存相同错误而数据库保持正确。后者检查独立数据库判定是否被遗漏。保留查询次数、完整 query/result、差异路径、模型修复记录和原始业务数据校验；结束后恢复隔离缓存。结果仅适用于该固定 API 和测试缓存入口，不能推广为全仓库存储发现召回率。
+
+对完成生成且仅含一个用例草稿的真实 Agent 会话运行：
+
+```sh
+python3 evals/datastore/run_storage_planning_platform.py \
+  --session <本轮会话ID> \
+  --out evals/agent/results/storage-planning-new
+```
+
+该脚本通过正式 API 采纳并确认原始草稿，验证删掉存储断言会被平台拒绝，再运行正常态、缓存单独错误、接口与缓存相同错误以及恢复态。若生成结果有多个草稿或仍缺字段、连接、存储责任，将保留失败而不自动修改查询。

@@ -19,13 +19,26 @@ public final class SourceExplorationOutput {
                 "findings",array(object("title",string(),"description",string(),"condition",string(),"operationRefs",operations,"evidenceIds",references)),"questions",strings(),
                 "checks",array(object("area",Map.of("type","string","enum",List.of("IMPLEMENTATION","REGISTRATION","ROUTING","ORDER","ACTIVATION","ERROR_HANDLING")),
                         "state",Map.of("type","string","enum",List.of("VERIFIED","NOT_APPLICABLE","UNKNOWN")),"explanation",string(),"evidenceIds",references,"gapKind",Map.of("type","string","enum",List.of("NONE","SOURCE_CONTINUATION","PRE_EXECUTION","BUSINESS_DECISION","EXTERNAL_UNAVAILABLE","TOOL_UNSUPPORTED","BUDGET_EXHAUSTED")),"continuationIds",strings())));
-        return object("action",Map.of("type","string","enum",List.of("BATCH","LIST_TREE","SEARCH_TEXT","READ_FILE","LOOKUP_SYMBOL","FIND_REFERENCES","READ_API","SEARCH_FILES","READ_FILES","READ_METHODS","READ_DATASTORE_SCHEMA","SAVE_ITEMS","DONE")),
-                "exploration",options,"calls",calls,"schemaRequests",array(object("modulePath",string(),"connectionId",string(),"tables",strings())),"operationRefs",operations,"files",strings(),"reply",string(),
+        var designCalls=array(object("id",string(),"operationRef",Map.of("type","string","enum",operationRefs),
+                "inputs",inputs,"outputs",array(object("key",string(),"path",string(),"type",string(),"sensitive",Map.of("type","boolean"))),
+                "expectedStatus",integer(),"checks",array(object("id",string(),"kind",Map.of("type","string","enum",List.of("JSON_EQUALS","JSON_EXISTS","JSON_CONTAINS","JSON_EQUALS_CONTEXT","JSON_CONTAINS_CONTEXT","DATASTORE_VERIFY","DATASTORE_RESPONSE")),"path",nullable(string()),"expectedJson",string())),"evidenceIds",references));
+        var storageChecks=array(object("callId",string(),"dependencyId",string(),"decision",Map.of("type","string","enum",List.of("VERIFY","NOT_APPLICABLE","GAP")),
+                "reason",string(),"evidenceIds",references,"checkIds",strings()));
+        var dependencies=array(object("id",string(),"kind",Map.of("type","string","enum",List.of("SQL","REDIS","KAFKA","NEO4J","OTHER")),
+                "role",Map.of("type","string","enum",List.of("SOURCE_OF_TRUTH","CACHE","LOCK","RATE_LIMIT","MESSAGE","GRAPH","SEARCH","AUXILIARY")),
+                "access",Map.of("type","string","enum",List.of("READ","WRITE","READ_WRITE")),"resource",string(),
+                "connection",nullable(object("repositoryKey",string(),"modulePath",string(),"connectionId",string())),
+                "responsePaths",strings(),"verification",Map.of("type","string","enum",List.of("RESPONSE","STATE","BEHAVIOR")),
+                "condition",string(),"explanation",string(),"evidenceIds",references));
+        var storageReviews=array(object("operationRef",Map.of("type","string","enum",operationRefs),"state",Map.of("type","string","enum",List.of("COMPLETE","PARTIAL")),
+                "explanation",string(),"evidenceIds",references,"dependencies",dependencies));
+        return object("action",Map.of("type","string","enum",List.of("BATCH","LIST_TREE","SEARCH_TEXT","READ_FILE","LOOKUP_SYMBOL","FIND_REFERENCES","READ_API","SEARCH_FILES","READ_FILES","READ_METHODS","ASSESS_STORAGE","READ_DATASTORE_SCHEMA","FUNCTION_TOOLS","SAVE_ITEMS","DONE")),
+                "exploration",options,"calls",calls,"schemaRequests",array(object("modulePath",string(),"connectionId",string(),"tables",strings())),
+                "functionCalls",array(object("name",Map.of("type","string","enum",List.of("search_functions","describe_function","try_function","prepare_verification")),"argumentsJson",string())),
+                "storageReviews",storageReviews,"operationRefs",operations,"files",strings(),"reply",string(),
                 "testItems",array(object("id",string(),"title",string(),"category",Map.of("type","string","enum",List.of("NORMAL","ERROR","BOUNDARY","STATE","SECURITY")),
-                        "preconditions",strings(),"steps",strings(),"expected",strings(),"evidenceIds",references,"automation",Map.of("type","string","enum",List.of("API","INTEGRATION","UNIT","MANUAL")),"missing",strings(),"gaps",array(object("kind",Map.of("type","string","enum",List.of("SOURCE_CONTINUATION","PRE_EXECUTION","BUSINESS_DECISION","EXTERNAL_UNAVAILABLE","TOOL_UNSUPPORTED","BUDGET_EXHAUSTED","OPTIONAL")),"description",string())),"execution",nullable(object("calls",array(object("id",string(),"operationRef",Map.of("type","string","enum",operationRefs),
-                        "inputs",inputs,
-                        "outputs",array(object("key",string(),"path",string(),"type",string(),"sensitive",Map.of("type","boolean"))),
-                        "expectedStatus",integer(),"checks",array(object("id",string(),"kind",Map.of("type","string","enum",List.of("JSON_EQUALS","JSON_EXISTS","JSON_CONTAINS","JSON_EQUALS_CONTEXT","JSON_CONTAINS_CONTEXT","DATASTORE_VERIFY","DATASTORE_RESPONSE")),"path",nullable(string()),"expectedJson",string())),"evidenceIds",references)))))),"questions",strings());
+                        "preconditions",strings(),"steps",strings(),"expected",strings(),"evidenceIds",references,"automation",Map.of("type","string","enum",List.of("API","INTEGRATION","UNIT","MANUAL")),"missing",strings(),"gaps",array(object("kind",Map.of("type","string","enum",List.of("SOURCE_CONTINUATION","PRE_EXECUTION","BUSINESS_DECISION","EXTERNAL_UNAVAILABLE","TOOL_UNSUPPORTED","BUDGET_EXHAUSTED","OPTIONAL")),"description",string())),
+                        "execution",nullable(object("calls",designCalls,"storageChecks",storageChecks,"requirementChecks",array(object("clauseRef",string(),"callId",string(),"checkIds",strings(),"explanation",string(),"implementationConflict",string())))))),"questions",strings());
     }
     public static Map<String,Object> options() {
         return nullable(object("path",nullable(string()),"depth",nullable(integer()),"offset",nullable(integer()),"limit",nullable(integer()),

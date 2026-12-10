@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 public class AgentWorkspaceService implements AutoCloseable {
     private final AgentWorkspaceStore store;
     private final FlowModelClient model;
+    private final WorkspaceMemory memory;
     private final AgentWorkspaceTools tools;
     private final ExecutorService workers=Executors.newFixedThreadPool(2);
     private final ScheduledExecutorService scheduler=Executors.newSingleThreadScheduledExecutor();
@@ -24,7 +25,7 @@ public class AgentWorkspaceService implements AutoCloseable {
         this(store,model,tools,true);
     }
     AgentWorkspaceService(AgentWorkspaceStore store,FlowModelClient model,AgentWorkspaceTools tools,boolean autoDispatch) {
-        this.store=store;this.model=model;this.tools=tools;
+        this.store=store;this.model=model;this.tools=tools;this.memory=new WorkspaceMemory(store,model);
         this.autoDispatch=autoDispatch;if(autoDispatch)scheduler.scheduleWithFixedDelay(this::maintain,3,5,TimeUnit.SECONDS);
     }
     @PreDestroy public void close() {closed=true;scheduler.shutdownNow();workers.shutdownNow();}
@@ -171,7 +172,9 @@ public class AgentWorkspaceService implements AutoCloseable {
         var s=store.get(sessionId);require(request!=null && request.content()!=null && !request.content().isBlank() && request.content().length()<=2000,"记忆内容应为 1–2000 字");
         var source=s.messages.stream().filter(m->m.id().equals(request.sourceMessageId())).findFirst().orElseThrow(()->new IllegalArgumentException("记忆需要当前会话中的来源消息"));
         var context=s.turns.stream().filter(t->Objects.equals(t.id,source.turnId())).map(t->t.context).findFirst().orElse(s.context);
-        return store.remember(new Memory(id(),request.content().strip(),context,sessionId,source.id(),"CONFIRMED",now(),request.replaces()));
+        String scope=Objects.toString(request.scope(),"VERSION");require(Set.of("PROJECT","VERSION").contains(scope),"记忆范围无效");
+        if("PROJECT".equals(scope))require(WorkspaceMemory.durableRule(request.content()),"项目通用记忆只保存明确的长期规则，运行值和版本事实应留在当前范围");
+        return store.remember(new Memory(id(),request.content().strip(),context,sessionId,source.id(),"CONFIRMED",now(),request.replaces(),scope,"USER_CONFIRMED",List.of(source.id())));
     }
     private static String title(String value) {if(value==null || value.isBlank())return "新会话";require(value.length()<=160,"会话名称最多 160 字");return value.strip();}
     static Context normalize(Context c) {
@@ -206,11 +209,17 @@ public class AgentWorkspaceService implements AutoCloseable {
                     var focused=tools.focus(turn.context,turn.goal);
                     if(focused!=null)turn.context=focused;
                 }
+                var facts=tools.projectFacts(turn.context);
+                if(facts!=null)store.synchronizeFacts(turn.context,facts);
                 var memories=recall(s,turn);
                 var plan=plan(s,turn,memories);
+                var captured=memory.capture(s,turn,plan);
+                if(!captured.isEmpty()) {memories=recall(s,turn);turn.recalledMemories=memories;turn.memoryContext.put("projectMemory",memories);}
+                var selectedMemories=memories;
+                var memoryContext=WorkspaceMemory.checkpoint(turn.memoryContext);
                 var selectedSkill=turn.skill;
                 var selectedContext=turn.context;
-                store.update(sessionId,current->{var t=owned(current,turnId[0],owner);t.plan=plan;t.skill=selectedSkill;t.context=selectedContext;t.recalledMemories=memories;
+                store.update(sessionId,current->{var t=owned(current,turnId[0],owner);t.plan=plan;t.skill=selectedSkill;t.context=selectedContext;t.recalledMemories=selectedMemories;t.memoryContext=memoryContext;
                     for(var item:plan.tasks()) {var task=new Task();task.id=id();task.plan=item;task.policy=WorkspaceStagePolicy.of(item.action());t.tasks.add(task);}
                     current.messages.add(new Message(id(),"assistant",plan.reply(),now(),List.of(),t.id));
                     event(t,"PLANNING","已制定 "+plan.tasks().size()+" 项任务");
@@ -257,6 +266,7 @@ public class AgentWorkspaceService implements AutoCloseable {
                     if(result.draft()!=null) {t.draft=result.draft();if(current.current().id.equals(t.id)) {current.draft=result.draft();current.applied=null;}}
                     if(result.artifact()!=null && result.artifact().data() instanceof Map<?,?> data && "CASE_SET".equals(data.get("format")))t.delivery=new LinkedHashMap<>((Map<String,Object>)data);
                     if(result.drafts()!=null) {t.drafts=new ArrayList<>(result.drafts());current.drafts=new ArrayList<>(result.drafts());}
+                    t.memoryContext.put("runtimeContext",WorkspaceMemory.runtime(current,t));
                     if(result.done())event(t,t.phase,result.summary());
                     if(result.needsInput()) {t.state=selected.plan.action()==Action.FILL_TEST_GAPS?"WAITING_REVIEW":"NEEDS_INPUT";current.messages.add(new Message(id(),"assistant",result.summary(),now(),List.of(),t.id));}
                 });
@@ -278,17 +288,10 @@ public class AgentWorkspaceService implements AutoCloseable {
         }
     }
     private Plan plan(Session s,Turn turn,List<Memory> memories) {
-        if(turn.skill!=null && !turn.skill.execution().workflow().isEmpty()) {
-            WorkspaceSkillPolicy.context(turn.skill,turn.context,s.draft==null?s.baseline:s.draft.flow());
-            var fixed=new Plan(turn.skill.execution().intent(),"按「"+turn.skill.name()+"」的步骤执行，逐步保存产物与证据。",
-                turn.skill.execution().workflow().stream().map(a->new TaskPlan(Action.valueOf(a),turn.goal.substring(0,Math.min(2000,turn.goal.length())),"任务步骤："+turn.skill.name())).toList(),List.of(),turn.skill.id());
-            return WorkspaceSkillPolicy.plan(turn.skill,validatePlan(canonical(fixed)));
-        }
         var context=new LinkedHashMap<String,Object>();context.put("goal",turn.goal);context.put("context",turn.context);context.put("documents",turn.documents);
         if(turn.builtinTask!=null)context.put("builtinTask",Map.of("id",turn.builtinTask.name(),"label",turn.builtinTask.label,
                 "intent",turn.builtinTask.intent,"primaryAction",turn.builtinTask.primaryAction,"allowedActions",turn.builtinTask.allowedActions));
-        context.put("history",s.messages.stream().skip(Math.max(0,s.messages.size()-20)).map(m->Map.of("role",m.role(),"content",m.content().substring(0,Math.min(2500,m.content().length())))).toList());
-        context.put("memories",memories);context.put("currentFlow",s.draft==null?s.baseline:s.draft.flow());
+        context.put("currentFlow",s.draft==null?s.baseline:s.draft.flow());
         context.put("artifacts",s.artifacts.stream().skip(Math.max(0,s.artifacts.size()-6)).map(a->{
             var entry=new LinkedHashMap<String,Object>();entry.put("artifact",planningArtifact(a));
             var source=s.turns.stream().filter(t->t.tasks.stream().anyMatch(task->task.id.equals(a.id()))).findFirst();
@@ -297,10 +300,20 @@ public class AgentWorkspaceService implements AutoCloseable {
         }).toList());
         var catalog=turn.skill==null?skills():List.of(turn.skill);
         context.put("skills",catalog.stream().map(io.yuan.octopus.infra.common.AgentCapability::summary).toList());
+        turn.recalledMemories=memories;
+        if(turn.skill!=null) {context.put("selectedSkill",turn.skill.summary());context.put("skillGuidance",turn.skill.guidance(turn.goal));}
+        context.put("memory",memory.prepare(s,turn,memories,context));
+        if(turn.skill!=null && !turn.skill.execution().workflow().isEmpty()) {
+            WorkspaceSkillPolicy.context(turn.skill,turn.context,s.draft==null?s.baseline:s.draft.flow());
+            var fixed=new Plan(turn.skill.execution().intent(),"按「"+turn.skill.name()+"」的步骤执行，逐步保存产物与证据。",
+                turn.skill.execution().workflow().stream().map(a->new TaskPlan(Action.valueOf(a),turn.goal.substring(0,Math.min(2000,turn.goal.length())),"任务步骤："+turn.skill.name())).toList(),List.of(),turn.skill.id());
+            return WorkspaceSkillPolicy.plan(turn.skill,validatePlan(canonical(fixed)));
+        }
         for(int attempt=0;attempt<3;attempt++) {
             if(turn.skill!=null) {
                 context.put("selectedSkill",turn.skill.summary());context.put("skillGuidance",turn.skill.guidance(turn.goal));
             }
+            require(WorkspaceMemory.tokens(context)<=((Number)((Map<?,?>)turn.memoryContext.get("budget")).get("inputTokens")).intValue(),"规划请求超过模型输入预算，原始记忆已保留");
             var response=model.workspacePlan(turn.context.model(),context);
             try {
                 var proposed=validatePlan(response.content());
@@ -365,7 +378,12 @@ public class AgentWorkspaceService implements AutoCloseable {
         var words=new HashSet<String>();var text=(turn.goal+" "+s.title).toLowerCase(Locale.ROOT);
         var matcher=java.util.regex.Pattern.compile("[a-z0-9_]{2,}|[\\p{IsHan}]{2,}").matcher(text);
         while(matcher.find()) {String word=matcher.group();words.add(word);if(word.codePoints().allMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HAN))for(int i=0;i+1<word.length();i++)words.add(word.substring(i,i+2));}
-        return candidates.stream().sorted(Comparator.<Memory>comparingLong(m->words.stream().filter(w->m.content().toLowerCase(Locale.ROOT).contains(w)).count()).reversed()).limit(12).toList();
+        var ranked=candidates.stream().sorted(Comparator.<Memory>comparingLong(m->words.stream().filter(w->m.content().toLowerCase(Locale.ROOT).contains(w)).count()).reversed()
+                .thenComparingInt(m->m.projectWide()?0:1)).toList();
+        int budget=io.yuan.octopus.infra.common.ModelContextLimits.inputTokens(model.inputTokenBudget(turn.context.model()))/4;
+        var selected=new ArrayList<Memory>();int used=0;
+        for(var item:ranked) {int cost=WorkspaceMemory.tokens(item);if(used+cost<=budget) {selected.add(item);used+=cost;}}
+        return List.copyOf(selected);
     }
     private void finish(String sessionId,String turnId,String owner) {
         store.update(sessionId,s->{var t=owned(s,turnId,owner);WorkspaceSkillPolicy.finish(s,t);t.state="READY";t.phase="COMPLETED";event(t,"READY",t.delivery==null?"本轮任务完成，产物与证据已保存":"编排结束；"+t.delivery.get("reviewable")+" / "+t.delivery.get("total")+" 项可审阅，尚未执行");

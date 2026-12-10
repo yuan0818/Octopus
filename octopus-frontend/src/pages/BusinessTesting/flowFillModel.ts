@@ -1,3 +1,4 @@
+import { verificationSummary } from "./verificationSummaryModel.ts";
 import { synchronizeOrdered } from "./orderedFlowModel.ts";
 import { preparationValues } from "./preparationModel.ts";
 import { flowEdges } from "./workbenchModel.ts";
@@ -71,6 +72,7 @@ export function fillChanges(before: Flow, after: Flow) {
     after.testPoints.forEach(point => {
       const oldChecks = before.testPoints.find(p => p.id === point.id)?.assertions[node.id] || [];
       (point.assertions[node.id] || []).filter(a => !oldChecks.some(old => old.id === a.id)).forEach(a => changes.push(
+        verificationSummary(a) ? `${point.title} · ${verificationSummary(a)!.expectation}` :
         a.kind === "SCHEMA_CONFORMS" ? `${point.title} · 响应应符合接口契约 Schema` :
         `${point.title} · ${a.kind === "STATUS_EQUALS" ? "状态码" : a.path} ${a.kind === "JSON_EXISTS" ? "应存在" : `应等于 ${JSON.stringify(a.expected)}`}`));
     });

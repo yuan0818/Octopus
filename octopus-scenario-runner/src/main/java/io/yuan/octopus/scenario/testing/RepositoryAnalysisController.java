@@ -6,6 +6,8 @@ public class RepositoryAnalysisController {
     public RepositoryAnalysisController(RepositoryAnalysisService service){this.service=service;}
     @GetMapping("/tasks") public RepositoryAnalysisTasks.Page tasks(@RequestParam(required=false) String repositoryKey,@RequestParam(required=false) String modulePath,@RequestParam(required=false) String branch,@RequestParam(required=false) String commitId,@RequestParam(required=false) String environment,@RequestParam(required=false) String state,@RequestParam(required=false) String search,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize){return service.tasks(repositoryKey,modulePath,branch,commitId,environment,state,search,page,pageSize);}
     @GetMapping("/tasks/{id}") public RepositoryAnalysisTasks.Detail task(@PathVariable String id){return service.task(id);}
+    @GetMapping("/tasks/{id}/questions") public java.util.List<RepositoryQuestions.Question> questions(@PathVariable String id){return service.questions(id);}
+    @PutMapping("/tasks/{id}/questions/{questionId}") public java.util.List<RepositoryQuestions.Question> reply(@PathVariable String id,@PathVariable String questionId,@RequestBody RepositoryQuestions.Save answer){return service.reply(id,questionId,answer);}
     @PostMapping("/tasks/{id}/resume") public RepositoryAnalysisService.View resume(@PathVariable String id){return service.resumeTask(id);}
     @PostMapping("/tasks/{id}/cancel") public RepositoryAnalysisService.View cancelTask(@PathVariable String id){return service.cancelTask(id);}
     @PostMapping("/tasks/{id}/adopt") public RepositoryAnalysisService.AdoptedBackground adopt(@PathVariable String id){return service.adoptTask(id);}

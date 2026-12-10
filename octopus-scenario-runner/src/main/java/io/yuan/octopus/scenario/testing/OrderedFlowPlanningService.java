@@ -39,9 +39,9 @@ public class OrderedFlowPlanningService {
         require(request.goal()!=null && !request.goal().isBlank() && request.goal().length()<=12000,"请填写业务目标，最多 12000 字");
         require(request.operationRefs()!=null && request.operationRefs().size()<=300 && request.operationRefs().stream().allMatch(r->r!=null && !r.isBlank()),"最多选择 300 个候选 API 版本");
         var history=request.history()==null?List.<Message>of():request.history();
-        require(history.size()<=24 && history.stream().allMatch(m->m!=null && m.role()!=null && Set.of("user","assistant").contains(m.role())
-                && m.content()!=null && !m.content().isBlank() && m.content().length()<=12000),"对话历史无效，最多保留 24 条消息，每条最多 12000 字");
-        require(history.stream().mapToInt(m->m.content().length()).sum()<=48000,"对话历史过长，请开始新对话");
+        require(history.stream().allMatch(m->m!=null && m.role()!=null && Set.of("user","assistant").contains(m.role())
+                && m.content()!=null && !m.content().isBlank() && m.content().length()<=12000),"对话历史无效，每条最多 12000 字");
+        require(history.stream().mapToLong(m->m.content().length()).sum()<=8_000_000,"对话历史超过存储上限");
         var documents=PlanningDocuments.validate(request.documents());
         if(request.previousPlan()!=null) require(GSON.toJson(request.previousPlan()).length()<=200000,"上一版草稿超过大小限制");
         require(request.scope()==null || request.operationRefs().isEmpty(),"仓库规划由服务端发现接口，不能同时指定候选 API");

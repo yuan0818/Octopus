@@ -80,6 +80,7 @@ validation:
 nav:
   - 首页: index.md
   - 认识 Octopus:
+      - 技术社区介绍: introduction/community.md
       - 背景：为什么需要 Octopus: introduction/background.md
       - 理念：如何理解代码与测试: introduction/principles.md
       - 实现：从源码到测试证据: introduction/implementation.md
@@ -114,6 +115,7 @@ nav:
       - 新增语言分析器: development/language-adapter.md
       - Agent 评测: development/agent-evaluation.md
       - 数据验证与评测: development/datastore-evaluation.md
+      - 需求关联与追溯: development/requirement-traceability.md
       - PSI Golden 测试: development/psi-golden.md
       - 维护和发布文档: development/documentation.md
   - 设计记录:

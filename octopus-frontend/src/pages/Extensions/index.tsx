@@ -9,8 +9,8 @@ import {
 
 const statusColor: Record<string, string> = { REJECTED: "red", VALIDATED: "blue", PUBLISHED: "green", DISABLED: "default" };
 const statusText: Record<string, string> = { REJECTED: "未通过校验", VALIDATED: "已通过校验", PUBLISHED: "已发布", DISABLED: "已停用" };
-const kindText: Record<string, string> = { PLATFORM: "平台工具", JMETER: "JMeter 内置", EXTENSION: "用户扩展" };
-const determinismColor: Record<string, string> = { PURE: "green", CLOCK: "gold", RANDOM: "volcano" };
+const kindText: Record<string, string> = { PLATFORM: "平台工具", JMETER: "JMeter 内置", EXTENSION: "用户扩展", VERIFICATION: "数据校验" };
+const determinismColor: Record<string, string> = { PURE: "green", CLOCK: "gold", RANDOM: "volcano", OBSERVATION: "blue" };
 
 /** 扩展：上传 → 自动校验（JMeter 规范、元数据契约、安全扫描、隔离测试）→ 上传者直接发布（无人工审核）。 */
 function ExtensionsTab() {
@@ -137,7 +137,7 @@ function CatalogTab() {
       <Space wrap>
         <Input.Search placeholder="按用途检索，例如 签名、时间、编码" allowClear value={query} onChange={e => setQuery(e.target.value)} style={{ width: 320 }} />
         <Select allowClear placeholder="阶段" style={{ width: 200 }} value={stage} onChange={setStage}
-          options={["REQUEST_VALUE", "REQUEST_TRANSFORM", "RESPONSE_DECODE", "EXPECTED_VALUE"].map(s => ({ value: s, label: s }))} />
+          options={["REQUEST_VALUE", "REQUEST_TRANSFORM", "RESPONSE_DECODE", "EXPECTED_VALUE", "RESPONSE_VERIFY"].map(s => ({ value: s, label: s === "RESPONSE_VERIFY" ? "响应与数据校验" : s }))} />
       </Space>
       <Table size="small" rowKey="name" dataSource={items} pagination={{ pageSize: 20 }} onRow={r => ({ onClick: () => void open(r.name), style: { cursor: "pointer" } })}
         columns={[
@@ -152,7 +152,10 @@ function CatalogTab() {
           <Tabs items={[
             { key: "docs", label: "文档", children: <pre style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{detail.docs}</pre> },
             { key: "llm", label: "LLM 工具定义", children: <pre style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{JSON.stringify(detail.describe, null, 2)}</pre> },
-            { key: "try", label: "试算", children: (
+            { key: "try", label: detail.describe.determinism === "OBSERVATION" ? "执行方式" : "试算", children: detail.describe.determinism === "OBSERVATION" ? (
+              <Alert type="info" showIcon message="这类工具在测试运行时执行"
+                description="Agent 先配置检查计划，再由 JMeter 执行查询、解析、类型处理与数据比较。配置成功不代表检查通过，请在用例的运行报告中查看实际结果。" />
+            ) : (
               <Space direction="vertical" style={{ width: "100%" }}>
                 <Typography.Text type="secondary">只能试算 PURE 条目，参数为普通字面量（不能使用敏感参数）。用户扩展在隔离进程中执行。</Typography.Text>
                 <Input.TextArea rows={6} value={trial} onChange={e => setTrial(e.target.value)} style={{ fontFamily: "monospace" }} />

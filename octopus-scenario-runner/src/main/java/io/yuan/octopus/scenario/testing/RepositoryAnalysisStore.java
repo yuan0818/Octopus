@@ -118,6 +118,27 @@ public class RepositoryAnalysisStore {
         row=history.findById(taskId).orElseThrow(()->new IllegalArgumentException("分析任务不存在"));
         return new TaskEntry(read(cipher.decrypt(row.snapshotEncrypted),RepositoryAnalysisService.Run.class),row.current);
     }
+    /** Lock the version workspace even for an archived task: re-analysis cannot overwrite its replies. */
+    @Transactional public List<RepositoryQuestions.Question> reply(String taskId,String questionId,RepositoryQuestions.Save answer) {
+        IrValidator.require(answer!=null && answer.answer()!=null && answer.answer().length()<=4000,"回复最多 4000 字符");
+        var initial=task(taskId).run();String scope=RepositoryAnalysisService.id(initial.request);
+        var workspace=repository.locked(scope).orElseThrow(()->new IllegalArgumentException("仓库背景范围不存在"));
+        var current=decode(workspace);boolean isCurrent=RepositoryAnalysisTasks.taskId(current).equals(taskId);
+        var run=isCurrent?current:read(cipher.decrypt(history.snapshot(taskId).orElseThrow()),RepositoryAnalysisService.Run.class);
+        IrValidator.require("READY".equals(run.state) && run.report!=null,"完整背景报告生成后可以补充回复");
+        var question=RepositoryQuestions.questions(run).stream().filter(q->q.id().equals(questionId)).findFirst()
+            .orElseThrow(()->new IllegalArgumentException("此问题不属于该分析任务，请刷新后重试"));
+        IrValidator.require(Objects.equals(answer.expectedUpdatedAt(),question.updatedAt()),"回复已更新，请刷新后再修改");
+        if(run.questionReplies==null)run.questionReplies=new LinkedHashMap<>();
+        String text=answer.answer().strip();
+        run.questionReplies.put(questionId,new RepositoryQuestions.Reply(text,Instant.now().toString()));
+        IrValidator.require(run.questionReplies.values().stream().mapToInt(r->r.answer().length()).sum()<=60000,"本报告的回复总长度最多 60000 字符");
+        // The source report and task lifecycle stay unchanged, including their timestamps.
+        String snapshot=cipher.encrypt(canonical(run));
+        if(isCurrent){workspace.snapshotEncrypted=snapshot;repository.saveAndFlush(workspace);}
+        saveHistory(run,snapshot,isCurrent);
+        return RepositoryQuestions.questions(run);
+    }
     private RepositoryAnalysisService.Run decode(RepositoryAnalysisWorkspace row) {
         try{return read(cipher.decrypt(row.snapshotEncrypted),RepositoryAnalysisService.Run.class);}catch(RuntimeException e){throw new FlowFailure(FlowFailure.Code.STORAGE_UNAVAILABLE);}
     }

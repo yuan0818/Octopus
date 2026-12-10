@@ -7,6 +7,7 @@ import { backgroundKnowledgePath, backgroundAnalysisPath, backgroundTasksPath } 
 import { errorText } from "../BusinessTesting/workbenchModel";
 import BackgroundScopePage from "./ScopePage";
 import Evidence from "./Evidence";
+import RepositoryQuestions from "./RepositoryQuestions";
 import { repositoryAgentPath } from "../AgentWorkspace/entryModel";
 import "../BusinessTesting/workbench.css";
 import "./background.css";
@@ -59,7 +60,7 @@ function KnowledgeWorkspace({ scope }: { scope: ContextScope }) {
         <h3>{module ? "当前模块相关规则" : "入口与业务规则"} <span className="bk-muted">{rules.length}</span></h3>
         {rules.length ? <Collapse items={ruleItems(rules)} /> : <p className="bk-muted">尚无明确归属于此模块的规则，可<Link to={backgroundAnalysisPath(search)}>交给 Agent 补充分析</Link>。</p>}
         {!!others.length && <Collapse className="bk-cross-module" items={[{ key: "cross", label: `仓库其他模块规则 · ${others.length}（含网关等入口背景）`, children: <><p className="bk-muted">用于关联跨模块上下文，具体适用关系仍需核对证据。</p><Collapse items={ruleItems(others)} /></> }]} />}
-        {!!report.questions.length && <Collapse items={[{ key: "questions", label: `待确认信息 · ${report.questions.length}`, children: <ul>{report.questions.map((q, i) => <li key={i}>{q}</li>)}</ul> }]} />}
+        <RepositoryQuestions taskId={task?.taskId} />
         {!!task!.warnings.length && <Collapse items={[{ key: "coverage", label: "分析覆盖边界", children: <ul>{task!.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul> }]} />}
       </> : <Empty description={"此版本尚无已采用的背景，请在任务历史中选择已完成的结论并采用，或交给 Agent 发起分析。"} />}
 

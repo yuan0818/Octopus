@@ -7,6 +7,7 @@ import type { RepositoryVersion } from "../../types";
 import { Field } from "./FormControls";
 import RepositoryAnalysisProgress, { RepositoryAnalysisStatus } from "./RepositoryAnalysisProgress";
 import ChainFailureNotice from "./ChainFailureNotice";
+import RepositoryQuestions from "../BackgroundKnowledge/RepositoryQuestions";
 import { errorText } from "./workbenchModel";
 
 const labels: Record<RepositoryAnalysis["state"], string> = { QUEUED: "等待分析", COLLECTING: "读取目录", PLANNING: "制定分析计划", ANALYZING: "分项取证与分析", SYNTHESIZING: "总结全部记忆", SUMMARIZING: "AI 归纳中", READY: "背景已就绪", FAILED: "分析失败", CANCELLED: "已取消" };
@@ -127,7 +128,7 @@ export default function RepositoryAnalysisPanel({ scope, environment, active, on
         <Collapse items={rule.evidenceIds.map(id => task.sources.find(s => s.id === id)).filter(s => !!s).map(s => ({ key: s.id, label: s.filePath, children: <>
           <p>源码依据 · {s.commitId.slice(0, 8)} · 行 {s.lineStart}–{s.lineEnd}{s.truncated ? " · 已截断" : ""}</p><pre>{s.text}</pre></> }))} />
       </> }))} />
-      {!!task.report.questions.length && <Alert type="warning" showIcon message="部署与执行前仍需确认" description={<ul>{task.report.questions.map((v, i) => <li key={i}>{v}</li>)}</ul>} />}
+      <RepositoryQuestions taskId={task.taskId} />
       <details><summary>模块职责与覆盖范围 · {task.sources.length} 份源码依据</summary>{task.report.modules.map((m, i) => <p key={i}><strong>{m.modulePath}</strong><br />{m.role}</p>)}</details>
     
         </> : <Empty description="全部分项记忆完成并通过最终归纳后，报告会显示在这里。" /> },
@@ -137,6 +138,6 @@ export default function RepositoryAnalysisPanel({ scope, environment, active, on
         </> },
       ]} />
     </>}
-    <p className="bt-muted">分析结果与仓库、分支、提交、测试环境绑定。完成后自动提供给当前版本的步骤补全；旧步骤候选不会自动改写。运行时密钥与动态部署配置仍需通过环境配置确认。</p>
+    <p className="bt-muted">分析结果与仓库、分支、提交绑定。采用后提供给当前版本的步骤补全；可选回复不会阻塞当前任务，旧步骤候选不会自动改写。运行时配置由环境配置管理。</p>
   </section>;
 }

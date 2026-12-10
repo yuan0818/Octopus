@@ -26,7 +26,7 @@ public class JmeterProcessExecutor {
     /** valueCapture is null when expected/actual are complete, otherwise TRUNCATED or RUN_BUDGET_EXCEEDED. */
     public record CheckEvidence(String id, String kind, String path, Object expected, Object actual,
                                 boolean actualPresent, String result, String detail, String valueCapture,
-                                String expectedSource,String expectedPath,String expectedContextKey,Integer observationAttempt) {}
+                                String expectedSource,String expectedPath,String expectedContextKey,Integer observationAttempt,Boolean expectedPresent) {}
     /** Evidence file headroom beyond the body budget for URLs, headers and check metadata. */
     private static final long EVIDENCE_FILE_OVERHEAD_BYTES = 8L * 1024 * 1024;
 
@@ -65,7 +65,9 @@ public class JmeterProcessExecutor {
     public record CallResult(String callId,String status,boolean cleanup,String dispatch,String response,String assertions) {
         public CallResult(String callId,String status,boolean cleanup) {this(callId,status,cleanup,"UNKNOWN","UNKNOWN","UNKNOWN");}
     }
-    public record Result(String state, String verdict, List<Sample> samples, String error, boolean executionComplete, String cleanupStatus, boolean gatePassed,List<CallResult> calls) {
+    public record Result(String state, String verdict, List<Sample> samples, String error, boolean executionComplete, String cleanupStatus, boolean gatePassed,List<CallResult> calls,RequirementTrace.Report requirements) {
+        public Result(String state,String verdict,List<Sample> samples,String error,boolean executionComplete,String cleanupStatus,boolean gatePassed,List<CallResult> calls){this(state,verdict,samples,error,executionComplete,cleanupStatus,gatePassed,calls,null);}
+        public Result withRequirements(RequirementTrace.Report trace){return new Result(state,verdict,samples,error,executionComplete,cleanupStatus,gatePassed,calls,trace);}
         public Result(String state,String verdict,List<Sample> samples,String error) {
             this(state,verdict,samples,error,"COMPLETED".equals(state) && error==null,"NOT_REQUIRED","PASS".equals(verdict),List.of());
         }
@@ -299,7 +301,7 @@ public class JmeterProcessExecutor {
             if(compilation.capabilities().stream().anyMatch(c->c.id().startsWith("verify.")))require(
                     io.yuan.octopus.verification.VerificationRuntime.VERSION.equals(jar.getManifest().getMainAttributes().getValue("Octopus-Verification-Version"))
                             && jar.getEntry("io/yuan/octopus/verification/VerificationJson.class")!=null,
-                    "JMeter 数据验证扩展版本过旧，请更新 distribution（需要 Octopus-Verification-Version 5）");
+                    "JMeter 数据验证扩展版本过旧，请更新 distribution（需要 Octopus-Verification-Version "+io.yuan.octopus.verification.VerificationRuntime.VERSION+"）");
             if(preparation) require("1".equals(jar.getManifest().getMainAttributes().getValue("Octopus-Preparation-Version")) && jar.getEntry("io/yuan/octopus/preparation/PreparationRuntime.class")!=null,"JMeter 请求预处理扩展尚未安装，请更新 distribution");
             if(compilation.capabilities().stream().anyMatch(c -> c.id().equals(ResponseSchemaChecks.CAPABILITY)))
                 require(jar.getEntry(ResponseSchemaChecks.RUNTIME_CLASS_ENTRY)!=null,"JMeter 扩展版本过旧，缺少回应契约校验，请更新 octopus-jmeter-ext 的 distribution");
@@ -370,7 +372,7 @@ public class JmeterProcessExecutor {
                                 Long.parseLong(values.getOrDefault("elapsed", "0")),
                                 values.getOrDefault("responseCode", "").startsWith("PREPARE_") ? preparationFailure(values.get("responseCode"))
                                         : values.getOrDefault("responseCode", "").equals("VERIFY_ERROR") ? "验证连接、权限、结构或观察范围不可用"
-                                        : values.getOrDefault("responseCode", "").equals("VERIFY_MISMATCH") ? "等待窗口内未观察到预期业务结果"
+                                        : values.getOrDefault("responseCode", "").equals("VERIFY_MISMATCH") ? "数据检查未满足预期，请查看字段差异和读取记录"
                                         : values.getOrDefault("failureMessage", ""),
                                 evidence == null ? null : evidence.request(),
                                 evidence == null ? null : evidence.response(),

@@ -18,7 +18,8 @@ export interface AgentContext {
   testPointId?: string | null; baseCommitId?: string | null;
 }
 export interface AgentMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: string; files: string[]; turnId: string }
-export interface AgentMemory { id: string; content: string; context: AgentContext; sourceSessionId: string; sourceMessageId: string; state: string; createdAt: string; supersedes?: string }
+export interface AgentMemory { id: string; content: string; context: AgentContext; sourceSessionId: string; sourceMessageId: string; state: string; createdAt: string; supersedes?: string; scope?: 'PROJECT' | 'VERSION'; kind?: string; evidenceIds?: string[] }
+export interface WorkingMemory { revision: number; throughMessageId: string; sourceMessageIds: string[]; model: string; updatedAt: string; inputTokens: number; outputTokens: number; content: { summary: string; constraints: { text: string; sourceMessageIds: string[] }[]; decisions: { text: string; sourceMessageIds: string[] }[]; openQuestions: { text: string; sourceMessageIds: string[] }[] } }
 export interface AgentTask { id: string; plan: { action: string; goal: string; reason: string }; state: string; childId?: string; result?: string; executionApproved: boolean; precisionSelection?: { digest: string; impact: { testPoints: { flowId: string; flowRevision: number; testPointId: string; reason: string }[] }; assessment: Record<string, unknown> }; policy?: { phase: string; validator: string; completion: string; observation: boolean; automaticRetry: boolean }; recoveryAttempts?: number }
 export interface AgentTurn {
   id: string; goal: string; context: AgentContext; state: string; phase: string; error?: string;
@@ -29,11 +30,13 @@ export interface AgentTurn {
   skill?: AgentCapability;
   drafts?: OrderedPlanCandidate[];
   draft?: OrderedPlanCandidate;
+  memoryContext?: { workingMemory?: WorkingMemory; budget?: { inputTokens: number; estimatedTokens: number; compactionRevision: number }; runtimeContext?: { sessionId: string; turnId: string; context: AgentContext } };
   tasks: AgentTask[]; recalledMemories: AgentMemory[]; events: { at: string; phase: string; message: string }[];
 }
 export interface AgentArtifact { id: string; kind: string; title: string; data: Record<string, unknown>; createdAt: string }
 export interface AgentSession {
   id: string; title: string; revision: number; archived: boolean; context: AgentContext; createdAt: string; updatedAt: string;
+  workingMemory?: WorkingMemory;
   messages: AgentMessage[]; documents: PlanningDocument[]; turns: AgentTurn[]; artifacts: AgentArtifact[];
   drafts?: OrderedPlanCandidate[];
   draft?: OrderedPlanCandidate; baseline?: Flow; applied?: FlowRevision; appliedCases?: Record<string, FlowRevision>;
@@ -48,6 +51,6 @@ export const agentWorkspace = {
   command: (id: string, action: string, body: { revision: number; taskId?: string; title?: string; archived?: boolean }) => http.post<AgentSession>(`/sessions/${id}/commands/${action}`, body).then(r => r.data),
   apply: (id: string, revision: number, flowId?: string) => http.post<AgentSession>(`/sessions/${id}/apply`, { revision, taskId: flowId }).then(r => r.data),
   memories: (id: string, all = false) => http.get<AgentMemory[]>(`/sessions/${id}/memories`, { params: { all } }).then(r => r.data),
-  remember: (id: string, body: { content: string; sourceMessageId: string; replaces?: string }) => http.post<AgentMemory>(`/sessions/${id}/memories`, body).then(r => r.data),
+  remember: (id: string, body: { content: string; sourceMessageId: string; replaces?: string; scope?: 'PROJECT' | 'VERSION' }) => http.post<AgentMemory>(`/sessions/${id}/memories`, body).then(r => r.data),
   retire: (id: string, memoryId: string) => http.post(`/sessions/${id}/memories/${memoryId}/retire`),
 };

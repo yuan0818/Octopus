@@ -15,8 +15,9 @@ public final class VerificationJson {
             var reader=new JsonReader(new StringReader(json));reader.setStrictness(Strictness.STRICT);
             var root=JsonParser.parseReader(reader);
             require(reader.peek()==JsonToken.END_DOCUMENT,"验证计划后存在额外内容");
-            object(root,Set.of("kind","connection","description","sql","redis","kafka","expect","timeoutMillis"));
+            object(root,Set.of("kind","connection","description","sql","redis","kafka","expect","timeoutMillis","retry"));
             var p=root.getAsJsonObject();
+            VerificationRetry.validateJson(p.get("retry"));
             object(p.get("connection"),Set.of("repositoryKey","modulePath","connectionId"));
             if(p.has("timeoutMillis")) {
                 require(p.get("timeoutMillis").isJsonPrimitive() && p.getAsJsonPrimitive("timeoutMillis").isNumber(),"验证等待时间必须为整数");

@@ -1,3 +1,6 @@
+import RequirementTracePanel from "./RequirementTracePanel";
+import type { RequirementReport } from "../../api/requirements";
+import VerificationReport from "./VerificationReport";
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Alert, Button, Descriptions, Space, Spin, Table, Tag, Typography } from 'antd';
@@ -11,13 +14,13 @@ import { formatHttpBody } from './runReportModel';
 import './workbench.css';
 import './run-report.css';
 
-type Report = { samples?: ExecutionSample[]; executionComplete?: boolean; cleanupStatus?: string; gatePassed?: boolean; calls?: {callId:string;status:string;cleanup:boolean;dispatch?:string;response?:string;assertions?:string}[] };
+type Report = { requirements?: RequirementReport; samples?: ExecutionSample[]; executionComplete?: boolean; cleanupStatus?: string; gatePassed?: boolean; calls?: {callId:string;status:string;cleanup:boolean;dispatch?:string;response?:string;assertions?:string}[] };
 const labels: Record<string,string> = {STATUS_EQUALS:'HTTP 状态码',JSON_EQUALS:'字段相等',JSON_EQUALS_CONTEXT:'字段与上下文相等',JSON_CONTAINS:'所选属性至少一项等于预期值',JSON_CONTAINS_CONTEXT:'所选属性至少一项等于上下文值',JSON_EXISTS:'字段存在',SCHEMA_CONFORMS:'响应契约',OUTPUT:'输出提取',STATE:'业务状态',CALL_COMPARE:'跨调用比较',DATASTORE_RESPONSE:'完整响应一致性',RESPONSE_DIFF:'响应字段差异',SQL:'数据库检查',REDIS:'Redis 检查',KAFKA:'Kafka 检查'};
 const statuses: Record<string,string> = {PASS:'通过',FAIL:'未通过',ERROR:'检查异常',BLOCKED:'前序失败，未派发',NOT_RUN:'未执行',NOT_APPLICABLE:'不适用',UNKNOWN:'结果未知'};
 const value = (v: unknown) => JSON.stringify(v === undefined ? null : v, null, 2);
 function Checks({ checks }: { checks?: CheckEvidence[] }) {
   if (!checks?.length) return <Alert type="info" showIcon message="此记录未保存检查点原始值；重新运行后可查看。" />;
-  return <Table<CheckEvidence> className="run-checks" pagination={false} rowKey={(row,index)=>`${row.id}:${index}`} tableLayout="fixed" scroll={{x:850}} dataSource={checks} columns={[
+  return <Table<CheckEvidence> className="run-checks" pagination={false} rowKey={(row,index)=>`${row.id}:${index}`} rowClassName={row=>row.result==='FAIL'?'bt-check-difference':''} tableLayout="fixed" scroll={{x:850}} dataSource={checks} columns={[
     {title:'检查点 / 规则',width:210,render:(_,row)=><><strong>{labels[row.kind]||row.kind}</strong><div>{row.id}</div><code>{row.path||'HTTP 状态码'}</code></>},
     {title:'预期值 / 约束',render:(_,row)=><>{row.expectedSource === 'API_RESPONSE' && <p><Tag color="blue">本次 API 响应</Tag><code>{row.expectedPath || row.expectedContextKey}</code></p>}<pre>{value(row.expected)}</pre>{row.expectedSource === 'DATASTORE' ? <p className="bt-muted">预期由本轮全部存储读取组装；实际值来自本次 API 响应</p> : !!row.observationAttempt && <p className="bt-muted">基于第 {row.observationAttempt} 次查询结果</p>}</>},
     {title:'所选路径的实际值',render:(_,row)=>row.actualPresent?<pre>{value(row.actual)}</pre>:<span className="bt-muted">未取得值（缺失或未观察到）</span>},
@@ -40,7 +43,7 @@ export default function RunReportPage() {
   const ir=scenario?scenarioIR(scenario):undefined;
   const samples=report.samples||[];
   const callIds=[...new Set([...(ir?.steps||[]).map(s=>s.id),...(ir?.cleanup||[]).map(s=>s.call.id),...(report.calls||[]).map(c=>c.callId),...samples.filter(s=>s.label.startsWith('step:')).map(s=>s.label.slice(5))])];
-  const checks=samples.flatMap(s=>s.checks||[]);
+  const checks=samples.flatMap(s=>s.checks||[]).filter(c=>c.kind!=='RESPONSE_DIFF'&&c.kind!=='NULL_EQUIVALENT');
   const callTitle=(id:string)=>{const call=ir?.steps.find(s=>s.id===id)||ir?.cleanup?.find(c=>c.call.id===id)?.call;const operation=ir?.operations.find(o=>refOf(o)===call?.operationRef);return operation?`${operation.method} ${operation.path}`:flow?.nodes.find(n=>n.id===id)?.label||id;};
   return <main className="run-report-page">
     <header className="run-report-heading"><Link to="/business-testing/results"><Button icon={<ArrowLeftOutlined/>}>返回测试结果</Button></Link><h1>业务测试报告</h1><Space wrap><Button icon={<ReloadOutlined/>} onClick={()=>setReload(x=>x+1)}>刷新</Button>{run&&<Button onClick={()=>download(`report-${run.id}.json`,JSON.stringify({...run,report},null,2))}>下载完整报告</Button>}</Space></header>
@@ -54,6 +57,7 @@ export default function RunReportPage() {
       {report.executionComplete===false&&<Alert type="warning" showIcon message="部分必要请求尚未收到 HTTP 响应；派发与传输情况见各调用记录。"/>}
       {report.cleanupStatus&&report.cleanupStatus!=='NOT_REQUIRED'&&<Alert type={report.gatePassed?'success':'warning'} message={`清理结果：${report.cleanupStatus} · 门禁${report.gatePassed?'通过':'未通过'}`}/>}
       {!!samples.length&&!samples.some(s=>s.response)&&<Alert type="info" showIcon message="历史报告未采集响应或检查点原始值，重新运行后可查看完整证据。"/>}
+      <RequirementTracePanel intent={point?.generatedFrom?.design?.intent} report={report.requirements} />
       <nav className="run-request-index" aria-label="请求目录">{callIds.map((id,index)=><a key={id} href={`#request-${id}`}>{index+1}. {callTitle(id)}</a>)}</nav>
       {callIds.map((id,index)=>{const entries=samples.filter(s=>s.label.split(':')[1]===id);const http=entries.filter(s=>s.label===`step:${id}`);const result=report.calls?.find(c=>c.callId===id);return <section id={`request-${id}`} key={id} className="run-request-card">
         <header><h2>{index+1}. {callTitle(id)}</h2>{result&&<Tag color={result.status==='PASS'?'green':result.status==='FAIL'?'red':'orange'}>{statuses[result.status]||result.status}</Tag>}</header>
@@ -66,7 +70,7 @@ export default function RunReportPage() {
             <h4>响应头</h4><pre>{sample.response.headers||'无响应头'}</pre><h4>响应体 · {sample.response.bodyBytes||0} 字节{sample.response.bodyEncoding==='base64'?' · Base64':''}</h4><CaptureNotice evidence={sample.response} subject="响应体"/>{sample.response.body?<pre>{formatHttpBody(sample.response)}</pre>:<p className="bt-muted">{sample.response.bodyBytes?'未采集':'（空响应体）'}</p>}
           </section>:<Alert type="info" message="本次运行未保存响应，请重新运行后查看。"/>}</div></div>
           <h3>检查点明细</h3><Checks checks={sample.checks}/>{sample.failure&&<Alert type="error" message={sample.failure}/>}</article>)}
-        {entries.filter(s=>!s.label.startsWith('step:')&&s.checks?.length).map((s,i)=><section key={`${s.label}:${i}`}><h3>{s.label.startsWith('verify:')?'数据检查':'跨调用检查'}</h3><Checks checks={s.checks}/>{s.checks?.some(c=>['SQL','REDIS','DATASTORE_RESPONSE'].includes(c.kind))&&<DatastoreQueryEvidence trace={s.datastore}/>}</section>)}
+        {entries.filter(s=>!s.label.startsWith('step:')&&s.checks?.length).map((s,i)=><section key={`${s.label}:${i}`}><h3>{s.label.startsWith('verify:')?'数据检查':'跨调用检查'}</h3>{s.checks?.some(c=>['SQL','REDIS','KAFKA','DATASTORE_RESPONSE','RESPONSE_DIFF'].includes(c.kind))?<><VerificationReport checks={s.checks} assertions={ir?.steps.find(step=>step.id===id)?.assertions}/><DatastoreQueryEvidence trace={s.datastore}/></>:<Checks checks={s.checks}/>}</section>)}
         <details className="run-phases"><summary>执行阶段（{entries.length}）</summary><Table size="small" pagination={false} rowKey={(s,i)=>`${s.label}:${i}`} dataSource={entries} columns={[{title:'阶段',dataIndex:'label'},{title:'结果',render:(_,s)=>s.success?'通过':'未通过'},{title:'结果码',dataIndex:'responseCode'},{title:'耗时',render:(_,s)=>`${s.elapsed} ms`},{title:'说明',dataIndex:'failure'}]}/></details>
       </section>})}
     </>}

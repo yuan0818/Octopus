@@ -50,6 +50,8 @@ public class FlowFailure extends IllegalStateException {
         // Validator messages are fixed Chinese text. Do not return Gson paths, model-generated field names or values.
         String text=error.getMessage();
         if(text!=null) {
+            if(text.startsWith("必要存储缺少可用连接或执行能力："))
+                return "存储评估的连接与当前环境不匹配，请重新提交存储评估，原样使用已配置的仓库标识和连接信息，确实缺连接时保留缺口";
             if (text.startsWith("Unsupported JSON path (use fields and array indexes):"))
                 return "当前提取仅支持字段和数组下标，不支持过滤、通配符或函数；无法稳定选择的输出应留空并说明能力缺口";
             for(var entry:Map.of("预处理上下文未声明:","请求预处理引用了未声明的上下文", "预处理引用的 API 输入尚未填写:","请求预处理引用的接口入参尚未填写", "预处理只能引用前面动作的输出:","请求预处理引用了未知或后置动作的输出", "预处理绑定类型不匹配:","请求预处理的数据来源与工具参数类型不一致").entrySet())

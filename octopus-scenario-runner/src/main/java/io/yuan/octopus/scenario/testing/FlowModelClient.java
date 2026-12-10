@@ -42,6 +42,10 @@ public class FlowModelClient {
     public List<io.yuan.octopus.infra.common.AgentCapability> workspaceSkills() {
         return Arrays.asList(read(send("/workspace-skills",null),io.yuan.octopus.infra.common.AgentCapability[].class));
     }
+    public Response requirementLinks(String model,Map<String,Object> context){return read(send("/requirement-links",Map.of("model",model==null?"":model,"context",context)),Response.class);}
+    public Response workspaceMemory(String model,Map<String,Object> context) {
+        return read(send("/workspace-memory",Map.of("model",model==null?"":model,"context",context)),Response.class);
+    }
     public Response workspacePlan(String model,Map<String,Object> context) {
         return read(send("/workspace-plan",Map.of("model",model==null?"":model,"context",context)),Response.class);
     }
@@ -115,6 +119,7 @@ public class FlowModelClient {
             case "/verification" -> "VERIFICATION";
             case "/plan-ordered" -> "ORDERED_PLAN";
             case "/workspace-plan" -> "WORKSPACE_PLAN";
+            case "/workspace-memory" -> "WORKSPACE_MEMORY";
             case "/api-documentation-plan" -> "API_DOCUMENTATION";
             case "/api-test-plan" -> "API_TEST_DESIGN";
             case "/repository-background" -> "REPOSITORY_BACKGROUND";

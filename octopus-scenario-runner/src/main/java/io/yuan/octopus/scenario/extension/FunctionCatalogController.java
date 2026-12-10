@@ -40,6 +40,11 @@ public class FunctionCatalogController {
 
     public record TryRequest(String name, Map<String, Object> arguments) {}
 
+    @PostMapping("/prepare-verification")
+    public Map<String,Object> prepareVerification(@RequestBody TryRequest request) {
+        return catalog.prepareVerification(request.name(),request.arguments());
+    }
+
     @PostMapping("/try")
     public Map<String, Object> tryCall(@RequestBody TryRequest request) {
         return catalog.tryCall(request.name(), request.arguments());

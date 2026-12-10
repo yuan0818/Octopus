@@ -1,3 +1,4 @@
+import { verificationSummary } from "../BusinessTesting/verificationSummaryModel";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, App, Button, Card, Col, Descriptions, Empty, Form, Input, InputNumber, List, Row, Space, Table, Tag, Typography } from "antd";
 import { CheckCircleOutlined, ExportOutlined, PlayCircleOutlined, SaveOutlined } from "@ant-design/icons";
@@ -102,8 +103,8 @@ function ScenarioView({ result }: { result: ScenarioResult }) {
             {(point?.assertions[r.node.id] ?? []).map(a => {
               const p = result.provenance.find(x => x.nodeId === r.node.id && (x.item === "status" ? a.kind === "STATUS_EQUALS" : x.item === `assertion.${a.id}`));
               const badge = p ? sourceBadge(p.source) : null;
-              const text = a.kind === "STATUS_EQUALS" ? `status ${String(a.expected)}` : a.kind === "JSON_EXISTS" ? `${a.path} exists`
-                : a.kind === "SCHEMA_CONFORMS" ? "符合回应契约" : `${a.path} == ${JSON.stringify(a.expected)}`;
+              const text = verificationSummary(a)?.expectation || (a.kind === "STATUS_EQUALS" ? `status ${String(a.expected)}` : a.kind === "JSON_EXISTS" ? `${a.path} exists`
+                : a.kind === "SCHEMA_CONFORMS" ? "符合回应契约" : `${a.path} == ${JSON.stringify(a.expected)}`);
               return <span key={a.id}>{text} {badge && <Tag color={badge.color}>{badge.text}</Tag>}</span>;
             })}
           </Space> },

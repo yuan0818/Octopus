@@ -69,6 +69,7 @@ public class FunctionCatalogService {
         var entries = new ArrayList<FunctionCatalog.Entry>();
         for (var tool : PreparationTools.ALL) entries.add(platform(tool));
         for (var builtin : BuiltinFunctions.all()) entries.add(builtin(builtin));
+        for (var tool : io.yuan.octopus.verification.VerificationTools.ALL) entries.add(VerificationCatalog.entry(tool));
         for (var published : extensions.active())
             entries.add(FunctionCatalog.fromTool(published.tool(), published.deprecated(),
                     published.warnings().stream().map(i -> i.message).toList()));
@@ -81,6 +82,10 @@ public class FunctionCatalogService {
 
     public Map<String, Object> describe(String name) {
         return FunctionCatalog.describe(entry(name));
+    }
+
+    public Map<String,Object> prepareVerification(String name, Map<String,Object> arguments) {
+        return io.yuan.octopus.verification.VerificationTools.prepare(name,arguments);
     }
 
     public String markdown(String name) {

@@ -13,7 +13,7 @@ import static io.yuan.octopus.verification.VerificationRules.*;
 
 /** Loaded in JMeter's JVM by the compiler's fixed JSR223 templates. Never executes model scripts. */
 public final class VerificationRuntime {
-    public static final String VERSION = "6";
+    public static final String VERSION = "8";
     private static final Gson JSON = new GsonBuilder().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
     public record ConnectionSettings(String kind, String host, int port, String database, String security,
                                      String username, String password) {
@@ -103,9 +103,11 @@ public final class VerificationRuntime {
         try {
             var query=VerificationBatch.query(plans);
             long deadline = System.nanoTime() + Duration.ofMillis(query.timeoutMillis()).toNanos();
+            int attempts=0;
             do {
                 var attempt=new LinkedHashMap<String,Object>();
                 var queryInfo=queryEvidence(query,c,context);
+                queryInfo.put("observation",++attempts);
                 queryInfo.put("comparisonCount",plans.size());
                 if(plans.size()>1) {
                     queryInfo.remove("comparison");
@@ -133,9 +135,8 @@ public final class VerificationRuntime {
                 // Every field is compared against this same read. Never accumulate passes across polls.
                 var outcomes=plans.stream().map(p->observed(matches(p,document,context),p,document,context)).toList();
                 boolean success=outcomes.stream().allMatch(Outcome::success);
-                if(success || System.nanoTime()>=deadline)return new BatchOutcome(success,success?"200":"VERIFY_MISMATCH",
+                if(success || !VerificationRetry.awaitNext(query.retry(),attempts,deadline))return new BatchOutcome(success,success?"200":"VERIFY_MISMATCH",
                         success?"All datastore fields matched in one observation":"Datastore fields did not all match in the same observation",outcomes);
-                Thread.sleep(Math.min(250, Math.max(1, (deadline - System.nanoTime()) / 1_000_000)));
             } while (!Thread.currentThread().isInterrupted());
             return batchError(plans.size());
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); return batchError(plans.size()); }

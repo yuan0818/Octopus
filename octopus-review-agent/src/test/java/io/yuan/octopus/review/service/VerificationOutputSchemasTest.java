@@ -17,13 +17,24 @@ class VerificationOutputSchemasTest {
     }
     JsonObject draft(String kind,String query,String expectation) {
         return JsonParser.parseString("{\"plan\":{\"kind\":\""+kind+"\",\"connection\":{\"repositoryKey\":\"repo\",\"modulePath\":\"module\",\"connectionId\":\"db\"},\"description\":\"业务验证\","
-                +query+",\"kafka\":null,\"expect\":"+expectation+",\"timeoutMillis\":1000},\"questions\":[],\"assumptions\":[]}").getAsJsonObject();
+                +query+",\"kafka\":null,\"expect\":"+expectation+",\"timeoutMillis\":1000,\"retry\":null},\"questions\":[],\"assumptions\":[]}").getAsJsonObject();
     }
     JsonObject count(String value) {
         return draft("SQL","\"sql\":{\"table\":\"orders\",\"columns\":[],\"count\":true,\"where\":[{\"column\":\"id\",\"operator\":\"EQ\",\"value\":{\"source\":\"context\",\"value\":\"order.id\"}}]},\"redis\":null",
                 "{\"path\":\"$.rows[0].count\",\"operator\":\"EQ\",\"value\":"+value+"}");
     }
     boolean accepts(String kind,JsonElement value) {return accepts(json.toJsonTree(VerificationOutputSchemas.schema(context(kind))).getAsJsonObject(),value);}
+
+    @Test void explicitRetryRequiresTypedLimitsAndReasonWhileNullRemainsSingleRound() {
+        var response=count("{\"source\":\"literal\",\"value\":1}");
+        assertTrue(accepts("mysql",response));
+        var plan=response.getAsJsonObject("plan");
+        plan.add("retry",JsonParser.parseString("{\"maxAttempts\":3,\"intervalMillis\":250,\"reason\":\"异步落库\"}"));
+        assertTrue(accepts("mysql",response));
+        plan.getAsJsonObject("retry").remove("reason");assertFalse(accepts("mysql",response));
+        plan.getAsJsonObject("retry").addProperty("reason","异步落库");
+        plan.getAsJsonObject("retry").addProperty("maxAttempts","3");assertFalse(accepts("mysql",response));
+    }
 
     @Test void countSchemaRejectsTheObservedQuotedOneWithoutCoercingOtherStrings() {
         assertTrue(accepts("mysql",count("{\"source\":\"literal\",\"value\":1}")));

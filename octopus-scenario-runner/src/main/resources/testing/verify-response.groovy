@@ -24,8 +24,12 @@ try {
     def checks = [[id:spec.checkId,kind:'DATASTORE_RESPONSE',path:'$',expected:result.expected(),actual:result.actual(),actualPresent:response.decoded,
         result:result.success()?'PASS':result.code()=='VERIFY_MISMATCH'?'FAIL':'ERROR',detail:result.message(),expectedSource:'DATASTORE',observationAttempt:attemptCount]]
     result.differences().eachWithIndex { d,i ->
-        checks.add([id:spec.checkId+':diff:'+i,kind:'RESPONSE_DIFF',path:d.path(),expected:d.expected(),actual:d.actual(),actualPresent:d.actualPresent(),
+        checks.add([id:spec.checkId+':diff:'+i,kind:'RESPONSE_DIFF',path:d.path(),expected:d.expected(),actual:d.actual(),actualPresent:d.actualPresent(),expectedPresent:d.expectedPresent(),
             result:'FAIL',detail:d.reason()+' · expectedPresent='+d.expectedPresent()+' · actualPresent='+d.actualPresent(),expectedSource:'DATASTORE',observationAttempt:attemptCount])
+    }
+    result.equivalences().eachWithIndex { d,i ->
+        checks.add([id:spec.checkId+':equivalence:'+i,kind:'NULL_EQUIVALENT',path:d.path(),expected:d.expected(),actual:d.actual(),actualPresent:d.actualPresent(),expectedPresent:d.expectedPresent(),
+            result:'PASS',detail:d.reason(),expectedSource:'DATASTORE',observationAttempt:attemptCount])
     }
     try {
         recorder.write(destination,SampleResult.getSampleLabel(),SampleResult.getStartTime(),ctx.getThread().getThreadName(),

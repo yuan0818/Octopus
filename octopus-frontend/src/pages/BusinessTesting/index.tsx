@@ -47,8 +47,8 @@ import {
 } from "../../api/businessTesting";
 import AgentEntry from "../AgentWorkspace/AgentEntry";
 import FlowEditor from "./FlowEditor";
-import type { VerificationPlan } from "../../api/verification";
-import { expectationLabels, expectationValueLabel } from "./verificationModel";
+import VerificationSummary from "./VerificationSummary";
+import { isDatastoreCheck } from "./verificationSummaryModel";
 import ApiCatalog from "./ApiCatalog";
 
 import ProjectContextPanel from "./ProjectContextPanel";
@@ -1262,9 +1262,8 @@ export default function BusinessTestingPage() {
                       flow.testPoints.find((p) => p.id === reviewPoint)
                         ?.assertions[n.id] || []
                     ).map((a) => (
-                      <p key={a.id}>
-                        {a.kind === "DATASTORE_RESPONSE" ? "完整响应与存储一致：递归比较全部字段、空值和集合（映射见调用详情）" : a.kind === "DATASTORE_VERIFY"
-                          ? `${(a.expected as VerificationPlan).kind} · ${(a.expected as VerificationPlan).description}：${(a.expected as VerificationPlan).expect.path} ${expectationLabels[(a.expected as VerificationPlan).expect.operator]} ${expectationValueLabel(a.expected as VerificationPlan)}`
+                      <div key={a.id}>
+                        {isDatastoreCheck(a.kind) ? <VerificationSummary assertion={a}/>
                           : a.kind === "STATUS_EQUALS"
                           ? `响应状态码应为 ${a.expected}`
                           : a.kind === "JSON_EXISTS"
@@ -1272,7 +1271,7 @@ export default function BusinessTestingPage() {
                             : a.kind === "SCHEMA_CONFORMS"
                               ? "响应应符合接口契约 Schema"
                               : `${a.path} 应等于 ${JSON.stringify(a.expected)}`}
-                      </p>
+                      </div>
                     ))}
                   </div>
                 </div>

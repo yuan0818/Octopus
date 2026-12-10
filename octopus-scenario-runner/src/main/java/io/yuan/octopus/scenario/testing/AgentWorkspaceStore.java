@@ -57,33 +57,47 @@ public class AgentWorkspaceStore {
                 && r.commitId()!=null && r.commitId().matches("[a-fA-F0-9]{40}"),"记忆需要确定的仓库、分支和提交");
         return hash(List.of(r.repositoryKey(),r.branch(),r.commitId()));
     }
+    static String projectScope(Context c) {
+        require(c!=null && c.repository()!=null && c.repository().repositoryKey()!=null,"项目记忆需要选择仓库");
+        return hash(List.of("PROJECT",c.repository().repositoryKey()));
+    }
+    private static String scope(Memory m) {return m.projectWide()?projectScope(m.context()):memoryScope(m.context());}
     public List<Memory> memories(Context context,boolean includeRetired) {
         if(context==null || context.repository()==null || context.repository().commitId()==null || context.repository().commitId().isBlank())return List.of();
-        return jdbc.query("select payload from agent_workspace_memory where scope_hash=?"+(includeRetired?"":" and state='CONFIRMED'")+" order by created_at desc,id desc limit 200",
-                (rs,i)->read(cipher.decrypt(rs.getString(1)),Memory.class),memoryScope(context)).stream()
-                .filter(m->m.context().flowId()==null || Objects.equals(m.context().flowId(),context.flowId())).toList();
+        return jdbc.query("select payload from agent_workspace_memory where scope_hash in (?,?)"+(includeRetired?"":" and state='CONFIRMED'")+" order by created_at desc,id desc limit 200",
+                (rs,i)->read(cipher.decrypt(rs.getString(1)),Memory.class),memoryScope(context),projectScope(context)).stream()
+                .filter(m->m.projectWide() || m.context().flowId()==null || Objects.equals(m.context().flowId(),context.flowId())).toList();
+    }
+    @Transactional public void synchronizeFacts(Context context,List<Memory> facts) {
+        var ids=facts.stream().map(Memory::id).toList();
+        for(var prior:memories(context,false))if(Set.of("SOURCE_FACT","USER_BACKGROUND").contains(Objects.toString(prior.kind(),"")) && !ids.contains(prior.id()))retire(prior,"SUPERSEDED");
+        facts.forEach(this::remember);
     }
     @Transactional public Memory remember(Memory memory) {
-        String scope=memoryScope(memory.context());
+        if(memory.projectWide()) {
+            var context=new Context(memory.context().repository(),null,null,null,null,null,null);
+            memory=new Memory(memory.id(),memory.content(),context,memory.sourceSessionId(),memory.sourceMessageId(),memory.state(),memory.createdAt(),memory.supersedes(),memory.scope(),memory.kind(),memory.evidenceIds());
+        }
+        String scope=scope(memory);
         if(memory.supersedes()!=null) {
             var prior=memory(memory.supersedes(),true);
-            require(scope.equals(memoryScope(prior.context())) && (prior.context().flowId()==null || Objects.equals(memory.context().flowId(),prior.context().flowId())),"只能修订同一范围的记忆");
+            require(scope.equals(scope(prior)) && (prior.projectWide() || prior.context().flowId()==null || Objects.equals(memory.context().flowId(),prior.context().flowId())),"只能修订同一范围的记忆");
             retire(prior,"SUPERSEDED");
-            memory=new Memory(memory.id(),memory.content(),prior.context(),memory.sourceSessionId(),memory.sourceMessageId(),memory.state(),memory.createdAt(),memory.supersedes());
+            memory=new Memory(memory.id(),memory.content(),memory.projectWide()?memory.context():prior.context(),memory.sourceSessionId(),memory.sourceMessageId(),memory.state(),memory.createdAt(),memory.supersedes(),memory.scope(),memory.kind(),memory.evidenceIds());
         }
-        jdbc.update("insert into agent_workspace_memory(id,scope_hash,state,created_at,payload) values(?,?,'CONFIRMED',?,?)",
+        jdbc.update("insert ignore into agent_workspace_memory(id,scope_hash,state,created_at,payload) values(?,?,'CONFIRMED',?,?)",
                 memory.id(),scope,memory.createdAt(),encode(memory));return memory;
     }
     @Transactional public void forget(String id,Context context) {
-        var prior=memory(id,true);require(memoryScope(prior.context()).equals(memoryScope(context))
-                && (prior.context().flowId()==null || Objects.equals(prior.context().flowId(),context.flowId())),"记忆不属于当前上下文");retire(prior,"RETIRED");
+        var prior=memory(id,true);require((prior.projectWide()?projectScope(prior.context()).equals(projectScope(context)):memoryScope(prior.context()).equals(memoryScope(context))
+                && (prior.context().flowId()==null || Objects.equals(prior.context().flowId(),context.flowId()))),"记忆不属于当前上下文");retire(prior,"RETIRED");
     }
     private Memory memory(String id,boolean locked) {
         var rows=jdbc.query("select payload from agent_workspace_memory where id=?"+(locked?" for update":""),(rs,i)->read(cipher.decrypt(rs.getString(1)),Memory.class),id);
         require(!rows.isEmpty(),"记忆不存在");return rows.getFirst();
     }
     private void retire(Memory m,String state) {
-        var retired=new Memory(m.id(),m.content(),m.context(),m.sourceSessionId(),m.sourceMessageId(),state,m.createdAt(),m.supersedes());
+        var retired=new Memory(m.id(),m.content(),m.context(),m.sourceSessionId(),m.sourceMessageId(),state,m.createdAt(),m.supersedes(),m.scope(),m.kind(),m.evidenceIds());
         jdbc.update("update agent_workspace_memory set state=?,payload=? where id=?",state,encode(retired),m.id());
     }
 }

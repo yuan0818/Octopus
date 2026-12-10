@@ -115,6 +115,24 @@ public class AgentWorkspaceTools {
         return canonical(originalPoints).equals(canonical(filled)) && filled.testPoints().stream().allMatch(point->
                 draft.testPoints().stream().anyMatch(current->current.id().equals(point.id()) && canonical(current).equals(canonical(point))));
     }
+    public List<AgentWorkspaceModel.Memory> projectFacts(Context c) {
+        if(c.repository()==null || analysis==null)return List.of();
+        var r=c.repository();var view=analysis.reference(r.repositoryKey(),r.branch(),r.commitId(),c.environment());
+        if(view==null || view.report()==null || view.report().rules()==null)return List.of();
+        var facts=new ArrayList<>(view.report().rules().stream().filter(rule->rule.evidenceIds()!=null && !rule.evidenceIds().isEmpty()).limit(12).map(rule->
+            new AgentWorkspaceModel.Memory(UUID.nameUUIDFromBytes((view.taskId()+canonical(rule)).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString(),
+                canonical(Map.of("title",rule.title(),"description",rule.description(),"uncertainties",rule.uncertainties()==null?List.of():rule.uncertainties())),
+                new Context(r,null,null,null,null,c.environment(),null),"repository-analysis",view.taskId(),"CONFIRMED",view.updatedAt(),null,"VERSION","SOURCE_FACT",rule.evidenceIds())).toList());
+        var questions=RepositoryQuestions.questions(view);
+        if(!questions.isEmpty()) {
+            String content=canonical(RepositoryQuestions.context(view));
+            facts.add(new AgentWorkspaceModel.Memory(UUID.nameUUIDFromBytes(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString(),
+                content,new Context(r,null,null,null,null,null,null),"repository-analysis",view.taskId(),"CONFIRMED",
+                questions.stream().filter(q->q.reply()!=null).map(q->q.reply().updatedAt()).max(String::compareTo).orElse(view.updatedAt()),
+                null,"VERSION","USER_BACKGROUND",questions.stream().map(RepositoryQuestions.Question::id).toList()));
+        }
+        return List.copyOf(facts);
+    }
     public ExecutionProfile executionProfile(Session s,Turn turn) {
         var c=turn.context;require(c.scenarioId()!=null && !c.scenarioId().isBlank(),"请先选择已确认的测试场景");
         require(c.environment()!=null && !c.environment().isBlank(),"请选择执行环境");
@@ -156,8 +174,8 @@ public class AgentWorkspaceTools {
             case DESIGN_CASES -> designCases(s,turn,task,progress);
             case PLAN_FLOW -> {
                 Flow base=s.draft==null?s.baseline:s.draft.flow();if(base!=null && base.nodes().isEmpty())base=null;
-                var history=s.messages.stream().filter(m->!Objects.equals(m.turnId(),turn.id)).skip(Math.max(0,s.messages.size()-13))
-                        .map(m->new OrderedFlowPlanningService.Message(m.role(),m.content().substring(0,Math.min(3500,m.content().length())))).toList();
+                var history=WorkspaceMemory.history(s,turn).stream().filter(m->!Objects.equals(m.turnId(),turn.id))
+                        .map(m->new OrderedFlowPlanningService.Message(m.role(),m.content())).toList();
                 var refs=c.repository()==null && base!=null?base.nodes().stream().map(FlowNode::operationRef).distinct().toList():List.<String>of();
                 var request=new OrderedFlowPlanningService.Request(goal,refs,c.model(),history,turn.documents,s.draft==null?null:s.draft.plan(),c.repository());
                 var design=s.artifacts.stream().filter(a->turn.tasks.stream().anyMatch(t->t.plan.action()==Action.DESIGN_CASES && t.id.equals(a.id())))
@@ -260,8 +278,8 @@ public class AgentWorkspaceTools {
         var taskContext=new LinkedHashMap<String,Object>();
         taskContext.put("structuredCaseDesign",WorkspaceCaseGeneration.unified(turn.skill));
         taskContext.put("currentFlow",s.draft==null?s.baseline:s.draft.flow());
-        taskContext.put("history",s.messages.stream().skip(Math.max(0,s.messages.size()-8)).map(m->Map.of("role",m.role(),"content",m.content().substring(0,Math.min(2500,m.content().length())))).toList());
-        taskContext.put("memories",turn.recalledMemories);
+        taskContext.put("memory",WorkspaceMemory.forTask(s,turn));
+        taskContext.put("runtimeContext",WorkspaceMemory.runtime(s,turn));
         if(c.environment()!=null && !c.environment().isBlank()) {
             var modules=c.repository().modulePaths();
             if(modules==null || modules.isEmpty())modules=catalog.scope(c.repository().repositoryKey()).modules().stream()
@@ -303,7 +321,7 @@ public class AgentWorkspaceTools {
         var explorationCheckpoint=session.artifacts.stream().filter(a->a.id().equals(task.id) && "API_DOCUMENTATION".equals(a.kind()))
                 .map(a->GSON.toJsonTree(a.data())).filter(j->j.isJsonObject() && j.getAsJsonObject().has("exploration"))
                 .map(j->GSON.fromJson(j.getAsJsonObject().get("exploration"),ApiDocumentationExploration.Report.class)).findFirst().orElse(null);
-        var generated = documentation.generate(new ApiDocumentationService.GenerateRequest(scope, refs,turn.context.model(),PrecisionTestWorkflow.enabled(turn)?PrecisionTestWorkflow.goal(session,turn):turn.goal,turn.context.repository(),WorkspaceCaseGeneration.unified(turn.skill) || PrecisionTestWorkflow.enabled(turn) && "STATIC_GRAPH".equals(PrecisionTestWorkflow.impact(session,turn).codeImpact().get("coverage"))),
+        var generated = documentation.generate(new ApiDocumentationService.GenerateRequest(scope, refs,turn.context.model(),PrecisionTestWorkflow.enabled(turn)?PrecisionTestWorkflow.goal(session,turn):executionGoal(turn,task),turn.context.repository(),WorkspaceCaseGeneration.unified(turn.skill) || PrecisionTestWorkflow.enabled(turn) && "STATIC_GRAPH".equals(PrecisionTestWorkflow.impact(session,turn).codeImpact().get("coverage"))),
                 count -> progress.accept(artifact(task,"API_DOCUMENTATION","API 文档",Map.of("state","READING","completedApis",count))),
                 report -> progress.accept(artifact(task,"API_DOCUMENTATION","API 文档",Map.of("state","EXPLORING","exploration",report))),explorationCheckpoint);
         long partial = generated.entries().stream().filter(e -> "PARTIAL".equals(e.status())).count();
@@ -415,7 +433,9 @@ public class AgentWorkspaceTools {
         if (Set.of(Action.DESIGN_CASES, Action.PLAN_FLOW, Action.FILL_FLOW, Action.GENERATE_CASES, Action.CHECK_FLOW).contains(task.plan.action())
                 && turn.goal != null && !turn.goal.isBlank() && !turn.goal.equals(goal))
             goal = "用户完整目标：\n" + turn.goal + "\n\n当前子任务：\n" + goal;
-        if (goal.length() > 12000) goal = goal.substring(0, 12000);
+        String remembered=WorkspaceMemory.guidance(turn);
+        require(goal.length()+remembered.length()<=12000,"目标与记忆超过子任务输入限制，请缩小任务范围；不会静默删除约束");
+        goal+=remembered;
         if(turn.skill==null)return goal;
         int limit=Set.of(Action.ANALYZE_REPOSITORY,Action.QUERY_REPOSITORY).contains(task.plan.action())?6000:12000;
         String guidance="\n\n验收要求："+turn.skill.execution().acceptanceCriteria()+"\n技能执行说明：\n"+turn.skill.guidance(goal);

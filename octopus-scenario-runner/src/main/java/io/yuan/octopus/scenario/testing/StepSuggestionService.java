@@ -290,7 +290,7 @@ public class StepSuggestionService {
             value.put("moduleBackground", Map.of("description", own.own().definition().description(), "businessRules", own.own().definition().businessRules()));
             var analysis=repositoryAnalysis==null?null:repositoryAnalysis.reference(scope.key(),impl.branch(),impl.commitId(),environment);
             if(analysis!=null) {
-                value.put("repositoryAnalysis",Map.of("id",analysis.id(),"branch",impl.branch(),"commitId",impl.commitId(),"environment",environment,"basis","AI依据仓库源码归纳，需结合规则的适用模块与不确定项；人工背景优先","report",analysis.report(),"warnings",analysis.warnings()));
+                value.put("repositoryAnalysis",Map.of("id",analysis.id(),"branch",impl.branch(),"commitId",impl.commitId(),"environment",environment,"basis","AI依据仓库源码归纳，需结合规则的适用模块与不确定项；人工背景优先","report",analysis.report(),"warnings",analysis.warnings(),"clarifications",RepositoryQuestions.context(analysis)));
                 var ids=analysis.report().rules().stream().flatMap(r->r.evidenceIds().stream()).collect(java.util.stream.Collectors.toSet());
                 int snippetLimit=Math.min(3000,72000/Math.max(1,ids.size()));
                 analysis.sources().stream().filter(s->ids.contains(s.id())).forEach(s->repositorySources.putIfAbsent(s.id(),new RepositoryCatalogClient.SourceEvidence(s.id(),s.projectId(),s.commitId(),s.filePath(),s.lineStart(),s.lineEnd(),s.kind(),s.text().substring(0,Math.min(snippetLimit,s.text().length())),s.truncated() || s.text().length()>snippetLimit)));

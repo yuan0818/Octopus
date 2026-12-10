@@ -21,6 +21,10 @@ public final class VerificationRules {
                 && c.connectionId().matches("[A-Za-z_][A-Za-z0-9_.-]{0,99}"), "请选择项目、模块和已保存连接");
         require(p.description() != null && !p.description().isBlank() && p.description().length() <= 4000, "请说明要验证的业务结果");
         require(p.timeoutMillis() >= 1000 && p.timeoutMillis() <= 30000, "验证等待时间为 1–30 秒");
+        if(p.retry()!=null) {
+            require(!"KAFKA".equals(p.kind()),"Kafka 使用消息观察窗口，不配置存储重试");
+            p.retry().validate(p.timeoutMillis());
+        }
         require(p.expect() != null && Set.of("EQ", "NE", "EXISTS", "NOT_EXISTS", "IS_NULL", "GT", "GE", "LT", "LE").contains(Objects.toString(p.expect().operator(), "")), "请设置预期结果");
         path(p.expect().path());
         if (!UNARY.contains(p.expect().operator())) value(p.expect().value());

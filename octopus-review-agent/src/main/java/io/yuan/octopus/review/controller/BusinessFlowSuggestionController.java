@@ -16,6 +16,8 @@ public class BusinessFlowSuggestionController {
     @PostMapping("/verification") public BusinessFlowSuggestionService.Suggestion verification(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.verification(request); }
     @PostMapping("/step-suggest") public BusinessFlowSuggestionService.Suggestion step(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.step(request); }
     @PostMapping("/plan-ordered") public BusinessFlowSuggestionService.Suggestion plan(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.planOrdered(request); }
+    @PostMapping("/requirement-links") public BusinessFlowSuggestionService.Suggestion requirementLinks(@RequestBody BusinessFlowSuggestionService.VerificationRequest request){return service.requirementLinks(request);}
+    @PostMapping("/workspace-memory") public BusinessFlowSuggestionService.Suggestion memory(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.workspaceMemory(request); }
     @PostMapping("/workspace-plan") public BusinessFlowSuggestionService.Suggestion workspace(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.workspacePlan(request); }
     @PostMapping("/api-documentation-plan") public BusinessFlowSuggestionService.Suggestion apiDocumentationPlan(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.apiDocumentationPlan(request); }
     @PostMapping("/api-test-plan") public BusinessFlowSuggestionService.Suggestion apiTestPlan(@RequestBody BusinessFlowSuggestionService.VerificationRequest request) { return service.apiTestPlan(request); }

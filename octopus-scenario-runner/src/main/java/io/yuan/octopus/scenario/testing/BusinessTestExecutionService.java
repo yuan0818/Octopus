@@ -204,6 +204,11 @@ public class BusinessTestExecutionService {
             run = runs.findById(id).orElseThrow();
             run.state = result.state();
             run.verdict = result.verdict();
+            var frozenFlow=knowledge.flow(ir.flowId(),ir.flowRevision());
+            require(frozenFlow.hash().equals(ir.flowHash()),"执行的流程版本与需求快照不一致");
+            var point=frozenFlow.definition().testPoints().stream().filter(p->p.id().equals(ir.testPointId())).findFirst().orElseThrow();
+            result=result.withRequirements(RequirementTrace.report(point.design()==null?null:point.design().intent(),result.samples()));
+            Files.writeString(directory.resolve("requirements.json"),canonical(result.requirements()));
             run.reportJson = canonical(result);
             run.error = result.error();
             run.finishedAt = Instant.now();

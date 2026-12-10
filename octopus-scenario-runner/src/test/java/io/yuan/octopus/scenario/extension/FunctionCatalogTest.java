@@ -60,7 +60,7 @@ class FunctionCatalogTest {
     @Test
     void metaToolsDescribeDiscovery() {
         var names = FunctionCatalog.metaTools().stream().map(t -> t.get("name")).collect(java.util.stream.Collectors.toList());
-        assertEquals(List.of("search_functions", "describe_function", "try_function"), names);
+        assertEquals(List.of("search_functions", "describe_function", "try_function", "prepare_verification"), names);
         assertEquals(List.of("签名", "时间", "间戳"), FunctionCatalog.terms("签名 时间戳"));
     }
 }

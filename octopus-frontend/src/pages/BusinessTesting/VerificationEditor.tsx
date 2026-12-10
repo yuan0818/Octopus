@@ -1,7 +1,9 @@
+import VerificationSummary from "./VerificationSummary";
+import VerificationObservationEditor from './VerificationObservationEditor';
 import DetailPage from "../../components/DetailPage";
 import { environmentOptions } from "./environmentModel";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, ConfigProvider, Input, InputNumber, Select, Space, Switch, Tag } from "antd";
+import { Alert, Button, ConfigProvider, Input, Select, Space, Switch, Tag } from "antd";
 import { DeleteOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import type { Assertion, Flow, Operation, Output } from "../../api/businessTesting";
 import { emptyContextScope, projectContextApi, type ConnectionInfo } from "../../api/projectContext";
@@ -165,7 +167,7 @@ export default function VerificationEditor({ flow, operation, responseOutputs = 
             onChange={operator => update({ expect: { ...plan.expect, operator, value: unaryExpectations.includes(operator) ? null : plan.expect.value || { source: "literal", value: "" } } })} /></Field></div>
         {plan.expect.value && <BoundValue label="预期值" value={plan.expect.value} variables={variables} responseVariables={plan.kind === "KAFKA" ? undefined : responseVariables} onChange={value => update({ expect: { ...plan.expect, value, operator: value.source === "response" ? "EQ" : plan.expect.operator } })} />}
         {plan.expect.value?.source === "response" && <Alert type="info" message="逐字段比较本次 API 响应与存储值" description="按同一业务对象定位后读取字段。SQL 必须恰好一行；COUNT、EXISTS、TTL 和固定值检查不能替代字段一致性。" />}
-        <Field label="等待数据变化（秒）"><InputNumber min={1} max={30} value={plan.timeoutMillis / 1000} onChange={v => update({ timeoutMillis: (v || 5) * 1000 })} /></Field>
+        <VerificationObservationEditor value={plan} onChange={patch => update({ timeoutMillis: patch.timeoutMillis ?? plan.timeoutMillis, retry: 'retry' in patch ? patch.retry : plan.retry })}/>
         <Button disabled={busy || !connection || loading} onClick={() => void validate(false)}>检查配置并预览查询</Button>
         {preview && <pre className="bt-verification-preview">{preview}</pre>}
         <p className="bt-muted">保存后会随当前测试点确认。执行时从所选环境读取连接凭据，检查结果会出现在运行报告中。</p>
@@ -178,7 +180,6 @@ export default function VerificationEditor({ flow, operation, responseOutputs = 
 export function VerificationCard({ assertion, onEdit, onRemove }: { assertion: Assertion; onEdit: () => void; onRemove: () => void }) {
   const p = assertion.expected as VerificationPlan;
   return <div className="bt-param bt-verification-card"><div className="bt-row-title"><Tag color="purple">{p.kind}</Tag><Button type="text" danger icon={<DeleteOutlined />} aria-label={`删除数据验证 ${p.description}`} onClick={onRemove} /></div>
-    <strong>{p.description}</strong><p className="bt-muted">{p.connection.modulePath || "项目默认"} · {p.sql?.table || (p.redis ? `${p.redis.command} ${p.redis.keyPrefix}<key>` : p.kafka?.topic)}</p>
-    <p><code>{p.expect.path}</code> · {expectationLabels[p.expect.operator] || p.expect.operator} {unaryExpectations.includes(p.expect.operator) ? "" : p.expect.value?.source === "response" ? `本次 API 响应 ${p.expect.value.value}` : p.expect.value?.source === "context" ? `流程数据 ${String(p.expect.value.value)}` : JSON.stringify(p.expect.value?.value)} · 等待 {p.timeoutMillis / 1000} 秒</p>
-    <Button onClick={onEdit}>查看或编辑验证</Button></div>;
+    <VerificationSummary assertion={assertion} technicalActions={<Button onClick={onEdit}>编辑技术配置</Button>}/></div>;
+
 }

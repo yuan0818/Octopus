@@ -37,13 +37,24 @@ public final class AgentWorkspaceModel {
     }
     public record Message(String id,String role,String content,String createdAt,List<String> files,String turnId) {}
     public record TaskPlan(Action action,String goal,String reason) {}
-    public record Plan(String intent,String reply,List<TaskPlan> tasks,List<String> memorySuggestions,String skillId) {
+    public record MemoryCandidate(String quote,String sourceMessageId,String replaces) {}
+    public record Plan(String intent,String reply,List<TaskPlan> tasks,List<String> memorySuggestions,String skillId,List<MemoryCandidate> projectMemories) {
+        public Plan(String intent,String reply,List<TaskPlan> tasks,List<String> memorySuggestions,String skillId) {this(intent,reply,tasks,memorySuggestions,skillId,List.of());}
         public Plan(String intent,String reply,List<TaskPlan> tasks,List<String> memorySuggestions) {this(intent,reply,tasks,memorySuggestions,null);}
     }
     public record Event(String at,String phase,String message) {}
     public record Artifact(String id,String kind,String title,Object data,String createdAt) {}
     public record Memory(String id,String content,Context context,String sourceSessionId,String sourceMessageId,
-                         String state,String createdAt,String supersedes) {}
+                         String state,String createdAt,String supersedes,String scope,String kind,List<String> evidenceIds) {
+        public Memory(String id,String content,Context context,String sourceSessionId,String sourceMessageId,String state,String createdAt,String supersedes) {
+            this(id,content,context,sourceSessionId,sourceMessageId,state,createdAt,supersedes,"VERSION","USER_CONFIRMED",List.of());
+        }
+        public boolean projectWide() {return "PROJECT".equals(scope);}
+    }
+    public record MemoryNote(String text,List<String> sourceMessageIds) {}
+    public record WorkingSummary(String summary,List<MemoryNote> constraints,List<MemoryNote> decisions,List<MemoryNote> openQuestions) {}
+    public record WorkingMemory(String scope,String throughMessageId,int revision,WorkingSummary content,List<String> sourceMessageIds,
+                                int inputTokens,int outputTokens,String model,String updatedAt) {}
     public static class Task {
         public String id; public TaskPlan plan; public String state="PENDING",childId,result;
         public boolean executionApproved;
@@ -70,6 +81,7 @@ public final class AgentWorkspaceModel {
         public List<OrderedFlowPlanningService.Candidate> drafts=new ArrayList<>();
         public List<Task> tasks=new ArrayList<>();
         public List<Memory> recalledMemories=new ArrayList<>();
+        public Map<String,Object> memoryContext=new LinkedHashMap<>();
         public List<Event> events=new ArrayList<>();
         public boolean pauseRequested;
         @com.fasterxml.jackson.annotation.JsonIgnore public String owner;
@@ -77,6 +89,7 @@ public final class AgentWorkspaceModel {
     }
     public static class Session {
         public int formatVersion=1;
+        public WorkingMemory workingMemory;
         public String id,title,createdAt,updatedAt;
         public long revision;
         public boolean archived;
@@ -99,5 +112,7 @@ public final class AgentWorkspaceModel {
         public Send(String requestId,long revision,String content,Context context,List<PlanningDocuments.Document> documents) {this(requestId,revision,content,context,documents,null);}
     }
     public record Command(long revision,String taskId,String title,Boolean archived) {}
-    public record Remember(String content,String sourceMessageId,String replaces) {}
+    public record Remember(String content,String sourceMessageId,String replaces,String scope) {
+        public Remember(String content,String sourceMessageId,String replaces) {this(content,sourceMessageId,replaces,"VERSION");}
+    }
 }

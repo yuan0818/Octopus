@@ -11,12 +11,13 @@ KEY = PREFIX + "5"
 fault = "REFERENCE"
 backend_calls = 0
 FULL_FAULTS = {prefix + suffix for prefix in ("API_", "CACHE_", "BOTH_") for suffix in
-               ("NULL_VALUE", "MISSING_FIELD", "EXTRA_FIELD", "TIME", "MISSING_STEP", "DUPLICATE_STEP", "EXTRA_STEP", "STEP_FIELD", "ID", "MESSAGE", "REORDER")}
+               ("NULL_VALUE", "OPTIONAL_VALUE", "MISSING_FIELD", "EXTRA_FIELD", "TIME", "MISSING_STEP", "DUPLICATE_STEP", "EXTRA_STEP", "STEP_FIELD", "ID", "MESSAGE", "REORDER")}
 
 
 def mutate(body, name):
     data = body["data"]
     if name == "NULL_VALUE": data["errorMessage"] = "__unexpected_non_null__"
+    elif name == "OPTIONAL_VALUE": data["repoConfigId"] = 123456789
     elif name == "MISSING_FIELD": data.pop("repoConfigId", None)
     elif name == "EXTRA_FIELD": data["unexpectedField"] = True
     elif name == "TIME": data["createdAt"] = (datetime.datetime.fromisoformat(data["createdAt"]) + datetime.timedelta(microseconds=1)).isoformat()

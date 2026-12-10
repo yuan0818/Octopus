@@ -6,6 +6,8 @@ Octopus 把固定代码版本的源码、API 契约、调用链、测试用例�
 
 ## 认识 Octopus
 
+想快速了解或向技术社区介绍项目，可以阅读[Octopus：把代码理解、AI 测试设计与执行证据连接起来](introduction/community.md)。这篇独立文章从 AI 时代的软件工程困境出发，串起真实接口示例、关键设计取舍、评估方法和上手路线。
+
 第一次接触项目，可以沿着一项真实接口测试了解它：从要解决的问题、设计取舍，到系统如何实现，再到实际操作。
 
 | 篇章 | 你会了解什么 |
@@ -21,6 +23,7 @@ Octopus 把固定代码版本的源码、API 契约、调用链、测试用例�
 | --- | --- |
 | 第一次运行平台 | [环境与首次启动](getting-started/installation.md) → [第一次代码分析](getting-started/first-analysis.md) |
 | 生成接口文档、用例并执行 | [工作台与核心流程](guides/workflows.md) → [项目背景与步骤补全](guides/project-context.md) |
+| 验证需求并追溯测试结果 | [需求条款、API、断言与执行证据](development/requirement-traceability.md) |
 | 确定代码变更的测试范围 | [变更分析与精准测试](guides/change-analysis.md) |
 | 理解系统或接手开发 | [系统总览](architecture/overview.md) → [模块与代码入口](modules/index.md) → [开发与测试](development/index.md) |
 | 部署、升级或排查问题 | [部署与升级](operations/deployment.md) → [配置](reference/configuration.md) → [故障排查](operations/troubleshooting.md) |
@@ -32,6 +35,8 @@ Octopus 把固定代码版本的源码、API 契约、调用链、测试用例�
 flowchart TD
     A[仓库与固定提交] --> B[分析与源码证据]
     B --> C[API 契约与文档]
+    R[需求原文与验收条款] -->|关联固定版本| C
+    R -->|业务预期| D
     C --> D[用例草稿与静态检查]
     D --> E[审阅并确认版本]
     E --> F[选择环境并确认执行]

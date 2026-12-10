@@ -17,7 +17,8 @@ public class RepositoryAnalysisService {
     public record ModuleRole(String modulePath,String role,List<String> evidenceIds) {}
     public record Rule(String title,String kind,String description,List<String> modulePaths,List<String> clientPreparation,List<String> evidenceIds,List<String> uncertainties) {}
     public record Report(String summary,List<ModuleRole> modules,List<Rule> rules,List<String> questions) {}
-    public record View(String id,String state,Request request,String model,String createdAt,String updatedAt,Report report,List<RepositoryCatalogClient.SourceEvidence> sources,List<String> warnings,FlowFailure.Detail failure,RepositoryAnalysisWorkflow.Progress progress,String taskId) {
+    public record View(String id,String state,Request request,String model,String createdAt,String updatedAt,Report report,List<RepositoryCatalogClient.SourceEvidence> sources,List<String> warnings,FlowFailure.Detail failure,RepositoryAnalysisWorkflow.Progress progress,String taskId,List<RepositoryQuestions.Question> questions) {
+        public View(String id,String state,Request request,String model,String createdAt,String updatedAt,Report report,List<RepositoryCatalogClient.SourceEvidence> sources,List<String> warnings,FlowFailure.Detail failure,RepositoryAnalysisWorkflow.Progress progress,String taskId){this(id,state,request,model,createdAt,updatedAt,report,sources,warnings,failure,progress,taskId,null);}
         public View(String id,String state,Request request,String model,String createdAt,String updatedAt,Report report,List<RepositoryCatalogClient.SourceEvidence> sources,List<String> warnings,FlowFailure.Detail failure,RepositoryAnalysisWorkflow.Progress progress){this(id,state,request,model,createdAt,updatedAt,report,sources,warnings,failure,progress,null);}
         public View(String id,String state,Request request,String model,String createdAt,String updatedAt,Report report,List<RepositoryCatalogClient.SourceEvidence> sources,List<String> warnings,FlowFailure.Detail failure){this(id,state,request,model,createdAt,updatedAt,report,sources,warnings,failure,null);}
     }
@@ -28,6 +29,7 @@ public class RepositoryAnalysisService {
         int protocolFailures,modelCalls;
         int synthesisAttempts; List<RepositoryAnalysisWorkflow.TaskRun> tasks; String currentTaskId,previousFailure; List<String> summarizedTaskIds;
         Map<String,Object> lastFormatDiagnostic;
+        Map<String,RepositoryQuestions.Reply> questionReplies;
         Map<String,Object> lastValidationDiagnostic;
         int synthesisCharacterBudget;
         List<Map<String,Object>> synthesisHistory=new ArrayList<>();
@@ -76,6 +78,8 @@ public class RepositoryAnalysisService {
     }
     private static boolean blank(String value){return value==null || value.isBlank();}
     public RepositoryAnalysisTasks.Detail task(String taskId) {var entry=store.task(taskId);var adopted=store.adopted(id(entry.run().request));return new RepositoryAnalysisTasks.Detail(taskId,entry.current(),view(entry.run()),adopted!=null && RepositoryAnalysisTasks.taskId(adopted.run()).equals(taskId),adopted!=null && RepositoryAnalysisTasks.taskId(adopted.run()).equals(taskId)?adopted.adoptedAt():null);}
+    public List<RepositoryQuestions.Question> questions(String taskId){return RepositoryQuestions.questions(store.task(taskId).run());}
+    public List<RepositoryQuestions.Question> reply(String taskId,String questionId,RepositoryQuestions.Save answer){return store.reply(taskId,questionId,answer);}
     public View resumeTask(String taskId) {var entry=store.task(taskId);require(entry.current() && entry.run().state.equals("FAILED"),"只能恢复当前失败任务，历史记录只读");var r=entry.run().request;return start(new Request(r.repositoryKey(),r.branch(),r.commitId(),r.environment(),r.model(),false,r.goal()),taskId);}
     public View cancelTask(String taskId) {var entry=store.task(taskId);require(entry.current(),"历史记录只读");store.update(id(entry.run().request),null,r->{require(RepositoryAnalysisTasks.taskId(r).equals(taskId) && active(r.state),"任务已变更或已结束，请刷新");r.state="CANCELLED";});return view(store.task(taskId).run());}
     private void enqueue(String id) {
@@ -190,5 +194,5 @@ public class RepositoryAnalysisService {
         };
         return new FlowFailure.Detail(d.code(),d.stage(),null,message,suggestion,d.retryable(),d.upstreamStatus(),d.diagnosticId(),d.occurredAt());
     }
-    private static View view(Run r){return r==null?null:new View(id(r.request),r.state,r.request,r.model,r.createdAt,r.updatedAt,safeReport(r.report),r.packet==null?List.of():r.packet.sources(),r.packet==null?List.of():r.packet.warnings(),r.failure,RepositoryAnalysisWorkflow.progress(r),RepositoryAnalysisTasks.taskId(r));}
+    private static View view(Run r){return r==null?null:new View(id(r.request),r.state,r.request,r.model,r.createdAt,r.updatedAt,safeReport(r.report),r.packet==null?List.of():r.packet.sources(),r.packet==null?List.of():r.packet.warnings(),r.failure,RepositoryAnalysisWorkflow.progress(r),RepositoryAnalysisTasks.taskId(r),RepositoryQuestions.questions(r));}
 }

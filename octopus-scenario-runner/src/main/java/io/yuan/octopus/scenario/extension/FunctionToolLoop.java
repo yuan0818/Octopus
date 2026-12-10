@@ -15,18 +15,24 @@ public final class FunctionToolLoop {
     public static final int MAX_ROUNDS = 6;
 
     private final FunctionCatalogService catalog;
+    private final java.util.function.Consumer<Map<String,Object>> verificationGuard;
     private final List<Map<String, Object>> results = new ArrayList<>();
     private int calls;
     private int tries;
     private int rounds;
 
     public FunctionToolLoop(FunctionCatalogService catalog) {
+        this(catalog, result -> {});
+    }
+
+    public FunctionToolLoop(FunctionCatalogService catalog, java.util.function.Consumer<Map<String,Object>> verificationGuard) {
         this.catalog = catalog;
+        this.verificationGuard = verificationGuard;
     }
 
     /** The tool definitions to put in the model context. */
     public static List<Map<String, Object>> definitions() {
-        return FunctionCatalog.metaTools();
+        return FunctionCatalog.metaTools().stream().filter(t->!"prepare_verification".equals(t.get("name"))).toList();
     }
 
     /** Tool calls in a model response, or null when the response is a normal answer. */
@@ -97,6 +103,13 @@ public final class FunctionToolLoop {
                             arguments.get("stage") == null ? null : String.valueOf(arguments.get("stage")), FunctionCatalog.DEFAULT_SEARCH_LIMIT);
                 case "describe_function":
                     return catalog.describe(String.valueOf(arguments.get("name")));
+                case "prepare_verification": {
+                    Object args=arguments.get("arguments");
+                    @SuppressWarnings("unchecked") var map=args instanceof Map<?,?> m ? (Map<String,Object>)m : Map.<String,Object>of();
+                    var prepared=catalog.prepareVerification(String.valueOf(arguments.get("name")),map);
+                    verificationGuard.accept(prepared);
+                    return prepared;
+                }
                 case "try_function": {
                     if (++tries > MAX_TRIES) return Map.of("error", "试算次数已达上限");
                     Object args = arguments.get("arguments");
@@ -104,7 +117,7 @@ public final class FunctionToolLoop {
                     return catalog.tryCall(String.valueOf(arguments.get("name")), normalize(map));
                 }
                 default:
-                    return Map.of("error", "未知工具 " + name + "；可用：search_functions、describe_function、try_function");
+                    return Map.of("error", "未知工具 " + name + "；可用：search_functions、describe_function、try_function、prepare_verification");
             }
         } catch (IllegalArgumentException | IllegalStateException e) {
             return Map.of("error", e.getMessage() == null ? "调用失败" : e.getMessage());

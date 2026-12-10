@@ -77,7 +77,9 @@ class DatastoreDesignTest {
             int round=requests.getAndIncrement();
             if(round==1)return new FlowModelClient.Response(canonical(new ApiTestPlanningService.Decision("READ_DATASTORE_SCHEMA",List.of(),List.of(),"读取实际 DDL",List.of(),List.of(),null,List.of(),List.of(new DatastoreSchemaService.Request("module","sql",List.of("orders"))))),"fixture");
             if(round==0)return new FlowModelClient.Response(canonical(new ApiTestPlanningService.Decision("READ_FILES",List.of(),List.of(source.filePath()),"读取支付实现",List.of(),List.of())),"fixture");
-            return new FlowModelClient.Response(canonical(new ApiTestPlanningService.Decision("DONE",List.of(),List.of(),"已设计数据库和缓存检查，尚未执行",List.of(item),List.of())),"fixture");
+            if(round==2)return new FlowModelClient.Response(canonical(StorageVerificationTest.assess(StorageVerificationTest.review(op.ref(),plans.stream().map(p->StorageVerificationTest.dependency(p.kind().toLowerCase(),p.kind(),p.sql()!=null?p.sql().table():p.redis().keyPrefix(),"STATE",List.of())).toList()))),"fixture");
+            var reviewed=StorageVerificationTest.withChecks(item,List.of(StorageVerificationTest.obligation("pay","sql","store0"),StorageVerificationTest.obligation("pay","redis","store1")));
+            return new FlowModelClient.Response(canonical(new ApiTestPlanningService.Decision("DONE",List.of(),List.of(),"已设计数据库和缓存检查，尚未执行",List.of(reviewed),List.of())),"fixture");
         });
         var service=new ApiTestPlanningService(repositories,catalog,model);
         var schemas=mock(DatastoreSchemaService.class);

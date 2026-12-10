@@ -32,7 +32,7 @@ final class WorkspaceCaseGeneration {
             tasks.add(stage(selected, Action.FILL_FLOW, "补齐参数传递和有依据的预期，保留人工绑定与断言", turn.goal));
         tasks.add(stage(selected, Action.GENERATE_CASES, "基于当前草稿生成正常、异常和边界用例候选", turn.goal));
         tasks.add(stage(selected, Action.CHECK_FLOW, "检查最终草稿并列出执行前缺口", turn.goal));
-        return new Plan(proposed.intent(), proposed.reply(), tasks, proposed.memorySuggestions(), proposed.skillId());
+        return new Plan(proposed.intent(), proposed.reply(), tasks, proposed.memorySuggestions(), proposed.skillId(), proposed.projectMemories());
     }
 
     private static TaskPlan stage(Map<Action,TaskPlan> selected, Action action, String reason, String goal) {

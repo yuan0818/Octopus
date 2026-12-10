@@ -79,7 +79,7 @@ export interface ExtensionSummary {
   uploadedBy: string | null; uploadedAt: string; publishedBy: string | null; publishedAt: string | null;
 }
 
-export interface FunctionBrief { name: string; kind: "PLATFORM" | "JMETER" | "EXTENSION"; title: string; summary: string; determinism: string; stages: string[]; deprecated: boolean }
+export interface FunctionBrief { name: string; kind: "PLATFORM" | "JMETER" | "EXTENSION" | "VERIFICATION"; title: string; summary: string; determinism: string; stages: string[]; deprecated: boolean }
 
 export interface PollAuthorization {
   id: string; projectId: number; httpMethod: string; path: string; signature: string; revision: number;

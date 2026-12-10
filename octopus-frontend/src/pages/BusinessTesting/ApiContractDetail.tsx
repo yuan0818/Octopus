@@ -1,3 +1,4 @@
+import ApiRequirements from "./ApiRequirements";
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Descriptions, Select, Space, Spin, Tabs, Tag, Tooltip } from 'antd';
 import { businessTesting, type ApiCatalogDetail, type Operation } from '../../api/businessTesting';
@@ -104,5 +105,6 @@ export default function ApiContractDetail({ item, onPick, pickDisabled }: {
     {loading && <div className="bt-contract-loading"><Spin /><p>正在读取所选版本的 API 契约与用例覆盖状态…</p></div>}
     {error && <Alert type="error" showIcon message="API 契约加载失败" description={error} action={<Button onClick={() => { setError(''); setLoading(true); setRetry(n => n + 1); }}>重试</Button>} />}
     {detail && <Contract key={refOf(detail.operation)} detail={detail} />}
+    {detail && item.rootKey && item.branch && item.commitId && <ApiRequirements key={refOf(detail.operation)} scope={{repositoryKey:item.rootKey,branch:item.branch,commitId:item.commitId,modulePaths:item.moduleKey?[item.moduleKey]:[]}} operationRef={refOf(detail.operation)} />}
   </div>;
 }

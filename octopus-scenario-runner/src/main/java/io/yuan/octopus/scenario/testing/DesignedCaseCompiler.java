@@ -9,6 +9,7 @@ import static io.yuan.octopus.scenario.testing.IrValidator.require;
 /** Compiles each independent design separately. No default status, model reinterpretation or business IO. */
 @Service
 public class DesignedCaseCompiler {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private RequirementStore requirements;
     private final RepositoryPlanningContext repositories;
     private final BusinessKnowledgeStore knowledge;
     @org.springframework.beans.factory.annotation.Autowired private ProjectContextService projectContexts;
@@ -35,8 +36,11 @@ public class DesignedCaseCompiler {
         var operations=new LinkedHashMap<String,Operation>();resolved.operations().forEach(o->operations.put(o.ref(),o));
         var result=new ArrayList<OrderedFlowPlanningService.Candidate>();
         var evidence=design.sources().stream().filter(s->!Set.of("UNSUPPORTED","SOURCE_INDEX").contains(s.kind())).map(RepositoryCatalogClient.SourceEvidence::id).collect(java.util.stream.Collectors.toSet());
-        for(var item:design.testItems()) if(Set.of("API","INTEGRATION").contains(item.automation()) && item.execution()!=null) {
+        for(var proposed:design.testItems()) if(Set.of("API","INTEGRATION").contains(proposed.automation()) && proposed.execution()!=null) {
+            var item=design.reads().stream().anyMatch(r->"ASSESS_STORAGE".equals(r.action()))?StorageVerification.attach(proposed,StorageVerification.reviews(design.reads())):proposed;
             CaseDesign.validate(item.execution(),operations.keySet(),evidence);
+            if(requirements!=null)RequirementTrace.verify(requirements,item.execution());
+            StorageVerification.requireComplete(StorageVerification.inspect(item.execution(),datastore));
             for(var call:item.execution().calls())for(var check:call.checks())if(DatastoreChecks.supports(check.kind()))
                 for(var read:DatastoreChecks.reads(new Assertion(check.id(),check.kind(),check.path(),CaseDesign.value(check.expectedJson())))) DatastoreSchemaService.validate(read,DatastoreSchemaService.snapshots(design.reads(),environment));
             DatastoreResponseCoverage.validate(DatastoreResponseCoverage.inspect(item,operations,design.reads().stream().anyMatch(r->"READ_RESPONSE_FIELDS".equals(r.action()))));
@@ -51,13 +55,14 @@ public class DesignedCaseCompiler {
         return materialize(item,operations,scopeHash,DatastoreDesign.Context.empty());
     }
     static Flow materialize(ApiTestPlanningService.Item item,Map<String,Operation> operations,String scopeHash,DatastoreDesign.Context datastore) {
+        if(item.execution().storageReviews()!=null)StorageVerification.requireComplete(StorageVerification.inspect(item.execution(),datastore));
         var steps=new ArrayList<FlowStep>();var variables=new LinkedHashMap<String,Variable>();var produced=new HashSet<String>();
         var completedOutputs=new LinkedHashMap<String,Variable>();
         var assertions=new LinkedHashMap<String,List<Assertion>>();var statuses=new LinkedHashMap<String,Integer>();
         var sources=new LinkedHashMap<String,ExpectationSource>();
         for(var call:item.execution().calls()) {
             var op=operations.get(call.operationRef());require(op!=null,"设计 API 不存在");
-            require(op.responseSchema()!=null && op.responseSchema().containsKey(call.expectedStatus().toString()),"设计响应码未在该 API 契约声明");
+            require(!RequirementTrace.bindings(item.execution(),call.id(),"status").isEmpty() || op.responseSchema()!=null && op.responseSchema().containsKey(call.expectedStatus().toString()),"设计响应码未在该 API 契约声明");
             var inputs=new LinkedHashMap<String,Binding>();
             for(var input:call.inputs()) {
                 var port=op.inputs().get(input.port());require(port!=null,"设计输入不属于接口："+input.port());var value=CaseDesign.value(input.valueJson());
@@ -103,6 +108,10 @@ public class DesignedCaseCompiler {
             var node=new FlowNode(call.id(),op.method()+" "+op.path(),op.ref(),inputs,call.outputs(),List.of(),0);
             steps.add(new FlowStep(call.id(),node.label(),"SERIAL",List.of(node)));
             call.outputs().forEach(o->{require(produced.add(o.key()),"输出变量重复："+o.key());completedOutputs.put(o.key(),new Variable(o.type(),o.sensitive()));});
+        }
+        if(item.execution().requirementChecks()!=null)for(var binding:item.execution().requirementChecks())for(String check:binding.checkIds()) {
+            String refs=String.join(",",RequirementTrace.bindings(item.execution(),binding.callId(),check).stream().map(RequirementTrace.Binding::clauseRef).toList());
+            sources.put(binding.callId()+"/"+check,new ExpectationSource("REQUIREMENT",refs,null));
         }
         String key=hash(List.of(scopeHash,item.id(),item.execution()));
         var trace=new CaseDesign.Trace(item.id(),item.category(),item.runtimeConditions(),statuses,item.evidenceIds(),item.execution());

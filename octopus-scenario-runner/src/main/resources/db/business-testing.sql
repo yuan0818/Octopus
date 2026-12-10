@@ -326,3 +326,16 @@ CREATE TABLE IF NOT EXISTS business_variable_group (
     updated_at DATETIME(6) NOT NULL,
     INDEX idx_variable_group_workspace (workspace_id)
 );
+
+CREATE TABLE IF NOT EXISTS business_requirement_head (
+  id VARCHAR(64) PRIMARY KEY,
+  repository_hash VARCHAR(64) NOT NULL,
+  revision INT NOT NULL,
+  INDEX idx_requirement_repository (repository_hash)
+);
+CREATE TABLE IF NOT EXISTS business_requirement_version (
+  requirement_id VARCHAR(64) NOT NULL,
+  revision INT NOT NULL,
+  payload LONGTEXT NOT NULL,
+  PRIMARY KEY (requirement_id, revision)
+);

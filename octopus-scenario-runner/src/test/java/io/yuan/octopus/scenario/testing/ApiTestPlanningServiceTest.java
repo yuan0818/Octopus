@@ -7,6 +7,9 @@ import static org.mockito.Mockito.*;
 import static io.yuan.octopus.scenario.testing.TestingJson.*;
 
 class ApiTestPlanningServiceTest {
+    static java.util.stream.Stream<ApiTestPlanningService.ReadEvent> sourceReads(ApiTestPlanningService.Result r) {
+        return r.reads().stream().filter(e -> !Set.of("LOAD_REQUIREMENTS", "CHECK_REQUIREMENT_COVERAGE", "MODEL_DIAGNOSTIC").contains(e.action()));
+    }
     final RepositoryPlanningContext repositories=mock(RepositoryPlanningContext.class);
     final RepositoryCatalogClient catalog=mock(RepositoryCatalogClient.class);
     final FlowModelClient model=mock(FlowModelClient.class);
@@ -36,7 +39,7 @@ class ApiTestPlanningServiceTest {
             return new FlowModelClient.Response(canonical(d),"fixture");
         });
         var result=service.generate(scope,"/api/analysis/local 生成测试用例",null,List.of());
-        assertEquals("DRAFT",result.state());assertEquals(2,result.reads().stream().filter(r->!r.action().equals("MODEL_DIAGNOSTIC")).count());
+        assertEquals("DRAFT",result.state());assertEquals(2,sourceReads(result).count());
 assertEquals(2,result.sources().size());
         assertEquals(List.of("service"),result.testItems().getFirst().evidenceIds());
         verify(catalog).readFiles(any(),eq(List.of("api/Service.java")));
@@ -78,7 +81,7 @@ assertEquals(2,result.sources().size());
         when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(search),"fixture"),
                 new FlowModelClient.Response(canonical(read),"fixture"),new FlowModelClient.Response(canonical(done("service")),"fixture"));
         var result=service.generate(scope,"/api/analysis/local",null,List.of());
-        assertEquals(List.of("READ_API","SEARCH_FILES","READ_FILES"),result.reads().stream().map(ApiTestPlanningService.ReadEvent::action).toList());
+        assertEquals(List.of("READ_API","SEARCH_FILES","READ_FILES"),sourceReads(result).map(ApiTestPlanningService.ReadEvent::action).toList());
         var original=new RepositoryCatalogClient.SourceEvidence("big",1,commit,"Service.java",1,4000,"REPOSITORY_CODE","x".repeat(210000),false);
         var context=new LinkedHashMap<String,Object>();context.put("contextTokenBudget",60000);context.put("sources",List.of(original));context.put("catalog","a".repeat(40000));
         ApiTestPlanningService.fitContext(context);
@@ -100,7 +103,7 @@ assertEquals(2,result.sources().size());
         assertEquals(2,checkpoints.getLast().sources().size());
         reset(model);when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(done("service")),"fixture"));
         var result=service.generate(scope,"/api/analysis/local",null,List.of(),Map.of(),checkpoints.getLast(),r->{});
-        assertEquals("DRAFT",result.state());assertEquals(2,result.reads().stream().filter(r->!r.action().equals("MODEL_DIAGNOSTIC")).count());
+        assertEquals("DRAFT",result.state());assertEquals(2,sourceReads(result).count());
         assertTrue(result.reads().stream().anyMatch(r->r.action().equals("MODEL_DIAGNOSTIC")),"恢复必须保留失败诊断");
         verify(catalog,times(1)).readFiles(any(),anyList());
         assertNull(ApiTestPlanningService.resolveFile("../Service.java",List.of("api/Service.java")));
@@ -114,7 +117,7 @@ assertEquals(2,result.sources().size());
                 new FlowModelClient.Response(canonical(api),"fixture"),new FlowModelClient.Response(canonical(files),"fixture"),
                 new FlowModelClient.Response(canonical(done("service")),"fixture"));
         var result=service.generate(scope,"本地源码分析到产物一致性验证",null,List.of());
-        assertEquals(List.of("READ_FILES","READ_API"),result.reads().stream().map(ApiTestPlanningService.ReadEvent::action).toList());
+        assertEquals(List.of("READ_FILES","READ_API"),sourceReads(result).map(ApiTestPlanningService.ReadEvent::action).toList());
         var order=inOrder(catalog);order.verify(catalog).readFiles(any(),anyList());order.verify(catalog).sourceContext(any(),anyString(),anyString());
     }
     @Test void browsesSearchesAndReadsUnindexedCrossModuleSourceBeforeApiThenResumesFromEvidence() {
@@ -132,7 +135,7 @@ assertEquals(2,result.sources().size());
         var api=new ApiTestPlanningService.Decision("READ_API",List.of(operation.ref()),List.of(),"读契约",null,null);
         when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(tree),"fixture"),new FlowModelClient.Response(canonical(search),"fixture"),new FlowModelClient.Response(canonical(read),"fixture"),new FlowModelClient.Response(canonical(api),"fixture"),new FlowModelClient.Response(canonical(done("filter")),"fixture"));
         var result=service.generate(scope,"生成业务用例",null,List.of());
-        assertEquals("DRAFT",result.state());assertEquals(List.of("LIST_TREE","SEARCH_TEXT","READ_FILE","READ_API"),result.reads().stream().map(ApiTestPlanningService.ReadEvent::action).toList());
+        assertEquals("DRAFT",result.state());assertEquals(List.of("LIST_TREE","SEARCH_TEXT","READ_FILE","READ_API"),sourceReads(result).map(ApiTestPlanningService.ReadEvent::action).toList());
         assertTrue(result.sources().contains(source));
         reset(model);when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(done("filter")),"fixture"));
         var resumed=service.generate(scope,"生成业务用例",null,List.of(),Map.of(),TestingJson.read(canonical(result),ApiTestPlanningService.Result.class),r->{});
@@ -148,7 +151,7 @@ assertEquals(2,result.sources().size());
         when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(api),"fixture"),
                 new FlowModelClient.Response(canonical(done("service")),"fixture"));
         var result=service.generate(scope,"本地源码分析到产物一致性验证",null,List.of(),Map.of(),checkpoint,r->{});
-        assertEquals("DRAFT",result.state());assertEquals(7,result.reads().size());
+        assertEquals("DRAFT",result.state());assertEquals(7,sourceReads(result).count());
         verify(catalog,never()).readFiles(any(),anyList());verify(catalog).sourceContext(any(),anyString(),anyString());
     }
     @Test void reportsMissingContractAndInvalidConclusionSeparately() {
@@ -170,7 +173,7 @@ assertEquals(2,result.sources().size());
         when(model.apiTestPlan(any(),anyMap(),any())).thenReturn(new FlowModelClient.Response(canonical(request),"fixture"),
                 new FlowModelClient.Response(canonical(done("finish")),"fixture"));
         var result=service.generate(scope,"/api/analysis/local",null,List.of(),Map.of(),checkpoint,r->{});
-        assertEquals("DRAFT",result.state());assertEquals("READ_METHODS",result.reads().getLast().action());
+        assertEquals("DRAFT",result.state());assertEquals("READ_METHODS",sourceReads(result).toList().getLast().action());
         verify(catalog,never()).readFiles(any(),anyList());assertEquals(List.of("finish"),result.testItems().getFirst().evidenceIds());
     }
     @Test void rereadingEvictedMethodRestoresEvidenceWithoutDuplicatingCheckpoint() {
@@ -221,7 +224,7 @@ assertEquals(2,result.sources().size());
         var goal=String.join("、",operations.stream().map(TestingModel.Operation::path).toList());
         var result=service.generate(scope,goal,null,List.of());assertEquals("DRAFT",result.state());
         var resumed=service.generate(scope,"验证完整链路",null,List.of(),Map.of(),result,r->{});
-        assertEquals("DRAFT",resumed.state());assertEquals(13,resumed.reads().size());
+        assertEquals("DRAFT",resumed.state());assertEquals(13,sourceReads(resumed).count());
         verify(catalog,times(24)).sourceContext(any(),anyString(),anyString());verify(catalog,times(1)).readFiles(any(),anyList());
     }
 }

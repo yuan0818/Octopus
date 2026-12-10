@@ -2,7 +2,38 @@
 
 除数据库与中间件验证外，还支持 [请求加密、签名及预处理工具](request-preparation.md)。
 
-业务描述 → LLM 验证草稿 → 人确认 TestPoint → Test IR → JMX → JMeter 扩展执行。LLM 不连接数据库、不执行 SQL；运行时也不再次调用 LLM。
+业务描述 → LLM 验证草稿 → 人确认 TestPoint → Test IR → JMX → JMeter 扩展执行。生成阶段只允许读取 DDL 结构，不查询业务行；运行时不再次调用 LLM。
+
+## Agent 数据校验工具
+
+数据校验与函数扩展共用 `/api/business-testing/functions` 目录：`search_functions` 检索，`describe_function` 读取契约，`prepare_verification` 准备执行计划。响应校验阶段为 `RESPONSE_VERIFY`。
+
+| 工具 | 用途 |
+| --- | --- |
+| `verify.response@1` | 完整 API 返回体与数据库／缓存一致，包括嵌套对象、数组身份、空值和明确的时间规则 |
+| `verify.sql@1` | 数据库字段、记录数或有依据的业务状态检查 |
+| `verify.redis@1` | 缓存字段、存在性、剩余有效期检查 |
+| `verify.kafka@1` | 本次调用后的关联消息检查；源码用例设计入口当前仍仅支持 SQL／Redis |
+
+`prepare_verification` 的参数为 `{name:"verify.response@1", arguments:{plan:结构化计划}}`，也可通过 `POST /api/business-testing/functions/prepare-verification` 调用。返回 `state=NOT_EXECUTED` 和 `check={kind,path,expectedJson}`。它复用 JMeter 扩展的计划解析与规则检查，不访问业务数据，也不产生通过结论。Agent 在 `DESIGN_CASES` 中通过 `FUNCTION_TOOLS` 调用目录；SQL 工具准备前检查本轮环境的 DDL 证据与连接范围，最终仍检查请求关联和完整契约覆盖。现有断言格式、确认版本和历史用例保持兼容。
+
+数据校验工具的运行结果依赖实际观测，标记为 `OBSERVATION`，不能通过只允许纯函数的 `try_function` 提前执行。查询、JSON 解析、精确数值比较、数组关联和时间处理都由 JMeter 扩展负责。转换依据契约，不把字符串数字、缺失/null 或无时区日期时间随意视为相等。
+
+用例库、候选预览、编辑卡片默认展示业务检查目标；查询计划与字段映射放在“技术详情”。运行报告默认展示通过、失败或无法判定，以及接口值和存储值的具体差异；完整查询、结果及原始检查证据仍可展开查看。数量、TTL 和部分字段检查不会显示为完整响应一致性。
+
+## 空字段与序列化兼容
+
+完整响应检查默认严格区分字段缺失与 JSON `null`。如果契约或序列化约定明确允许省略某个空字段，可在该检查的技术详情中「允许省略空值的字段」添加路径与依据，或在 `verify.response@1` 计划中设置：
+
+```json
+"nullEquivalences": [
+  {"path": "$.data.repoConfigId", "reason": "契约允许此可选字段在空值时省略"}
+]
+```
+
+路径必须指向已映射的具体对象字段，可用 `[*]` 指定列表中每项的字段；不接受全局通配、根对象、列表元素或身份字段。只有一侧缺少字段、另一侧明确为 `null` 时视为等价，双方非空值、字符串 `"null"`、空字符串、零、false、缺少记录及未配置字段仍严格比较。规则缺省、null 或空数组均保持旧的严格行为；不修改原始接口或查询证据。
+
+报告逐项记录实际使用的兼容规则、字段存在性与依据，通过文案明确为「按已声明的兼容规则比较通过」。有其他差异时仍失败并标红。规则会纳入已确认预期的快照与 hash，修改后需生成新版本，历史运行不改判。Agent 仅在用户明确要求或取得契约/序列化依据时生成规则，不从失败结果反向放宽预期。
 
 ## 在工作台使用
 
@@ -25,7 +56,11 @@
 
 勾选「只统计匹配数量」时，断言字段必须使用 `$.rows[0].count`。例如恰好匹配一条记录：`$.rows[0].count EQ 1`，预期值类型选择数字。`$.rowCount` 表示查询返回的结果行数；`COUNT(*)` 在匹配 0、1、2 条时都返回一行，因此计数模式下使用 `$.rowCount EQ 1` 会产生误报。此配置现在会被拒绝；已有配置需要改为 `$.rows[0].count`，重新确认测试点并生成场景。普通字段查询仍可使用 `$.rowCount` 检查返回行数。
 
-预期条件支持等于、存在且非 null、大于、大于等于。普通数值按数值比较。SQL/Redis 在 1–30 秒观察窗口内轮询，Kafka 在窗口内等待新消息；每次连接/查询 I/O 另有 5 秒超时，整个运行仍受 JMeter 进程总超时和取消控制。结果大小超过上限会报告无法确定，不截取部分数据当成成功。
+预期条件支持等于、存在且非 null、大于、大于等于。普通数值按数值比较。SQL/Redis 默认只批量读取一轮，发现差异立即报告；这同时适用于字段检查和完整返回体检查。旧计划只填写 `timeoutMillis` 时也不再隐式轮询，历史运行证据不改写。
+
+仅对明确的异步同步目标配置 `retry={maxAttempts:3,intervalMillis:250,reason:"订单消息异步刷新缓存"}`，含首次最多读取 3 轮，间隔 250 毫秒，总等待受 `timeoutMillis`（1–30 秒）限制，匹配即停止。总轮数范围 2–100，间隔范围 100–5000 毫秒且小于总等待上限，异步原因必填。每轮重新批量读取并比较全部字段，不能跨轮累积通过项；只重读存储，不重复执行 HTTP。不同重试策略不合并查询。`retry` 缺省或 null 均为单轮。
+
+Kafka 仍在窗口内等待新消息，不使用存储重试配置。每次连接/查询 I/O 另有 5 秒超时，整个运行仍受 JMeter 进程总超时和取消控制；已发出的 I/O 可能超出重试窗口，但不会因此开启下一轮。结果大小超过上限会报告无法确定，不截取部分数据当成成功。
 
 SQL 由封闭的结构化查询规则生成，标识符校验并引用，值全部经 PreparedStatement 绑定；JDBC 连接设为只读事务且结束时回滚。建议为测试验证使用只读账号。暂不接受任意 SQL、JOIN、子查询、用户函数、DDL/DML，其他数据库及消息系统仍仅保存背景资产。
 
@@ -41,7 +76,7 @@ TLS 校验证书和主机；Kafka 支持无凭据、TLS、SASL/PLAIN + TLS、SCR
 | --- | --- | --- |
 | `Implementation-Version` | `1` | 数据验证运行时 `VerificationRuntime` |
 | `Octopus-Evidence-Version` | `2` | 受限的请求、响应与检查点证据采集（`ExecutionEvidence`：先脱敏再截断、类型白名单、单次运行总量预算） |
-| `Octopus-Verification-Version` | `6` | 使用 `verify.*` 时检查；SQL / Redis 查询证据、响应一致性与完整返回体比较 |
+| `Octopus-Verification-Version` | `8` | 使用 `verify.*` 时检查；SQL / Redis 默认单轮读取，异步同步显式配置有限重试 |
 | `Octopus-Preparation-Version` | `1` | 请求预处理（仅流程使用 `request.prepare` 时检查） |
 
 不满足时运行直接拒绝，并提示更新 distribution。检查方法：
@@ -87,3 +122,9 @@ Flow、IR、JMX、能力锁、模型输入及结果报告不包含连接用户�
 `DatastoreJmeterIntegrationTest` 通过真实 JMeter CLI 连接明确的临时本地 MySQL 23306、Redis 26379、Kafka 29092。只有 `OCTOPUS_VERIFY_FIXTURES=true` 时才执行，不能指向已有业务环境。测试通过 HTTP fixture 更新测试数据/发布消息，再读取验证；覆盖成功、业务不符、历史消息和错误凭据，并检查临时文件删除与产物无密码。
 
 参考：[JMeter JSR223 Sampler](https://jmeter.apache.org/usermanual/component_reference.html#JSR223_Sampler)、[Kafka Consumer API](https://kafka.apache.org/40/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)、[Redis Jedis 连接](https://redis.io/docs/latest/develop/clients/jedis/connect/)。
+
+## 源码存储规划与执行边界
+
+Agent 在生成数据检查前执行 `ASSESS_STORAGE`，由源码识别各存储的职责和分支，再按环境连接读取 SQL DDL 并独立生成查询。每个依赖须关联同一次 API 调用中的具体检查；平台验证连接、表/缓存键及响应字段映射，拒绝遗漏或用缓存比较替代数据库比较。锁和限流应验证对应行为，不冒充完整响应来源。
+
+规划清单和覆盖结果不是 JMeter 的运行结论。已支持的检查仍经 `verify.response` 等工具准备，由扩展负责读取、解析、类型转换与比较；尚未支持的存储保留 GAP。新用例冻结源码评估与逐调用决策，历史用例保持兼容。

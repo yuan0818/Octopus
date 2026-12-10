@@ -40,6 +40,7 @@ public class RepositoryKnowledgeChat {
         context.put("humanBackground",List.of()); // Runtime environment context belongs to flow preparation, not versioned knowledge.
         boolean ready=task!=null && "READY".equals(task.state());
         context.put("report",ready?task.report():null);
+        context.put("clarifications",RepositoryQuestions.context(task));
         context.put("analysisState",task==null?"NOT_ANALYZED":task.state());
         var adoption=new Adoption("ADOPTED",task.taskId(),adopted.adoptedAt(),scope.commitId());
         context.put("adoption",adoption);

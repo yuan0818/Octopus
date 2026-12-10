@@ -10,7 +10,7 @@ public final class VerificationBatch {
         // Legacy state checks may deliberately wait for successive states. Only explicit
         // response consistency oracles promise that their values belong to one snapshot.
         if(!responseComparison(a) || !responseComparison(b))return false;
-        if(!Objects.equals(a.connection(),b.connection()) || !a.kind().equals(b.kind()) || a.timeoutMillis()!=b.timeoutMillis())return false;
+        if(!Objects.equals(a.connection(),b.connection()) || !a.kind().equals(b.kind()) || a.timeoutMillis()!=b.timeoutMillis() || !Objects.equals(a.retry(),b.retry()))return false;
         if("SQL".equals(a.kind()))return !a.sql().count() && !b.sql().count()
                 && a.sql().table().equals(b.sql().table()) && a.sql().where().equals(b.sql().where());
         return "REDIS".equals(a.kind()) && a.redis().equals(b.redis());
@@ -25,7 +25,7 @@ public final class VerificationBatch {
         require(columns.size()<=30,"合并查询最多读取 30 列");
         return new VerificationPlan(first.kind(),first.connection(),first.description(),
                 new VerificationPlan.Sql(first.sql().table(),List.copyOf(columns),false,first.sql().where()),
-                null,null,first.expect(),first.timeoutMillis());
+                null,null,first.expect(),first.timeoutMillis(),first.retry());
     }
     /** Stable first-seen grouping. Different calls, predicates, windows or Redis commands never share a read. */
     public static List<List<Integer>> groups(List<VerificationPlan> plans) {

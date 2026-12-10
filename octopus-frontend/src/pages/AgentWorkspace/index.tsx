@@ -1,3 +1,4 @@
+import RepositoryArtifact from "./RepositoryArtifact";
 import PrecisionPreview from './PrecisionPreview';
 import DetailPage from "../../components/DetailPage";
 import { ApiTestDesign } from './ApiTestDesign';
@@ -44,7 +45,7 @@ function Workspace({ sessionId }: { sessionId?: string }) {
   const [error, setError] = useState(''); const [pollError, setPollError] = useState(''); const [view, setView] = useState('tasks'); const [panelOpen, setPanelOpen] = useState(false);
   const [projectFilter, setProjectFilter] = useState('');
   const [rename, setRename] = useState<string | null>(null);
-  const [memoryDraft, setMemoryDraft] = useState<{ content: string; sourceMessageId: string; replaces?: string } | null>(null);
+  const [memoryDraft, setMemoryDraft] = useState<{ content: string; sourceMessageId: string; replaces?: string; scope?: 'PROJECT' | 'VERSION' } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null); const messagesEnd = useRef<HTMLDivElement>(null); const lock = useRef(false);
   const pendingRequest = useRef<{ hash: string; id: string } | null>(null);
   const contextBeforeEdit = useRef(context);
@@ -174,6 +175,13 @@ function Workspace({ sessionId }: { sessionId?: string }) {
   const outputIds = new Set(outputs.map(artifact => artifact.id));
   const historicalArtifacts = session?.artifacts.filter(artifact => !outputIds.has(artifact.id)) || [];
   const currentFlow = session?.draft?.flow || session?.baseline || entry.draft;
+  const caseViewLabel = session?.draft?.flow || entry.draft ? '用例草稿' : testDesign ? '测试设计' : session?.baseline ? '关联用例' : undefined;
+  const inspectorTabs = [
+    { value: 'tasks', label: '任务进展' },
+    ...(caseViewLabel ? [{ value: 'flow', label: caseViewLabel }] : []),
+    { value: 'memory', label: '记忆' },
+  ];
+  const inspectorView = view === 'flow' && !caseViewLabel ? 'tasks' : view;
   const operationLabels = new Map(session?.draft?.operations.map(o => [refOf(o), `${o.method} ${o.path}`]) || []);
   const lastAssistant = session?.messages.findLast(m => m.role === 'assistant');
   const remember = (content: string, sourceMessageId: string, replaces?: string) => setMemoryDraft({ content: content.slice(0, 2000), sourceMessageId, replaces });
@@ -202,11 +210,11 @@ function Workspace({ sessionId }: { sessionId?: string }) {
       })}>{session.appliedCases?.[row.flowId] ? '打开已保存用例' : '审阅此用例'}</Button>}
     </article>)}
   </section>;
-  const renderArtifact = (a: AgentArtifact) => <details className="aw-artifact" key={a.id}><summary>{a.title}<span>{new Date(a.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></summary>{a.kind === 'PRECISION_COVERAGE' ? <PrecisionPreview data={a.data} /> : a.kind === 'PRECISION_PLAN' ? <><PrecisionPreview data={a.data.report as Record<string, unknown>} />{caseSet(a.data)}</> : a.data.format === 'CASE_SET' ? caseSet(a.data) : a.kind === 'CHECK' ? <ValidationReport data={a.data} /> : a.kind === 'API_DOCUMENTATION' ? <ApiDocumentation key={String(a.data.digest || a.id)} data={a.data} /> : a.kind === 'CASES' && Array.isArray(a.data.testItems) ? <ApiTestDesign data={a.data} /> : a.kind === 'IMPACT' ? <ImpactPreview data={a.data} flows={flows} /> : <pre>{JSON.stringify(a.data, null, 2)}</pre>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft === true && outputIds.has(a.id) && currentFlow?.flowId === a.data.flowId && <Button type="link" onClick={() => openPanel('flow')}>审阅用例草稿</Button>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft !== true && <Button type="link" onClick={() => navigate(`/business-testing/flows?flowId=${encodeURIComponent(a.data.flowId as string)}&flowRevision=${a.data.flowRevision}&caseTaskId=${encodeURIComponent(a.data.taskId as string)}`)}>审阅并采用用例候选</Button>}{a.kind === 'REVIEW' && typeof a.data.sessionId === 'string' && <Button type="link" onClick={() => navigate(`/review?session=${encodeURIComponent(a.data.sessionId as string)}`)}>查看审查结果与建议</Button>}{typeof a.data.batchId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/results?view=batches&id=${encodeURIComponent(a.data.batchId as string)}`)}>查看回归结果</Button>}{typeof a.data.runId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/runs?runId=${encodeURIComponent(a.data.runId as string)}`)}>查看运行详情</Button>}</details>;
+  const renderArtifact = (a: AgentArtifact) => <details className="aw-artifact" key={a.id}><summary>{a.title}<span>{new Date(a.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span></summary>{a.kind === 'REPOSITORY' ? <RepositoryArtifact data={a.data} /> : a.kind === 'PRECISION_COVERAGE' ? <PrecisionPreview data={a.data} /> : a.kind === 'PRECISION_PLAN' ? <><PrecisionPreview data={a.data.report as Record<string, unknown>} />{caseSet(a.data)}</> : a.data.format === 'CASE_SET' ? caseSet(a.data) : a.kind === 'CHECK' ? <ValidationReport data={a.data} /> : a.kind === 'API_DOCUMENTATION' ? <ApiDocumentation key={String(a.data.digest || a.id)} data={a.data} /> : a.kind === 'CASES' && Array.isArray(a.data.testItems) ? <ApiTestDesign data={a.data} /> : a.kind === 'IMPACT' ? <ImpactPreview data={a.data} flows={flows} /> : <pre>{JSON.stringify(a.data, null, 2)}</pre>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft === true && outputIds.has(a.id) && currentFlow?.flowId === a.data.flowId && <Button type="link" onClick={() => openPanel('flow')}>审阅用例草稿</Button>}{a.kind === 'CASES' && typeof a.data.flowId === 'string' && a.data.draft !== true && <Button type="link" onClick={() => navigate(`/business-testing/flows?flowId=${encodeURIComponent(a.data.flowId as string)}&flowRevision=${a.data.flowRevision}&caseTaskId=${encodeURIComponent(a.data.taskId as string)}`)}>审阅并采用用例候选</Button>}{a.kind === 'REVIEW' && typeof a.data.sessionId === 'string' && <Button type="link" onClick={() => navigate(`/review?session=${encodeURIComponent(a.data.sessionId as string)}`)}>查看审查结果与建议</Button>}{typeof a.data.batchId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/results?view=batches&id=${encodeURIComponent(a.data.batchId as string)}`)}>查看回归结果</Button>}{typeof a.data.runId === 'string' && <Button type="link" onClick={() => navigate(`/business-testing/runs?runId=${encodeURIComponent(a.data.runId as string)}`)}>查看运行详情</Button>}</details>;
   const inspector = <div className="aw-inspector-content" id="aw-inspector">
-          <Segmented block value={view} onChange={setView} options={[{ value: 'tasks', label: '任务进展' }, { value: 'flow', label: '用例草稿' }, { value: 'memory', label: '记忆' }]} />
+          <Segmented block value={inspectorView} onChange={setView} options={inspectorTabs} />
           <div className="aw-inspector-body">
-            {view === 'tasks' && <>{!turn ? <div className="aw-inspector-empty"><RobotOutlined /><h3>从目标到可检查的结果</h3><p>这里会展示任务进度、校验结果和相关证据。</p></div> : <>
+            {inspectorView === 'tasks' && <>{!turn ? <div className="aw-inspector-empty"><RobotOutlined /><h3>从目标到可检查的结果</h3><p>这里会展示任务进度、校验结果和相关证据。</p></div> : <>
               <div className="aw-phase-track">{workspacePhases(turn).map(p => <span key={p} className={(turn.state === 'READY' ? 'COMPLETED' : turn.phase) === p ? 'is-active' : ''}>{phaseLabels[p]}</span>)}</div>
               <div className="aw-task-status"><Tag color={turn.state === 'READY' ? 'success' : turn.state === 'FAILED' ? 'error' : 'processing'}>{turn.state === 'READY' && turn.delivery ? (turn.delivery.state === 'COMPLETE' ? '设计已交付 · 未执行' : '编排结束 · 部分交付') : stateLabels[turn.state] || turn.state}</Tag>
                 {['PAUSED', 'FAILED', 'NEEDS_INPUT', 'WAITING_REVIEW'].includes(turn.state) && <Button size="small" icon={<PlayCircleOutlined />} disabled={busy || session?.archived} onClick={() => command('resume')}>继续任务</Button>}</div>
@@ -217,15 +225,23 @@ function Workspace({ sessionId }: { sessionId?: string }) {
               {!!historicalArtifacts.length && <details className="aw-details"><summary>历史产物 · {historicalArtifacts.length}</summary>{historicalArtifacts.toReversed().map(renderArtifact)}</details>}
               {session && session.turns.length > 1 && <details className="aw-details"><summary>之前的任务轮次 · {session.turns.length - 1}</summary>{session.turns.slice(0, -1).toReversed().map(t => <div key={t.id}><strong>{t.goal}</strong><p>{stateLabels[t.state] || t.state} · {t.tasks.length} 项任务</p>{t.tasks.map(task => <p key={task.id}>{actionLabels[task.plan.action]}：{task.result || stateLabels[task.state]}</p>)}</div>)}</details>}
             </>}
-            {view === 'flow' && <>
+            {inspectorView === 'flow' && <>
               {testDesign && <section aria-label="本轮测试设计"><h3>本轮测试设计</h3><ApiTestDesign data={testDesign.data} /></section>}
               {testDesign && currentFlow && !turn?.draft ? <details className="aw-details"><summary>之前的链路草稿 · 本轮未更新</summary><p className="aw-muted">以下草稿和待确认项来自之前的链路规划；本轮源码取证的结论请查看上方测试设计。</p>{flowPreview}</details> : (!testDesign || currentFlow) && flowPreview}
             </>}
-            {view === 'memory' && <><h3>本轮使用的记忆</h3><p className="aw-muted">仅引用适用于当前仓库版本与链路的已确认知识。模型建议经你确认后才进入长期记忆。</p>
-              {turn?.recalledMemories.length ? turn.recalledMemories.map(m => <article className="aw-memory" key={m.id}><p>{m.content}</p><small>{m.context.repository?.branch} · {m.context.repository?.commitId.slice(0, 8)}</small></article>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本轮尚未引用长期记忆" />}
+            {inspectorView === 'memory' && <>
+              <h3>会话工作记忆</h3><p className="aw-muted">接近模型窗口预算时自动归纳，原始消息与来源保留。执行变量独立保存，不依靠摘要恢复。</p>
+              {turn?.memoryContext?.workingMemory ? <article className="aw-memory"><Tag color="blue">已自动归纳 · 第 {turn.memoryContext.workingMemory.revision} 版</Tag><p>{turn.memoryContext.workingMemory.content.summary}</p>
+                {[['保留约束', turn.memoryContext.workingMemory.content.constraints], ['已确认决定', turn.memoryContext.workingMemory.content.decisions], ['未解决事项', turn.memoryContext.workingMemory.content.openQuestions]].map(([label, notes]) => <div key={String(label)}><strong>{String(label)}</strong>{(notes as { text: string }[]).map((n, i) => <p key={i}>{n.text}</p>)}</div>)}
+                <small>覆盖 {turn.memoryContext.workingMemory.sourceMessageIds.length} 条消息 · {turn.memoryContext.workingMemory.model}</small></article> : <p className="aw-muted">本轮直接使用原文，尚未达到归纳阈值。</p>}
+              {turn?.memoryContext?.budget && <p className="aw-muted">输入预算 {turn.memoryContext.budget.inputTokens.toLocaleString()} tokens · 本轮估算 {turn.memoryContext.budget.estimatedTokens.toLocaleString()}</p>}
+              <h3>运行上下文</h3><p className="aw-muted">环境：{turn?.context.environment || '未选择'} · 运行：{turn?.context.runId || '尚未关联'}。变量绑定、响应与查询证据按本次执行隔离。</p>
+              <h3>本轮使用的项目记忆</h3><p className="aw-muted">明确的项目规则可自动保存并跨会话、跨提交使用；源码事实仅用于其版本。推测不会自动确认为业务规则。</p>
+              {turn?.recalledMemories.length ? turn.recalledMemories.map(m => <article className="aw-memory" key={m.id}><p>{m.content}</p><small>{m.scope === 'PROJECT' ? '项目通用规则' : `版本事实 · ${m.context.repository?.commitId.slice(0, 8)}`} · {m.kind === 'USER_RULE' ? '来自用户原文' : m.kind === 'USER_BACKGROUND' ? '背景问题与用户补充' : m.kind === 'SOURCE_FACT' ? '来自已采用源码分析' : '用户确认'}</small></article>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本轮尚未引用长期记忆" />}
               {!!turn?.plan?.memorySuggestions.length && <><h3>建议记住</h3>{turn.plan.memorySuggestions.map((m, i) => <article className="aw-memory" key={i}><p>{m}</p><Button size="small" disabled={!lastAssistant || !session?.context.repository?.commitId} onClick={() => remember(m, lastAssistant!.id)}>检查并记住</Button></article>)}</>}
-              <h3>当前范围的长期记忆</h3>{memories.map(m => <article className={`aw-memory${m.state !== 'CONFIRMED' ? ' is-retired' : ''}`} key={m.id}><p>{m.content}</p><small>{m.state === 'CONFIRMED' ? '已确认' : m.state === 'SUPERSEDED' ? '已被修订' : '已停用'} · {m.context.repository?.commitId.slice(0, 8)}</small>
-                <div><Button type="link" size="small" onClick={() => navigate(`/agent/${m.sourceSessionId}`)}>来源会话</Button>{m.state === 'CONFIRMED' && <><Button type="text" size="small" disabled={!lastAssistant} onClick={() => remember(m.content, lastAssistant!.id, m.id)}>纠正</Button><Button type="text" size="small" disabled={busy} onClick={() => void perform(async () => { await agentWorkspace.retire(session!.id, m.id); setMemories(await agentWorkspace.memories(session!.id, true)); })}>停用</Button></>}</div></article>)}
+              <h3>当前范围的长期记忆</h3>{!memories.some(m => m.state === 'CONFIRMED') && <p className="aw-muted">当前没有生效的长期记忆；本轮曾使用的记忆保留在上方。</p>}{memories.filter(m => m.state === 'CONFIRMED').map(m => <article className={`aw-memory${m.state !== 'CONFIRMED' ? ' is-retired' : ''}`} key={m.id}><p>{m.content}</p><small>{m.state === 'CONFIRMED' ? '已确认' : m.state === 'SUPERSEDED' ? '已被修订' : '已停用'} · {m.scope === 'PROJECT' ? '项目通用' : m.context.repository?.commitId.slice(0, 8)}</small>
+                <div><Button type="link" size="small" onClick={() => navigate(['SOURCE_FACT', 'USER_BACKGROUND'].includes(m.kind || '') ? `/background/tasks?task=${m.sourceMessageId}` : `/agent/${m.sourceSessionId}`)}>来源会话</Button>{m.state === 'CONFIRMED' && <><Button type="text" size="small" disabled={!lastAssistant} onClick={() => { remember(m.content, lastAssistant!.id, m.id); setMemoryDraft({ content: m.content, sourceMessageId: lastAssistant!.id, replaces: m.id, scope: m.scope || 'VERSION' }); }}>纠正</Button><Button type="text" size="small" disabled={busy} onClick={() => void perform(async () => { await agentWorkspace.retire(session!.id, m.id); setMemories(await agentWorkspace.memories(session!.id, true)); })}>停用</Button></>}</div></article>)}
+              {memories.some(m => m.state !== 'CONFIRMED') && <details className="aw-details"><summary>已修订或停用的记忆 · {memories.filter(m => m.state !== 'CONFIRMED').length}</summary>{memories.filter(m => m.state !== 'CONFIRMED').map(m => <article className="aw-memory is-retired" key={m.id}><p>{m.content}</p><small>{m.state === 'SUPERSEDED' ? '已被修订' : '已停用'}</small><Button type="link" size="small" onClick={() => navigate(['SOURCE_FACT', 'USER_BACKGROUND'].includes(m.kind || '') ? `/background/tasks?task=${m.sourceMessageId}` : `/agent/${m.sourceSessionId}`)}>来源会话</Button></article>)}</details>}
             </>}
           </div>
   </div>;
@@ -269,7 +285,7 @@ function Workspace({ sessionId }: { sessionId?: string }) {
             </section>}
             {(currentFlow || !!session?.artifacts.length) && <div className="aw-output-links" aria-label="会话产物">
               {testDesign && <Button icon={<FileTextOutlined />} onClick={() => openPanel('flow')}>查看本轮测试设计 · {(testDesign.data.testItems as unknown[]).length} 项</Button>}
-              {!testDesign && currentFlow && <Button icon={<FileTextOutlined />} onClick={() => openPanel('flow')}>查看链路草稿 · {currentFlow.nodes.length} 个调用</Button>}
+              {!testDesign && currentFlow && <Button icon={<FileTextOutlined />} onClick={() => openPanel('flow')}>查看{caseViewLabel} · {currentFlow.nodes.length} 个调用</Button>}
               {!!session?.artifacts.length && <Button icon={<FolderOpenOutlined />} onClick={() => openPanel('tasks')}>查看产物与证据 · {session.artifacts.length}</Button>}
             </div>}
             <div ref={messagesEnd} />
@@ -314,7 +330,7 @@ function Workspace({ sessionId }: { sessionId?: string }) {
     </Modal>
     <Modal title="重命名会话" open={rename !== null} onCancel={() => setRename(null)} onOk={() => { command('rename', { title: rename || '新会话' }); setRename(null); }}><Input aria-label="会话名称" value={rename || ''} maxLength={160} onChange={e => setRename(e.target.value)} /></Modal>
     <Modal title={memoryDraft?.replaces ? '纠正长期记忆' : '保存长期记忆'} open={!!memoryDraft} onCancel={() => setMemoryDraft(null)} confirmLoading={busy} onOk={() => void perform(async () => { if (!session || !memoryDraft) return; await agentWorkspace.remember(session.id, memoryDraft); setMemories(await agentWorkspace.memories(session.id, true)); setMemoryDraft(null); message.success('已保存，后续同范围任务可引用'); })}>
-      <p className="aw-muted">检查结论是否准确。记忆绑定来源消息的仓库版本和链路，修订后旧记忆保留记录并停止引用。</p><Input.TextArea aria-label="长期记忆内容" value={memoryDraft?.content || ''} maxLength={2000} rows={6} onChange={e => setMemoryDraft(m => m ? { ...m, content: e.target.value } : null)} />
+      <p className="aw-muted">检查结论与适用范围。项目通用仅用于明确的长期规则；源码事实保留版本范围。修订后旧记忆停止引用并保留记录。</p><Select aria-label="记忆适用范围" value={memoryDraft?.scope || 'VERSION'} disabled={!!memoryDraft?.replaces} options={[{ value: 'VERSION', label: '当前版本与链路' }, { value: 'PROJECT', label: '项目通用规则' }]} onChange={scope => setMemoryDraft(m => m ? { ...m, scope } : null)} /><Input.TextArea aria-label="长期记忆内容" value={memoryDraft?.content || ''} maxLength={2000} rows={6} onChange={e => setMemoryDraft(m => m ? { ...m, content: e.target.value } : null)} />
     </Modal>
   </div>;
 }

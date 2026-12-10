@@ -95,4 +95,16 @@ class RepositoryPlanningContextTest {
         assertTrue(result.operations().isEmpty());
         assertTrue(result.summary().warnings().stream().anyMatch(w->w.contains("尚未发现")));
     }
+    @Test void requirementsResolveAgainstTheDocumentedApiVersionRatherThanRawCodeReference() {
+        repository(List.of(module(1,"orders","main")),List.of(1L),List.of(endpoint(1,"main",COMMIT,"GET","/orders")));
+        var documented=DatastoreDesignTest.operation();
+        when(catalog.documented(any())).thenReturn(documented);
+        var requirements=mock(RequirementStore.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(context,"requirements",requirements);
+        var snapshot=Requirements.Snapshot.empty(selected);
+        when(requirements.snapshot(selected,Set.of(documented.ref()))).thenReturn(snapshot);
+        var result=context.resolve(selected,"订单",Set.of());
+        assertSame(snapshot,result.facts().get("requirements"));
+        verify(requirements).snapshot(selected,Set.of(documented.ref()));
+    }
 }

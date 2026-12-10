@@ -43,4 +43,4 @@ Open the URL printed by MkDocs (normally `http://127.0.0.1:8000/Octopus/`).
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[MIT License](LICENSE)

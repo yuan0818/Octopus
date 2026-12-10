@@ -13,6 +13,7 @@ public class RepositoryPlanningContext {
     public record Summary(Scope scope,String name,int totalOperations,int candidateOperations,
                           boolean hasAdoptedBackground,List<String> warnings) {}
     public record Resolved(List<Operation> operations,Map<String,Object> facts,Summary summary) {}
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private RequirementStore requirements;
     private final RepositoryCatalogClient catalog;
     private final RepositoryAnalysisService analysis;
     public RepositoryPlanningContext(RepositoryCatalogClient catalog,RepositoryAnalysisService analysis) {
@@ -58,8 +59,9 @@ public class RepositoryPlanningContext {
         }
         if(ambiguous>0) warnings.add(ambiguous+" 个入口未声明明确的 HTTP 方法，需补充契约后再参与规划");
         var tokens=terms(search);
+        var preferredIds=previousRefs.stream().map(r->r.split("@",2)[0]).collect(java.util.stream.Collectors.toSet());
         var candidates=operations.values().stream().sorted(Comparator
-                .<Operation>comparingInt(o->previousRefs.contains(o.ref())?Integer.MAX_VALUE:score(o,tokens)).reversed()
+                .<Operation>comparingInt(o->preferredIds.contains(o.operationId())?Integer.MAX_VALUE:score(o,tokens)).reversed()
                 .thenComparing(Operation::ref)).limit(300).toList();
         if(operations.size()>candidates.size()) warnings.add("仓库范围包含 "+operations.size()+" 个接口，本轮根据对话和文件检索了 "+candidates.size()+" 个候选；可缩小模块范围或补充业务关键词");
         if(operations.isEmpty()) warnings.add("所选版本尚未发现可用于测试的 HTTP 接口，可以先梳理需求并补充代码分析");
@@ -72,10 +74,12 @@ public class RepositoryPlanningContext {
             var background=adopted.analysis();
             require(root.key().equals(background.request().repositoryKey()) && selected.branch().equals(background.request().branch())
                     && selected.commitId().equals(background.request().commitId()),"仓库背景与所选代码版本不一致");
-            facts.put("adoptedBackground",Map.of("taskId",Objects.toString(background.taskId(),background.id()),"report",background.report()));
+            facts.put("adoptedBackground",Map.of("taskId",Objects.toString(background.taskId(),background.id()),"report",background.report(),"clarifications",RepositoryQuestions.context(background)));
         } else warnings.add("此版本暂无已采用的仓库背景，本轮依据已分析接口目录、对话和参考文件规划");
         facts.put("warnings",warnings);facts.put("totalOperations",operations.size());
-        return new Resolved(candidates.stream().map(catalog::documented).toList(),facts,new Summary(selected,root.name(),operations.size(),candidates.size(),hasBackground,List.copyOf(warnings)));
+        var documented=candidates.stream().map(catalog::documented).toList();
+        if(requirements!=null){facts.put("requirements",requirements.snapshot(selected,documented.stream().map(Operation::ref).collect(java.util.stream.Collectors.toSet())));facts.put("requirementPolicy",Requirements.POLICY);}
+        return new Resolved(documented,facts,new Summary(selected,root.name(),operations.size(),candidates.size(),hasBackground,List.copyOf(warnings)));
     }
     private static Set<String> terms(String text) {
         var terms=new LinkedHashSet<String>();

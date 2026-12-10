@@ -15,6 +15,19 @@ import static org.junit.jupiter.api.Assertions.*;
 class RequestEvidenceTest {
     @TempDir Path directory;
 
+    @Test void fullResponsePresenceSurvivesReportSerializationAndLegacyEvidenceRemainsUnknown() throws Exception {
+        Files.writeString(directory.resolve("requests.jsonl"), """
+                {"label":"verify:call:full","timestamp":10,"threadName":"worker","checks":[{"id":"missing","kind":"RESPONSE_DIFF","expected":null,"expectedPresent":false},{"id":"null","kind":"RESPONSE_DIFF","expected":null,"expectedPresent":true},{"id":"legacy","kind":"RESPONSE_DIFF","expected":null}]}
+                """);
+        var jtl=directory.resolve("results.jtl");
+        Files.writeString(jtl,"timeStamp,elapsed,label,responseCode,threadName,success\n10,250,verify:call:full,VERIFY_MISMATCH,worker,false\n");
+        var sample=JmeterProcessExecutor.readSamples(jtl).getFirst();
+        assertEquals(Boolean.FALSE,sample.checks().get(0).expectedPresent());
+        assertEquals(Boolean.TRUE,sample.checks().get(1).expectedPresent());
+        assertNull(sample.checks().get(2).expectedPresent());
+        assertTrue(TestingJson.canonical(sample).contains("\"expectedPresent\":false"));
+    }
+
     @Test void datastoreAttemptsSurviveEvidenceMergeAndReportSerialization() throws Exception {
         Files.writeString(directory.resolve("requests.jsonl"), """
                 {"label":"verify:call:cache","timestamp":10,"threadName":"worker","datastore":{"attemptCount":2,"omittedAttempts":0,"attempts":[{"status":"RETURNED","resultPresent":true,"query":{"body":"GET key"},"result":{"body":"null"}},{"status":"RETURNED","resultPresent":true,"query":{"body":"GET key"},"result":{"body":"ready"}}]}}

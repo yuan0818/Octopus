@@ -1,3 +1,4 @@
+import type { RequirementIntent } from "./requirements";
 import axios from "axios";
 import type { ContextScope } from './projectContext';
 const http = axios.create({
@@ -131,6 +132,7 @@ export interface CaseGeneration {
   flowHash:string;sourceRule:string;fingerprint:string;sourcePointId:string;
   taskId?:string|null;intentId?:string|null;round?:number|null;
   expectationSources?:Record<string,ExpectationSource>|null;observationIds?:string[]|null;flags?:string[]|null;
+  design?: { intent?: RequirementIntent | null } | null;
 }
 export interface ExpectationSource {type:string;ref:string|null;observationId?:string|null}
 export interface FlowStep { id: string; label: string; mode: "SERIAL" | "PARALLEL"; calls: FlowNode[]; assertions?: {id:string;leftKey:string;rightKey:string}[] }

@@ -1,3 +1,5 @@
+import RequirementTracePanel from "./RequirementTracePanel";
+import VerificationSummary from "./VerificationSummary";
 import DetailPage from "../../components/DetailPage";
 import {useEffect,useState,type ReactNode} from 'react';
 import {Alert,Button,Collapse,Descriptions,Empty,Input,Select,Space,Spin,Table,Tag} from 'antd';
@@ -48,10 +50,11 @@ export default function CaseLibrary({active,refreshKey,params,updateQuery,onEdit
     <Space wrap><Tag>{categoryLabel(detail.point.generatedFrom?.category||((Object.values(detail.point.assertions).flat().some(a=>a.kind==='STATUS_EQUALS'&&Number(a.expected)>=400))?'NEGATIVE':'NORMAL'))}</Tag><Tag>{statusLabel(detail.flow.status)}</Tag>
      <Select aria-label="查看用例历史版本" value={detail.flow.definition.revision} style={{minWidth:200}} onChange={revision=>setSelected(s=>s?{...s,revision}:s)} options={detail.versions.map(v=>({value:v.flowRevision,label:`流程 v${v.flowRevision} · ${statusLabel(v.status)}`}))}/></Space>
     <Descriptions style={{marginTop:20}} column={1} items={[{key:'flow',label:'业务流程',children:detail.flow.definition.name},{key:'pre',label:'前置条件',children:detail.point.generatedFrom?.preconditionNotes||'未单独填写前置说明；执行时使用所选环境配置。'},{key:'environment',label:'环境参数引用',children:environmentKeys.join('、')||'无'},{key:'context',label:'运行所需上下文',children:Object.keys(detail.flow.definition.initialContext).join('、')||'无额外上下文变量'}]}/>
+    <RequirementTracePanel intent={detail.point.generatedFrom?.design?.intent} />
     {detail.warnings.map(w=><Alert key={w} type="warning" message={w}/>)}
     <Collapse style={{margin:'20px 0'}} items={detailCalls.map((call,index)=>({key:call.id,label:`${index+1}. ${call.label}`,children:<>
      <h4>输入</h4><Table size="small" pagination={false} dataSource={Object.entries({...call.inputs,...detail.point.inputOverrides[call.id]}).map(([name,b])=>({name,...b}))} rowKey="name" columns={[{title:'参数',dataIndex:'name'},{title:'取值来源',render:(_,r)=>sourceLabels[r.source]||r.source},{title:'值 / 引用',render:(_,r)=><code style={{overflowWrap:'anywhere'}}>{value(r.value)}</code>}]}/>
-     <h4>预期断言</h4><Table size="small" pagination={false} rowKey="id" dataSource={detail.point.assertions[call.id]||[]} columns={[{title:'检查',render:(_,a)=>checkLabel(a.kind)},{title:'字段',dataIndex:'path'},{title:'预期值',render:(_,a)=>value(a.expected)}]}/>
+     <h4>预期断言</h4><Table size="small" pagination={false} rowKey="id" dataSource={detail.point.assertions[call.id]||[]} columns={[{title:'检查',render:(_,a)=>checkLabel(a.kind)},{title:'字段',dataIndex:'path'},{title:'预期',render:(_,a)=><VerificationSummary assertion={a}/>} ]}/>
     </>}))}/>
     {!!detail.sources.length&&<Collapse items={[{key:'source',label:`源码依据（${detail.sources.length}）`,children:detail.sources.map(s=><div key={s.id}><strong>{s.filePath}:{s.lineStart}–{s.lineEnd} · {s.commitId.slice(0,8)}</strong><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{s.text}</pre></div>)}]}/>}
     <h3>运行版本与结果</h3><p className="bt-muted">每次运行使用固定的流程版本、输入和预期；历史结果不会随用例编辑改变。</p>

@@ -1,3 +1,4 @@
+import VerificationSummary from "./VerificationSummary";
 import DetailPage from "../../components/DetailPage";
 import {caseLibrary,type CaseComparison} from "../../api/caseLibrary";
 import { useLocation } from "react-router-dom";
@@ -161,7 +162,7 @@ function IntentDetailView({ detail }: { detail?: IntentDetail }) {
     <Table size="small" pagination={false} rowKey={e => e.callId + "/" + e.assertion.id} dataSource={detail.intent.expectations}
       columns={[
         { title: "预期", render: (_, e) => `${e.callId} · ${e.assertion.kind}${e.assertion.path ? " " + e.assertion.path : ""}` },
-        { title: "期望值", render: (_, e) => e.sourceType === "MISSING" ? <span className="bt-muted">缺少依据{e.proposed != null ? `（建议 ${JSON.stringify(e.proposed)}）` : ""}</span> : JSON.stringify(e.assertion.expected) },
+        { title: "期望值", render: (_, e) => e.sourceType === "MISSING" ? <div className="bt-muted">缺少依据{e.proposed != null && <VerificationSummary assertion={{...e.assertion,expected:e.proposed}}/>}</div> : <VerificationSummary assertion={e.assertion}/> },
         { title: "来源", render: (_, e) => <Tag>{e.sourceType}</Tag> },
       ]} />
     {detail.rounds.map(r => <section key={r.round}>
@@ -177,7 +178,7 @@ function IntentDetailView({ detail }: { detail?: IntentDetail }) {
           columns={[
             { title: "调用", dataIndex: "callId" },
             { title: "断言", render: (_, a) => `${a.assertionId}${a.path ? " " + a.path : ""}` },
-            { title: "预期", render: (_, a) => JSON.stringify(a.expected) },
+            { title: "预期", render: (_, a) => <VerificationSummary assertion={a}/> },
             { title: "实际（已脱敏）", render: (_, a) => a.actual ?? "—" },
             { title: "分类", dataIndex: "classification" },
           ]} />}

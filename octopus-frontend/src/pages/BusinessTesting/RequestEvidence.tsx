@@ -27,7 +27,7 @@ export type ExecutionSample = {
   datastore?: DatastoreTrace;
 };
 
-export type CheckEvidence = { id: string; kind: string; path?: string; expected: unknown; actual: unknown; actualPresent: boolean; result: string; detail?: string; expectedSource?: string; expectedPath?: string; expectedContextKey?: string; observationAttempt?: number; valueCapture?: "TRUNCATED" | "RUN_BUDGET_EXCEEDED" | null };
+export type CheckEvidence = { id: string; kind: string; path?: string; expected: unknown; actual: unknown; actualPresent: boolean; expectedPresent?: boolean | null; result: string; detail?: string; expectedSource?: string; expectedPath?: string; expectedContextKey?: string; observationAttempt?: number; valueCapture?: "TRUNCATED" | "RUN_BUDGET_EXCEEDED" | null };
 
 /** Explains why a captured body is partial or absent; the size and checksum always describe the original body. */
 export function CaptureNotice({ evidence, subject }: { evidence: HttpRequestEvidence; subject: "请求体" | "响应体" | "查询" | "查询结果" }) {

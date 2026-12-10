@@ -2,6 +2,8 @@ import axios from "axios";
 import type { Binding } from "./businessTesting";
 const http = axios.create({ baseURL: "/business-testing/api/business-testing/verifications", timeout: 270000 });
 export type VerificationValue = Binding | { source: "response"; value: string };
+export type VerificationRetry = { maxAttempts: number; intervalMillis: number; reason: string };
+export type VerificationObservation = { timeoutMillis: number; retry?: VerificationRetry | null; kind?: string };
 export interface VerificationPlan {
   kind: "SQL" | "REDIS" | "KAFKA";
   connection: { repositoryKey: string; modulePath: string; connectionId: string };
@@ -11,6 +13,7 @@ export interface VerificationPlan {
   kafka: { topic: string; key: Binding } | null;
   expect: { path: string; operator: string; value: VerificationValue | null };
   timeoutMillis: number;
+  retry?: VerificationRetry | null;
 }
 export interface DatastoreSchemaSnapshot { capturedAt: string; digest: string; availableTables: string[]; tables: { name: string; ddl: string; ddlSource: string }[] }
 export interface VerificationSuggestion { schema?: DatastoreSchemaSnapshot; plan: VerificationPlan | null; preview: string; questions: string[]; assumptions: string[]; model: string }

@@ -5,7 +5,7 @@ import static io.yuan.octopus.review.service.CaseOutputSchemas.*;
 
 /** Typed generation contract; numeric or boolean oracles cannot fall through to string literal bindings. */
 final class VerificationOutputSchemas {
-    static final String NAME="verification_plan_v3";
+    static final String NAME="verification_plan_v4";
     private static final Map<String,Object> NULL=type("null");
     private static final Map<String,Object> SCALAR=Map.of("type",List.of("string","number","boolean"));
     private VerificationOutputSchemas() {}
@@ -38,7 +38,8 @@ final class VerificationOutputSchemas {
 
     private static Map<String,Object> plan(String kind,Map<String,Object> sql,Map<String,Object> redis,Map<String,Object> kafka,Map<String,Object> expect) {
         return object("kind",oneOf(kind),"connection",object("repositoryKey",string(),"modulePath",string(),"connectionId",string()),
-                "description",string(),"sql",sql,"redis",redis,"kafka",kafka,"expect",expect,"timeoutMillis",type("integer"));
+                "description",string(),"sql",sql,"redis",redis,"kafka",kafka,"expect",expect,"timeoutMillis",type("integer"),
+                "retry","KAFKA".equals(kind)?NULL:union(List.of(NULL,object("maxAttempts",type("integer"),"intervalMillis",type("integer"),"reason",string()))));
     }
     private static Map<String,Object> sql(boolean count,Map<String,String> variables) {
         return object("table",string(),"columns",array(string()),"count",Map.of("type","boolean","enum",List.of(count)),

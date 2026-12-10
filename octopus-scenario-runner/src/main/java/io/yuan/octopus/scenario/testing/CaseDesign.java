@@ -5,7 +5,9 @@ import static io.yuan.octopus.scenario.testing.TestingModel.*;
 import static io.yuan.octopus.scenario.testing.IrValidator.require;
 
 /** Versioned, executable intent. Narrative cannot substitute for these independent oracles. */
-public record CaseDesign(List<Call> calls) {
+public record CaseDesign(List<Call> calls,List<StorageVerification.Obligation> storageChecks,List<StorageVerification.Review> storageReviews,List<RequirementTrace.Binding> requirementChecks,Requirements.Snapshot requirementSnapshot) {
+    public CaseDesign(List<Call> calls,List<StorageVerification.Obligation> storageChecks,List<StorageVerification.Review> storageReviews){this(calls,storageChecks,storageReviews,null,null);}
+    public CaseDesign(List<Call> calls) {this(calls,null,null);}
     public record Input(String port,String source,String valueJson) {}
     public record Check(String id,String kind,String path,String expectedJson) {}
     public record Call(String id,String operationRef,List<Input> inputs,List<Output> outputs,
@@ -47,11 +49,14 @@ public record CaseDesign(List<Call> calls) {
                 } else PropertyAssertions.target(assertion);
             }
         }
+        RequirementTrace.validate(design);
+        if(design.storageReviews()!=null)StorageVerification.validateEmbedded(design,evidence);
     }
     /** A later phase may add checks, but cannot change the chosen response branch or omit design calls. */
     public static void validateTrace(Flow flow) {
         for(var point:flow.testPoints()) if(point.design()!=null) {
             var trace=point.design();
+            if(trace.intent()!=null)RequirementTrace.validate(trace.intent());
             require(trace.expectedStatuses()!=null && new HashSet<>(point.covers()).equals(trace.expectedStatuses().keySet()),"测试执行范围与设计不一致");
             var actual=OrderedFlows.prefix(flow,point).stream().flatMap(g->g.calls().stream()).map(FlowNode::id).collect(java.util.stream.Collectors.toSet());
             require(actual.equals(trace.expectedStatuses().keySet()),"用例包含其他设计的调用或遗漏前置调用");

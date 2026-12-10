@@ -10,6 +10,7 @@ import java.util.*;
 
 @Service
 public class ScenarioPlanner {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private RequirementStore requirements;
     private final BusinessKnowledgeStore store;
     private final IrValidator validator;
 
@@ -58,6 +59,7 @@ public class ScenarioPlanner {
                 "Incomplete flow");
         Set<String> pointIds = new HashSet<>();
         CaseDesign.validateTrace(flow);
+        if(requirements!=null)for(var point:flow.testPoints())if(point.design()!=null && point.design().intent()!=null)RequirementTrace.verify(requirements,point.design().intent());
         for (var point : flow.testPoints()) {
             require(point!=null,"Test point required");
             IrValidator.identifier(point.id(), "test point");

@@ -6,6 +6,7 @@ import { errorText } from "../BusinessTesting/workbenchModel";
 import { backgroundKnowledgePath } from "../BusinessTesting/navigationModel";
 import RepositoryAnalysisProgress, { RepositoryAnalysisStatus } from "../BusinessTesting/RepositoryAnalysisProgress";
 import ChainFailureNotice from "../BusinessTesting/ChainFailureNotice";
+import RepositoryQuestions from "./RepositoryQuestions";
 const running = (state?: string) => !!state && ["QUEUED","COLLECTING","PLANNING","ANALYZING","SYNTHESIZING","SUMMARIZING"].includes(state);
 export default function TaskDetail({id,onUpdated,initialTab,refreshToken=0}:{id:string;onUpdated:()=>void;initialTab?:string;refreshToken?:number}) {
   const [data,setData]=useState<RepositoryTaskDetail|null>(null); const [error,setError]=useState(""); const [busy,setBusy]=useState(false); const [revision,setRevision]=useState(0); const alive=useRef(true);
@@ -25,7 +26,8 @@ export default function TaskDetail({id,onUpdated,initialTab,refreshToken=0}:{id:
     <Tabs defaultActiveKey={initialTab || (task.state==="READY"?"report":"plan")} items={[
       {key:"plan",label:"分析计划与进度",children:<RepositoryAnalysisProgress task={task} />},
       {key:"report",label:"归纳报告",children:task.report?<><p className="bk-summary">{task.report.summary}</p><Collapse items={task.report.rules.map((r,i)=>({key:i,label:r.title,children:<><p>{r.description}</p><p>涉及模块：{r.modulePaths.join("、")}</p>{!!r.clientPreparation.length && <ul>{r.clientPreparation.map((v,j)=><li key={j}>{v}</li>)}</ul>}{!!r.uncertainties.length && <Alert type="warning" message={r.uncertainties.join("；")} />}<p className="bk-muted">源码依据：{r.evidenceIds.map(id=>task.sources.find(s=>s.id===id)?.filePath).filter(Boolean).join("、")}</p></>}))} /></>:<Empty description="尚未形成完整归纳报告" />},
-      {key:"coverage",label:"覆盖与待确认",children:<><ul>{task.warnings.map((v,i)=><li key={i}>{v}</li>)}</ul>{task.report?.modules.map(m=><p key={m.modulePath}><strong>{m.modulePath}</strong><br/>{m.role}</p>)}<ul>{task.report?.questions.map((v,i)=><li key={i}>{v}</li>)}</ul></>},
+      {key:"coverage",label:"覆盖与待确认",children:<><ul>{task.warnings.map((v,i)=><li key={i}>{v}</li>)}</ul>{task.report?.modules.map(m=><p key={m.modulePath}><strong>{m.modulePath}</strong><br/>{m.role}</p>)}</>},
     ]} />
+    {task.report && <RepositoryQuestions taskId={id} />}
   </div>;
 }
